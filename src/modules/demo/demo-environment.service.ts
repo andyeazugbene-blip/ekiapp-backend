@@ -683,6 +683,21 @@ export const demoEnvironmentService = {
     return finish(id, "restore", populated.steps, { purged: (reset as { purged?: PurgeResult }).purged });
   },
 
+  /**
+   * Sets the demo login's password. A demo address can't receive a reset
+   * email, so this is the only way back in. Also clears any lockout and signs
+   * out existing sessions. Demo accounts only.
+   */
+  async setPassword(id: string, password: string) {
+    if (typeof password !== "string" || password.length < 8) throw new AppError("Password must be at least 8 characters", 400);
+    const ctx = await loadContext(id);
+    await prisma.user.update({
+      where: { id: ctx.owner.id },
+      data: { password: await bcrypt.hash(password, 12), failedLoginAttempts: 0, lockedUntil: null, tokenVersion: { increment: 1 } },
+    });
+    return { ok: true };
+  },
+
   /** Saves a new catalogue and applies it: changed products update in place, removed ones are unpublished. */
   async updateCatalogue(id: string, actorId: string, catalogue: unknown) {
     const valid = validateDemoCatalogue(catalogue);
