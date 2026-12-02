@@ -71,7 +71,7 @@ export const adminDashboardService = {
       }),
       prisma.payoutRequest.count({ where: { status: "PENDING", ...notTestOf("vendor") } }),
       prisma.vendorSubscription.count({
-        where: { status: "ACTIVE", currentPeriodEnd: { not: null, lte: sevenDaysFromNow } },
+        where: { status: "ACTIVE", currentPeriodEnd: { not: null, lte: sevenDaysFromNow }, ...notTestOf("vendor") },
       }),
     ]);
 

@@ -15,7 +15,7 @@ import type {
   CreateProductInput,
   ListProductsQuery,
   UpdateProductInput,
-} from "./products.types";
+} from "./products.types";
 import { launchSettingsService } from "../admin/launch-settings.service";
 import { countryNamesForMarketCode, resolveMarketCode } from "../../shared/currency";
 import { decodeRankCursor, encodeRankCursor, productScore } from "./product-ranking";
@@ -127,7 +127,7 @@ function countryNameForms(country: string): string[] {
   return [...new Set([country, ...(code ? [code, ...countryNamesForMarketCode(code)] : [])])];
 }
 
-async function nextProductCode(): Promise<string> {
+export async function nextProductCode(): Promise<string> {
   const last = await prisma.product.findFirst({
     // A code in any other format must not stop new codes being issued.
     where: { productCode: { startsWith: "EKI-" } },

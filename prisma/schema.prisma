@@ -4812,3 +4812,40 @@ model FirstSaleCampaign {
 
   @@index([status])
 }
+
+/// A reusable demo environment: one demo login, its store, fictional customers and a
+/// generated history. Every figure the app shows for it comes from those seeded records.
+/// No foreign keys on purpose, so resetting a demo never reaches this table.
+model DemoEnvironment {
+  id           String       @id @default(cuid())
+  name         String
+  ownerUserId  String       @unique
+  /// Fixed seed, so a restore produces the same story with dates moved to today.
+  seed         Int
+  historyDays  Int          @default(90)
+  catalogue    Json
+  /// Adds the status gallery: every Community Buy, supplier and subscription status.
+  includeStatusGallery Boolean @default(false)
+  lastAction   String?
+  lastActionAt DateTime?
+  lastResult   Json?
+  createdById  String
+  records      DemoRecord[]
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+}
+
+/// Maps a stable demo key (customer:3, product:egusi) to the row it created, so a
+/// repeat run updates that row instead of adding another.
+model DemoRecord {
+  id            String          @id @default(cuid())
+  environmentId String
+  key           String
+  model         String
+  recordId      String
+  environment   DemoEnvironment @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+  createdAt     DateTime        @default(now())
+
+  @@unique([environmentId, key])
+  @@index([environmentId, model])
+}
