@@ -82,3 +82,13 @@ export async function updateDemoCatalogue(request: Request, response: Response):
   await recordAudit({ request, actorId, action: "demo_environment.catalogue", entityType: "DemoEnvironment", entityId: id, reason, afterState: { summary: result.summary }, failClosed: true });
   response.json(result);
 }
+
+export async function setDemoPassword(request: Request, response: Response): Promise<void> {
+  const actorId = actorOf(request);
+  const reason = requireAuditReason(request.body?.reason, "demo password reason");
+  const id = idOf(request);
+  await demoEnvironmentService.setPassword(id, request.body?.password);
+  // The password itself is never written to the audit log.
+  await recordAudit({ request, actorId, action: "demo_environment.password", entityType: "DemoEnvironment", entityId: id, reason, failClosed: true });
+  response.json({ ok: true });
+}

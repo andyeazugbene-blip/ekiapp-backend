@@ -261,6 +261,8 @@ async function logCommunication(params: {
   title: string;
   body: string;
   status?: string;
+  providerRef?: string | null;
+  statusDetail?: string | null;
   metadata?: Record<string, unknown>;
 }): Promise<string | undefined> {
   try {
@@ -274,6 +276,8 @@ async function logCommunication(params: {
         title: params.title,
         body: params.body,
         status: params.status ?? "SENT",
+        providerRef: params.providerRef ?? null,
+        statusDetail: params.statusDetail ?? null,
         metadata: (params.metadata ?? undefined) as Prisma.InputJsonValue | undefined,
       },
     });
@@ -425,7 +429,8 @@ export const communicationService = {
             const emailLogId = randomUUID();
             promises.push(
               enqueueEmail({ to: params.recipientEmail, subject: title, html, tags: [{ name: "log_id", value: emailLogId }] })
-                .then(() => logSendOutcome({
+                // Record what the provider said, so a reminder is never reported as sent when it wasn't.
+                .then((sent) => logSendOutcome({
                   id: emailLogId,
                   recipientId: params.recipientId,
                   recipientType: template.recipientType,
@@ -433,8 +438,11 @@ export const communicationService = {
                   channel: "email",
                   title,
                   body,
-                  status: "QUEUED",
-                }, "queued").then(() => true))
+                  status: sent.ok ? "SENT" : "FAILED",
+                  providerRef: sent.ok ? sent.id ?? null : null,
+                  statusDetail: sent.ok ? "provider_accepted" : sent.error ?? "send_failed",
+                  ...(sent.ok ? {} : { metadata: { error: sent.error ?? "send_failed" } }),
+                }, sent.ok ? "queued" : "failed").then(() => sent.ok))
                 .catch((err) => {
                   logger.warn("Communication email failed", { eventKey: params.eventKey, error: String(err) });
                   return logSendOutcome({
@@ -457,14 +465,18 @@ export const communicationService = {
           attemptedAnyChannel = true;
           promises.push(
             sendPushToUser(params.recipientId, { title, body, data: { type: params.eventKey, ...params.data } })
-              .then(() => logSendOutcome({
+              // A user with no registered phone gets nothing, so that's recorded as a failure, not a send.
+              .then((push) => logSendOutcome({
                 recipientId: params.recipientId,
                 recipientType: template.recipientType,
                 eventKey: params.eventKey,
                 channel: "push",
                 title,
                 body,
-              }, "queued").then(() => true))
+                status: push.accepted > 0 ? "SENT" : "FAILED",
+                providerRef: push.ticketIds[0] ?? null,
+                statusDetail: push.accepted > 0 ? "expo_accepted_receipt_pending" : push.tokens === 0 ? "no_push_tokens" : push.error ?? "provider_rejected",
+              }, push.accepted > 0 ? "queued" : "failed").then(() => push.accepted > 0))
               .catch((err) => {
                 logger.warn("Communication push failed", { eventKey: params.eventKey, error: String(err) });
                 return logSendOutcome({

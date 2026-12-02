@@ -40,6 +40,11 @@ export const FIRST_SALE_PAID_STATUSES = ["PAID", "CONFIRMED", "PROCESSING", "DIS
 // spec until the cron frequency changes (needs a Vercel plan that allows
 // more than one cron run per day).
 const P2_TOUCH_HOURS = [4, 24, 72] as const;
+const P2_MIN_GAP_MS = 20 * 60 * 60 * 1000;
+const P2_TOUCH_TYPES = [
+  "REGISTRATION_REMINDER", "FIRST_PRODUCT_REMINDER", "DRAFT_PRODUCT_REMINDER", "DELIVERY_SETUP_REMINDER", "VERIFICATION_REMINDER",
+  "FIRST_SALE", "FIRST_SALE_DIAGNOSTIC", "POST_SALE_TRANSITION", "STORE_SHARE_REMINDER",
+] as const;
 const HOUR_MS = 60 * 60 * 1000;
 
 /** Every P2 touch number (1-based) whose threshold has already passed. */
@@ -85,9 +90,18 @@ async function scheduleP2Touches(input: {
   // designed. Fix: look up which of the due touches already have a real
   // SENT row first, and only ever attempt the ones that don't — an
   // already-sent touch no longer competes for the coalescing slot at all.
+  // One onboarding nudge per person a day. A vendor who has waited a long
+  // time has every touch due at once, and the 10-minute scheduler would
+  // otherwise send them minutes apart (found 2 December 2026).
+  const recentNudge = await prisma.automationRun.findFirst({
+    where: { recipientUserId: input.recipientUserId, type: { in: [...P2_TOUCH_TYPES] }, status: "SENT", sentAt: { gte: new Date(Date.now() - P2_MIN_GAP_MS) } },
+    select: { id: true },
+  });
+  if (recentNudge) return 0;
+
   const candidateKeys = dueTouchNumbers.map((n) => `${input.type}:${input.subjectPrefix}:touch${n}`);
   const alreadySent = await automationService.listSentDedupeKeys(candidateKeys);
-  const touchesToAttempt = dueTouchNumbers.filter((n) => !alreadySent.has(`${input.type}:${input.subjectPrefix}:touch${n}`));
+  const touchesToAttempt = dueTouchNumbers.filter((n) => !alreadySent.has(`${input.type}:${input.subjectPrefix}:touch${n}`)).slice(0, 1);
   if (touchesToAttempt.length === 0) return 0;
 
   let scheduled = 0;
@@ -179,13 +193,17 @@ async function loadOnboardingProgressCandidates() {
   const vendors = await prisma.vendor.findMany({
     where: {
       isSuspended: false,
+      isTest: false,
+      closedAt: null,
       orderItems: { none: { order: { status: { in: [...FIRST_SALE_PAID_STATUSES] } } } },
     },
+    // Oldest first, so a long-waiting vendor is never pushed out of the batch.
+    orderBy: { createdAt: "asc" },
     select: {
-      id: true, userId: true, storeName: true, verificationStatus: true, stripeVerificationSessionId: true, createdAt: true,
+      id: true, userId: true, storeName: true, verificationStatus: true, stripeVerificationSessionId: true, stripeIdentityStatus: true, createdAt: true,
       _count: { select: { products: { where: { isActive: true } } } },
     },
-    take: 200,
+    take: 1000,
   });
   const zoneCounts = vendors.length
     ? await prisma.deliveryZone.groupBy({ by: ["vendorId"], where: { vendorId: { in: vendors.map((v) => v.id) } }, _count: { _all: true } })
@@ -197,6 +215,8 @@ async function loadOnboardingProgressCandidates() {
     hasDelivery: hasDeliveryZone.has(v.id),
     isVerified: v.verificationStatus === "VERIFIED",
     hasVerificationSession: Boolean(v.stripeVerificationSessionId),
+    // Opening the ID check isn't finishing it: only Stripe reviewing or passing it stops the reminders.
+    verificationUnderway: v.stripeIdentityStatus === "processing" || v.stripeIdentityStatus === "verified",
   }));
 }
 
@@ -307,19 +327,19 @@ async function detectDeliverySetupReminder(): Promise<number> {
 }
 
 /**
- * VERIFICATION_REMINDER (spec R06): "Verification not started when
- * eligible." Candidates: has a product AND a delivery zone (the spec's
- * "when eligible" — verification only matters once there's something to
- * sell and somewhere to send it), not yet VERIFIED. Stops when a Stripe
- * Identity session ID exists: createStripeVerificationSession persists it
- * before returning the hosted verification flow, so subsequent reminders
- * do not continue after the vendor has started/submitted verification.
+ * VERIFICATION_REMINDER (spec R06, widened 2 December 2026 at the client's
+ * request): any live vendor who isn't verified, whether or not they've listed
+ * foodstuff yet. Opening the Stripe ID check doesn't stop it, because an
+ * abandoned check left vendors with no follow-up for weeks. It stops once
+ * Stripe is reviewing or has passed the check, or the vendor is verified.
  */
 async function detectVerificationReminder(): Promise<number> {
   const candidates = await loadOnboardingProgressCandidates();
   let scheduled = 0;
   for (const vendor of candidates) {
-    if (!vendor.hasProduct || !vendor.hasDelivery || vendor.isVerified || vendor.hasVerificationSession) continue;
+    // Client, 2 December 2026: a vendor who hasn't verified must be reminded, including one with
+    // no foodstuff yet and one who opened the ID check without finishing it.
+    if (vendor.isVerified || vendor.verificationUnderway) continue;
     const hoursSinceCreated = (Date.now() - vendor.createdAt.getTime()) / HOUR_MS;
     scheduled += await scheduleP2Touches({
       type: "VERIFICATION_REMINDER",

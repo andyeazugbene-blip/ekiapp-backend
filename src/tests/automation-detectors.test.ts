@@ -10,7 +10,7 @@ vi.mock("../lib/prisma", () => ({
     order: { findMany: vi.fn().mockResolvedValue([]) },
     orderItem: { findFirst: vi.fn().mockResolvedValue(null) },
     event: { count: vi.fn().mockResolvedValue(0) },
-    automationRun: { findMany: vi.fn().mockResolvedValue([]) },
+    automationRun: { findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn().mockResolvedValue(null) },
     automationRule: { findUnique: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
   },
 }));
@@ -70,7 +70,7 @@ describe("automationDetectors.runSweep — R04 incomplete product drafts", () =>
     m.automationRule.findUnique.mockResolvedValue({ state: "ACTIVE", timing: null } as never);
   }
 
-  it("schedules one task episode per incomplete draft at the 4h, 24h, and 72h P2 thresholds", async () => {
+  it("schedules the first due touch for an incomplete draft, then one a day", async () => {
     returnDrafts([draft(80)]);
 
     const results = await automationDetectors.runSweep();
@@ -78,10 +78,9 @@ describe("automationDetectors.runSweep — R04 incomplete product drafts", () =>
     expect(results.VENDOR_TRIAL_ENDING_DUE).toBe(0);
     expect(mockDispatchDueVendorTrialEnding).toHaveBeenCalledTimes(1);
     const calls = mockScheduleAutomation.mock.calls.map(([input]: any[]) => input).filter((input) => input.type === "DRAFT_PRODUCT_REMINDER");
-    expect(results.DRAFT_PRODUCT_REMINDER).toBe(3);
-    expect(calls.map((input) => input.subjectKey)).toEqual([
-      "draft-1:touch1", "draft-1:touch2", "draft-1:touch3",
-    ]);
+    // Overdue touches go out one a day, never in a burst.
+    expect(results.DRAFT_PRODUCT_REMINDER).toBe(1);
+    expect(calls.map((input) => input.subjectKey)).toEqual(["draft-1:touch1"]);
     expect(calls[0]).toEqual(expect.objectContaining({
       recipientUserId: "vendor-user-1",
       vendorId: "vendor-1",
@@ -257,11 +256,11 @@ describe("automationDetectors.runSweep — REGISTRATION_REMINDER (spec R01, 2026
     );
   });
 
-  it("at 30h since signup (past the 24h threshold too): both touch1 AND touch2 are attempted in the same sweep — each is its own dedupe key, so a daily cron that only samples once doesn't skip a threshold it's already past", async () => {
+  it("at 30h since signup: only touch1 goes in this sweep, touch2 follows a day later", async () => {
     m.user.findMany.mockResolvedValue([user({ createdAt: new Date(NOW.getTime() - 30 * 60 * 60 * 1000) })] as never);
     await automationDetectors.runSweep();
     const calls = mockScheduleAutomation.mock.calls.filter(([a]: any[]) => a.type === "REGISTRATION_REMINDER").map(([a]: any[]) => a.subjectKey);
-    expect(calls).toEqual(["user-1:touch1", "user-1:touch2"]);
+    expect(calls).toEqual(["user-1:touch1"]);
   });
 
   it("under 4h since signup gets no reminder at all", async () => {
@@ -270,11 +269,11 @@ describe("automationDetectors.runSweep — REGISTRATION_REMINDER (spec R01, 2026
     expect(mockScheduleAutomation).not.toHaveBeenCalledWith(expect.objectContaining({ type: "REGISTRATION_REMINDER" }));
   });
 
-  it("past 72h, exactly three touches have been attempted and no fourth is ever generated — the spec's 'maximum three sends per unresolved episode'", async () => {
+  it("past 72h, the overdue touches go one per sweep, never a burst", async () => {
     m.user.findMany.mockResolvedValue([user({ createdAt: new Date(NOW.getTime() - 10 * 24 * 60 * 60 * 1000) })] as never);
     await automationDetectors.runSweep();
     const calls = mockScheduleAutomation.mock.calls.filter(([a]: any[]) => a.type === "REGISTRATION_REMINDER").map(([a]: any[]) => a.subjectKey);
-    expect(calls).toEqual(["user-1:touch1", "user-1:touch2", "user-1:touch3"]);
+    expect(calls).toEqual(["user-1:touch1"]);
   });
 
   it("the candidate query itself excludes vendors who already have a Vendor profile, plus suspended/test accounts, and never targets buyers — self-cancelling, no separate 'cancel reminder' step needed", async () => {
@@ -382,13 +381,14 @@ describe("automationDetectors.runSweep — REORDER_REMINDER (vendor-configurable
 });
 
 describe("automationDetectors.runSweep — vendor onboarding progress rules (Notification Orchestration Spec v2, 2026-10-25: FIRST_SALE's old merged stage-switching copy split into R03/R05/R06/R11, each its own type on the 4h/24h/72h P2 cadence)", () => {
-  function candidate(overrides: Partial<{ id: string; userId: string; storeName: string; verificationStatus: string; stripeVerificationSessionId: string | null; products: number; hasZone: boolean; createdAt: Date }> = {}) {
+  function candidate(overrides: Partial<{ id: string; userId: string; storeName: string; verificationStatus: string; stripeVerificationSessionId: string | null; stripeIdentityStatus: string | null; products: number; hasZone: boolean; createdAt: Date }> = {}) {
     return {
       id: overrides.id ?? "vendor-1",
       userId: overrides.userId ?? "vendor-1-user",
       storeName: overrides.storeName ?? "Mama Eki",
       verificationStatus: overrides.verificationStatus ?? "VERIFIED",
       stripeVerificationSessionId: overrides.stripeVerificationSessionId ?? null,
+      stripeIdentityStatus: overrides.stripeIdentityStatus ?? null,
       // Default: store created exactly 4h before NOW, so the first touch is
       // due "today" for every pre-existing test unless a test overrides it.
       createdAt: overrides.createdAt ?? new Date(NOW.getTime() - 4 * 60 * 60 * 1000),
@@ -431,10 +431,23 @@ describe("automationDetectors.runSweep — vendor onboarding progress rules (Not
     );
   });
 
-  it("R06 stops reminding once a Stripe Identity session has been created, even before verification is approved", async () => {
-    mockCandidates(candidate({ products: 1, hasZone: true, verificationStatus: "PENDING", stripeVerificationSessionId: "vs_123" }));
+  it("R06 keeps reminding a vendor who opened the ID check but never finished it (client, 2 December 2026)", async () => {
+    mockCandidates(candidate({ products: 1, hasZone: true, verificationStatus: "PENDING", stripeVerificationSessionId: "vs_123", stripeIdentityStatus: "requires_input" }));
+    await automationDetectors.runSweep();
+    expect(mockScheduleAutomation).toHaveBeenCalledWith(expect.objectContaining({ type: "VERIFICATION_REMINDER" }));
+  });
+
+  it("R06 stops once Stripe is reviewing the check", async () => {
+    mockCandidates(candidate({ products: 1, hasZone: true, verificationStatus: "PENDING", stripeVerificationSessionId: "vs_123", stripeIdentityStatus: "processing" }));
     await automationDetectors.runSweep();
     expect(mockScheduleAutomation).not.toHaveBeenCalledWith(expect.objectContaining({ type: "VERIFICATION_REMINDER" }));
+  });
+
+  it("R06 reminds an unverified vendor with no foodstuff yet too", async () => {
+    mockCandidates(candidate({ products: 0, hasZone: false, verificationStatus: "PENDING" }));
+    await automationDetectors.runSweep();
+    expect(mockScheduleAutomation).toHaveBeenCalledWith(expect.objectContaining({ type: "VERIFICATION_REMINDER", vendorId: "vendor-1" }));
+    expect(mockScheduleAutomation).toHaveBeenCalledWith(expect.objectContaining({ type: "FIRST_PRODUCT_REMINDER", vendorId: "vendor-1" }));
   });
 
   it("R11 FIRST_SALE: a fully set-up, verified vendor gets the first-sale-campaign nudge, not any of the onboarding-step reminders", async () => {
@@ -463,18 +476,36 @@ describe("automationDetectors.runSweep — vendor onboarding progress rules (Not
     }
   });
 
-  it("at 30h (past 24h too): both touch1 and touch2 fire with distinct dedupe keys, matching the P2 'attempt every due threshold' design", async () => {
+  it("at 30h: one touch per sweep, so overdue reminders are spread a day apart", async () => {
     mockCandidates(candidate({ products: 0, createdAt: new Date(NOW.getTime() - 30 * 60 * 60 * 1000) }));
     await automationDetectors.runSweep();
     const keys = mockScheduleAutomation.mock.calls.filter(([a]: any[]) => a.type === "FIRST_PRODUCT_REMINDER").map(([a]: any[]) => a.subjectKey);
-    expect(keys).toEqual(["vendor-1:touch1", "vendor-1:touch2"]);
+    expect(keys).toEqual(["vendor-1:touch1"]);
   });
 
-  it("past 72h, exactly three touches total — never a fourth, matching the spec's 'maximum three sends per unresolved episode'", async () => {
+  it("past 72h: still one touch per sweep", async () => {
     mockCandidates(candidate({ products: 0, createdAt: new Date(NOW.getTime() - 10 * 24 * 60 * 60 * 1000) }));
     await automationDetectors.runSweep();
     const keys = mockScheduleAutomation.mock.calls.filter(([a]: any[]) => a.type === "FIRST_PRODUCT_REMINDER").map(([a]: any[]) => a.subjectKey);
-    expect(keys).toEqual(["vendor-1:touch1", "vendor-1:touch2", "vendor-1:touch3"]);
+    expect(keys).toEqual(["vendor-1:touch1"]);
+  });
+
+  it("the next touch goes once the earlier one was sent a day or more ago", async () => {
+    mockCandidates(candidate({ products: 0, createdAt: new Date(NOW.getTime() - 10 * 24 * 60 * 60 * 1000) }));
+    mockListSentDedupeKeys.mockResolvedValueOnce(new Set(["FIRST_PRODUCT_REMINDER:vendor-1:touch1"]));
+    await automationDetectors.runSweep();
+    const keys = mockScheduleAutomation.mock.calls.filter(([a]: any[]) => a.type === "FIRST_PRODUCT_REMINDER").map(([a]: any[]) => a.subjectKey);
+    expect(keys).toEqual(["vendor-1:touch2"]);
+  });
+
+  it("nothing more goes to someone who got an onboarding nudge in the last 20 hours", async () => {
+    mockCandidates(candidate({ products: 0, verificationStatus: "PENDING", createdAt: new Date(NOW.getTime() - 10 * 24 * 60 * 60 * 1000) }));
+    m.automationRun.findFirst.mockResolvedValue({ id: "recent" } as never);
+    await automationDetectors.runSweep();
+    m.automationRun.findFirst.mockResolvedValue(null as never);
+    for (const type of ["FIRST_PRODUCT_REMINDER", "VERIFICATION_REMINDER"]) {
+      expect(mockScheduleAutomation).not.toHaveBeenCalledWith(expect.objectContaining({ type }));
+    }
   });
 
   it("production bug fix 2026-10-29: once touch1 already SENT (a real vendor's history), the next day's sweep does NOT re-attempt it — so touch2 never gets starved out of the one-per-sweep coalescing slot by a doomed repeat of an already-delivered touch", async () => {
@@ -601,13 +632,13 @@ describe("automationDetectors.runSweep — STORE_SHARE_REMINDER (spec R10, migra
   });
 
   it("cadence clock is the real readiness timestamp (later of first product / first delivery zone), not vendor.createdAt", async () => {
-    mockReady(30); // ready 30h ago -> touch1 (4h) and touch2 (24h) both due
+    mockReady(30); // ready 30h ago -> touch1 (4h) and touch2 (24h) both due; one goes per sweep
     m.event.count.mockResolvedValue(0 as never);
 
     await automationDetectors.runSweep();
 
     const keys = mockScheduleAutomation.mock.calls.filter(([a]: any[]) => a.type === "STORE_SHARE_REMINDER").map(([a]: any[]) => a.subjectKey);
-    expect(keys).toEqual(["vendor-1:touch1", "vendor-1:touch2"]);
+    expect(keys).toEqual(["vendor-1:touch1"]);
     expect(m.product.groupBy).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ isActive: true, publishedAt: { not: null } }),
       _min: { publishedAt: true },

@@ -15,11 +15,11 @@ vi.mock("../lib/prisma", () => ({
 }));
 
 vi.mock("../lib/email-queue", () => ({
-  enqueueEmail: vi.fn().mockResolvedValue(undefined),
+  enqueueEmail: vi.fn().mockResolvedValue({ ok: true, id: "re_1" }),
 }));
 
 vi.mock("../lib/expo-push", () => ({
-  sendPushToUser: vi.fn().mockResolvedValue(undefined),
+  sendPushToUser: vi.fn().mockResolvedValue({ tokens: 1, accepted: 1, rejected: 0, ticketIds: ["t1"] }),
 }));
 
 vi.mock("../modules/notifications/notifications.service", () => ({
@@ -114,8 +114,8 @@ describe("communicationService.send — template variable interpolation", () => 
  */
 describe("communicationService.send — real outcome reporting", () => {
   beforeEach(() => {
-    mockEnqueueEmail.mockClear().mockResolvedValue(undefined);
-    mockSendPush.mockClear().mockResolvedValue(undefined);
+    mockEnqueueEmail.mockClear().mockResolvedValue({ ok: true, id: "re_1" });
+    mockSendPush.mockClear().mockResolvedValue({ tokens: 1, accepted: 1, rejected: 0, ticketIds: ["t1"] });
     mockNotificationCreate.mockClear().mockResolvedValue({ id: "notif-1" });
   });
 
@@ -210,8 +210,8 @@ describe("communicationService.send — real outcome reporting", () => {
  */
 describe("communicationService.send — data payload → deep-link contract (P0-3)", () => {
   beforeEach(() => {
-    mockEnqueueEmail.mockClear().mockResolvedValue(undefined);
-    mockSendPush.mockClear().mockResolvedValue(undefined);
+    mockEnqueueEmail.mockClear().mockResolvedValue({ ok: true, id: "re_1" });
+    mockSendPush.mockClear().mockResolvedValue({ tokens: 1, accepted: 1, rejected: 0, ticketIds: ["t1"] });
     mockNotificationCreate.mockClear().mockResolvedValue({ id: "notif-1" });
   });
 
@@ -282,8 +282,8 @@ describe("communicationService.send — data payload → deep-link contract (P0-
  */
 describe("communicationService.send — NOTIF-DUP-01: push must not re-fire when dedupeKey was already delivered", () => {
   beforeEach(async () => {
-    mockEnqueueEmail.mockClear().mockResolvedValue(undefined);
-    mockSendPush.mockClear().mockResolvedValue(undefined);
+    mockEnqueueEmail.mockClear().mockResolvedValue({ ok: true, id: "re_1" });
+    mockSendPush.mockClear().mockResolvedValue({ tokens: 1, accepted: 1, rejected: 0, ticketIds: ["t1"] });
     mockNotificationCreate.mockClear().mockResolvedValue({ id: "notif-1" });
     const { prisma } = await import("../lib/prisma");
     vi.mocked(prisma.notification.findUnique).mockReset().mockResolvedValue(null);
@@ -344,11 +344,35 @@ describe("communicationService.send -> canonical message events", () => {
 
   beforeEach(async () => {
     emit.mockClear();
-    mockEnqueueEmail.mockClear().mockResolvedValue(undefined);
-    mockSendPush.mockClear().mockResolvedValue(undefined);
+    mockEnqueueEmail.mockClear().mockResolvedValue({ ok: true, id: "re_1" });
+    mockSendPush.mockClear().mockResolvedValue({ tokens: 1, accepted: 1, rejected: 0, ticketIds: ["t1"] });
     mockNotificationCreate.mockClear().mockResolvedValue({ id: "notif-1" });
     const { prisma } = await import("../lib/prisma");
     vi.mocked(prisma.communicationLog.create).mockReset().mockResolvedValue({ id: "log-9" } as never);
+  });
+
+  it("an email the provider refused is recorded as failed, never as queued", async () => {
+    mockEnqueueEmail.mockResolvedValueOnce({ ok: false, error: "timeout_unconfirmed" });
+    const { prisma } = await import("../lib/prisma");
+    await communicationService.send({ eventKey: "welcome_buyer", recipientId: "buyer-1", recipientEmail: "b@example.com", variables: { name: "A" } });
+    const emailRow = vi.mocked(prisma.communicationLog.create).mock.calls.map((c) => (c[0] as { data: Record<string, unknown> }).data).find((d) => d.channel === "email");
+    expect(emailRow).toMatchObject({ status: "FAILED", statusDetail: "timeout_unconfirmed" });
+    expect(byName("message_failed").some((e) => (e.payload as { channel?: string }).channel === "email")).toBe(true);
+  });
+
+  it("an accepted email keeps the provider's id", async () => {
+    const { prisma } = await import("../lib/prisma");
+    await communicationService.send({ eventKey: "welcome_buyer", recipientId: "buyer-1", recipientEmail: "b@example.com", variables: { name: "A" } });
+    const emailRow = vi.mocked(prisma.communicationLog.create).mock.calls.map((c) => (c[0] as { data: Record<string, unknown> }).data).find((d) => d.channel === "email");
+    expect(emailRow).toMatchObject({ status: "SENT", providerRef: "re_1" });
+  });
+
+  it("push to someone with no registered phone is recorded as failed, not sent", async () => {
+    mockSendPush.mockResolvedValueOnce({ tokens: 0, accepted: 0, rejected: 0, ticketIds: [] });
+    const { prisma } = await import("../lib/prisma");
+    await communicationService.send({ eventKey: "vendor_verification_approved", recipientId: "vendor-user-1", recipientEmail: "v@example.com", variables: { store_name: "S" } });
+    const pushRow = vi.mocked(prisma.communicationLog.create).mock.calls.map((c) => (c[0] as { data: Record<string, unknown> }).data).find((d) => d.channel === "push");
+    expect(pushRow).toMatchObject({ status: "FAILED", statusDetail: "no_push_tokens" });
   });
 
   it("email accepted -> message_queued; in-app stored -> message_delivered; both carry the log id as a dedupe key", async () => {

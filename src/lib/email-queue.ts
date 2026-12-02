@@ -1,7 +1,7 @@
 import { emailsQueue } from "../queues";
-import { sendEmail } from "./email";
+import { sendEmailDetailed } from "./email";
 import { logger } from "./logger";
-import type { SendEmailInput } from "./email";
+import type { SendEmailInput, SendEmailResult } from "./email";
 
 /**
  * Send an email directly (non-blocking) — never throws.
@@ -15,22 +15,37 @@ import type { SendEmailInput } from "./email";
  * Best-effort-enqueues afterwards purely so a future worker, if one is ever
  * written and deployed, has a record to consume; delivery never depends on it.
  */
-export async function enqueueEmail(input: SendEmailInput): Promise<void> {
-  sendEmail(input).catch((error) => {
-    logger.error("Direct email send failed", {
-      to: input.to,
-      subject: input.subject,
-      errorMessage: error instanceof Error ? error.message : String(error),
-    });
+const SEND_TIMEOUT_MS = 10_000;
+
+/**
+ * Sends an email and waits for the provider's answer. Never throws.
+ *
+ * Bug fix 2026-12-02: this used to start the send without waiting for it.
+ * On Vercel the function can stop as soon as the response is sent, so the
+ * email might never leave, and callers recorded it as queued with no way to
+ * know. Production showed vendor reminder emails stuck as QUEUED for weeks.
+ */
+export async function enqueueEmail(input: SendEmailInput): Promise<SendEmailResult> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<SendEmailResult>((resolve) => {
+    timer = setTimeout(() => resolve({ ok: false, error: "timeout_unconfirmed" }), SEND_TIMEOUT_MS);
   });
+  const result = await Promise.race([
+    sendEmailDetailed(input).catch((error): SendEmailResult => ({ ok: false, error: error instanceof Error ? error.message : String(error) })),
+    timeout,
+  ]);
+  if (timer) clearTimeout(timer);
+  if (!result.ok) {
+    logger.error("Email send failed", { subject: input.subject, error: result.error });
+  }
 
   if (emailsQueue) {
     emailsQueue.add("send-email", input).catch((error) => {
       logger.warn("Email best-effort enqueue failed (non-blocking)", {
-        to: input.to,
         subject: input.subject,
         errorMessage: error instanceof Error ? error.message : String(error),
       });
     });
   }
+  return result;
 }
