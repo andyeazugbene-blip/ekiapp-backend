@@ -121,10 +121,10 @@ export const adminAnalyticsService = {
       prisma.user.count({ where: { role: UserRole.BUYER, createdAt: { gte: thirtyDaysAgo }, ...notTest() } }),
       prisma.vendor.count({ where: { createdAt: { gte: thirtyDaysAgo }, ...notTest() } }),
       prisma.vendorSubscription.findMany({
-        where: { status: "ACTIVE", sellerPlanId: { not: null } },
+        where: { status: "ACTIVE", sellerPlanId: { not: null }, ...notTestOf("vendor") },
         select: { sellerPlanId: true },
       }),
-      prisma.wallet.aggregate({ _sum: { pendingBalance: true } }),
+      prisma.wallet.aggregate({ where: notTestOf("vendor"), _sum: { pendingBalance: true } }),
       prisma.payoutRequest.aggregate({
         where: { status: "PENDING", ...notTestOf("vendor") },
         _sum: { amount: true },

@@ -314,6 +314,7 @@ import {
 } from "../community-buy/supplier-offers.controller";
 import { adminRestoreProduct, adminUnpublishProduct } from "./admin-products.controller";
 import { adminProvisionDemoAccount, adminCreateDemoAccount, adminFillDemoAccount } from "./admin-demo-accounts.controller";
+import { createDemoEnvironment, getDemoEnvironment, listDemoEnvironments, populateDemoEnvironment, resetDemoEnvironment, restoreDemoEnvironment, updateDemoCatalogue, updateDemoEnvironment } from "../demo/demo-environment.controller";
 import { adminCampaignsRouter } from "../campaigns/campaigns.routes";
 import { adminResetUsers } from "./admin-reset.controller";
 import { adminContactPrivacy, revealSupplierContact, revealUserContact, revealVendorContact } from "./admin-pii";
@@ -779,6 +780,15 @@ adminRouter.post("/users/bulk-delete", asyncHandler(requireAdminPermission("user
 adminRouter.post("/users/:id/demo-provision", asyncHandler(requireAdminPermission("users.mutate")), asyncHandler(require2fa), asyncHandler(adminProvisionDemoAccount));
 adminRouter.post("/users/:id/demo-fill", asyncHandler(requireAdminPermission("users.mutate")), asyncHandler(require2fa), asyncHandler(adminFillDemoAccount));
 adminRouter.post("/users/demo-create", asyncHandler(requireAdminPermission("users.mutate")), asyncHandler(require2fa), asyncHandler(adminCreateDemoAccount));
+// Reusable demo environments: create, populate, reset, restore, update the catalogue.
+adminRouter.get("/demo-environments", asyncHandler(requireAdminPermission("users.read")), asyncHandler(listDemoEnvironments));
+adminRouter.get("/demo-environments/:id", asyncHandler(requireAdminPermission("users.read")), asyncHandler(getDemoEnvironment));
+adminRouter.post("/demo-environments", asyncHandler(requireAdminPermission("users.mutate")), asyncHandler(require2fa), asyncHandler(createDemoEnvironment));
+adminRouter.patch("/demo-environments/:id", asyncHandler(requireAdminPermission("users.mutate")), asyncHandler(updateDemoEnvironment));
+adminRouter.post("/demo-environments/:id/populate", asyncHandler(requireAdminPermission("users.mutate")), asyncHandler(require2fa), asyncHandler(populateDemoEnvironment));
+adminRouter.post("/demo-environments/:id/reset", asyncHandler(requireAdminPermission("users.mutate")), asyncHandler(require2fa), asyncHandler(resetDemoEnvironment));
+adminRouter.post("/demo-environments/:id/restore", asyncHandler(requireAdminPermission("users.mutate")), asyncHandler(require2fa), asyncHandler(restoreDemoEnvironment));
+adminRouter.put("/demo-environments/:id/catalogue", asyncHandler(requireAdminPermission("users.mutate")), asyncHandler(require2fa), asyncHandler(updateDemoCatalogue));
 
 // Escrow health monitoring
 adminRouter.get("/escrow/health", asyncHandler(requireAdminPermission("escrow.read")), asyncHandler(getEscrowHealth));

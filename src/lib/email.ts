@@ -45,6 +45,13 @@ function isProduction(): boolean {
  * broadcast logging can record the real outcome.
  */
 export async function sendEmailDetailed(input: SendEmailInput): Promise<SendEmailResult> {
+  // Demo customers use the reserved .invalid domain (RFC 2606), which can never receive mail.
+  // Refusing here keeps demo activity off the email provider and its sender reputation.
+  const recipients = Array.isArray(input.to) ? input.to : [input.to];
+  if (recipients.some((address) => typeof address === "string" && /\.invalid>?$/i.test(address.trim()))) {
+    logger.info("Email not sent: demo address", { subject: input.subject });
+    return { ok: false, error: "demo_address" };
+  }
   if (!resend) {
     if (isProduction()) {
       logger.error("Email NOT sent: no email provider configured (RESEND_API_KEY missing)", {
