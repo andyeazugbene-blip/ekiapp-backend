@@ -234,6 +234,11 @@ model User {
   tokenVersion             Int                       @default(0)
   failedLoginAttempts      Int                       @default(0)
   lockedUntil              DateTime?
+  // Last result of the app's attempt to register this person's phone for notifications:
+  // registered, denied, unsupported or error. Lets support see why push isn't arriving.
+  pushStatus               String?
+  pushStatusDetail         String?
+  pushStatusAt             DateTime?
   isSuspended              Boolean                   @default(false)
   suspendedReason          String?
   // Handbook 4.3 / 14.5: who/when/why for a suspension, plus the anonymised

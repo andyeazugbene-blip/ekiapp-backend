@@ -532,6 +532,56 @@ async function writeCommunityBuys(db: Db, ctx: EnvironmentContext, customers: Ma
   await rememberIn(db, ctx.id, "community", "CommunityCampaign", String(specs.length));
 }
 
+/**
+ * Copies listing edits made in the app back into the catalogue, so a reset
+ * or restore keeps them. A vendor naturally adds photos and fixes details in
+ * the app itself. Listings added in the app join the catalogue under a new
+ * key. Stock isn't copied, because filming changes it.
+ */
+async function captureStoreIntoCatalogue(ctx: EnvironmentContext): Promise<number> {
+  const rows = await prisma.product.findMany({
+    where: { vendorId: ctx.vendor.id },
+    select: { id: true, title: true, description: true, priceInCents: true, costAmount: true, weightGrams: true, category: true, stock: true, images: true, isActive: true },
+  });
+  if (rows.length === 0) return 0;
+  const keyById = new Map((await prisma.demoRecord.findMany({ where: { environmentId: ctx.id, model: "Product" } })).map((r) => [r.recordId, r.key.replace(/^product:/, "")]));
+  const products = [...ctx.catalogue.products];
+  const byKey = new Map(products.map((p, i) => [p.key, i]));
+  const used = new Set(products.map((p) => p.key));
+  let changed = 0;
+  for (const row of rows) {
+    const key = keyById.get(row.id);
+    const fromApp = {
+      title: row.title,
+      description: row.description ?? "",
+      priceMinor: row.priceInCents,
+      ...(row.costAmount !== null ? { costMinor: row.costAmount } : {}),
+      weightGrams: row.weightGrams && row.weightGrams > 0 ? row.weightGrams : 500,
+      category: row.category?.trim() || "Other",
+      images: row.images.filter((url) => /^https:\/\//.test(url)),
+    };
+    if (key && byKey.has(key)) {
+      const index = byKey.get(key)!;
+      const before = JSON.stringify(products[index]);
+      products[index] = { ...products[index], ...fromApp };
+      if (JSON.stringify(products[index]) !== before) changed++;
+    } else if (!key && row.isActive && fromApp.priceMinor > 0) {
+      const base = row.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50) || "product";
+      let candidate = base;
+      for (let n = 2; used.has(candidate); n++) candidate = `${base}-${n}`;
+      used.add(candidate);
+      products.push({ key: candidate, ...fromApp, stock: Math.max(row.stock, 1), popularity: 5 });
+      changed++;
+    }
+  }
+  if (changed) {
+    const catalogue = validateDemoCatalogue({ ...ctx.catalogue, products });
+    await prisma.demoEnvironment.update({ where: { id: ctx.id }, data: { catalogue: catalogue as unknown as Prisma.InputJsonValue } });
+    ctx.catalogue = catalogue;
+  }
+  return changed;
+}
+
 /** Live figures, counted from the seeded records, never stored. */
 async function summarise(ctx: EnvironmentContext) {
   const since30 = new Date(Date.now() - 30 * DAY);
@@ -669,11 +719,15 @@ export const demoEnvironmentService = {
   async reset(id: string) {
     const ctx = await loadContext(id);
     const roots = await demoRoots(ctx);
+    const kept = await captureStoreIntoCatalogue(ctx);
     // Store visits are recorded in the audit log, which is append-only, so a demo never
     // invents them: visit and traffic figures come from real visits to the demo store's link.
     const purged: PurgeResult = await prisma.$transaction((tx) => purgeDemoActivity(tx, roots), { timeout: 240_000, maxWait: 15_000 });
     await prisma.demoRecord.deleteMany({ where: { environmentId: id, model: { not: "User" } } });
-    return finish(id, "reset", [{ label: "Removed demo activity", ok: true }], { purged });
+    return finish(id, "reset", [
+      ...(kept ? [{ label: `Kept ${kept} listing change${kept > 1 ? "s" : ""} made in the app`, ok: true }] : []),
+      { label: "Removed demo activity", ok: true },
+    ], { purged });
   },
 
   /** Reset, then populate: the same story, with dates moved to today. */

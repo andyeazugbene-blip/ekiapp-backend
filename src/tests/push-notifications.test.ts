@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 vi.mock("../lib/prisma", () => ({
   prisma: {
     pushToken: { upsert: vi.fn(), deleteMany: vi.fn(), findMany: vi.fn() },
+    user: { update: vi.fn().mockResolvedValue({}) },
     pushTicket: { createMany: vi.fn(), findMany: vi.fn(), deleteMany: vi.fn() },
   },
 }));
@@ -335,5 +336,25 @@ describe("checkPushReceipts -> canonical message events", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { t1: { status: "ok" } } }) }));
     await checkPushReceipts();
     expect(emit).not.toHaveBeenCalled();
+  });
+});
+
+describe("pushTokensService.recordStatus — why a phone isn't registered", () => {
+  it("stores a known status with its detail", async () => {
+    await pushTokensService.recordStatus("user-1", "error", "ios: token: no valid aps-environment entitlement");
+    expect(m.user.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "user-1" },
+      data: expect.objectContaining({ pushStatus: "error", pushStatusDetail: "ios: token: no valid aps-environment entitlement" }),
+    }));
+  });
+
+  it("refuses an unknown status", async () => {
+    await expect(pushTokensService.recordStatus("user-1", "registered")).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it("a successful registration marks the phone as registered", async () => {
+    m.pushToken.upsert.mockResolvedValue({ id: "pt-1", platform: "ios" } as never);
+    await pushTokensService.register("user-1", "ExponentPushToken[abc]", "ios");
+    expect(m.user.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ pushStatus: "registered" }) }));
   });
 });

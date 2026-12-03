@@ -33,3 +33,10 @@ export async function removePushToken(request: Request, response: Response): Pro
   await pushTokensService.remove(requireUserId(request), decodeURIComponent(token));
   response.status(200).json({ success: true });
 }
+
+export async function reportPushStatus(request: Request, response: Response): Promise<void> {
+  const { status, detail } = (request.body ?? {}) as { status?: unknown; detail?: unknown };
+  if (typeof status !== "string") throw new AppError("status is required", 400);
+  await pushTokensService.recordStatus(requireUserId(request), status, typeof detail === "string" ? detail : undefined);
+  response.status(204).end();
+}
