@@ -179,6 +179,9 @@ export const adminListingsService = {
         suspensionEvidence: true,
         anonymisedAt: true,
         lastActiveAt: true,
+        pushStatus: true,
+        pushStatusDetail: true,
+        pushStatusAt: true,
         isTest: true,
         avatar: true,
         trustScore: true,
@@ -223,6 +226,7 @@ export const adminListingsService = {
       recentOrders,
       orderCount,
       supportConversationId: supportConversation?.id ?? null,
+      pushDevices: await prisma.pushToken.count({ where: { userId } }),
     };
   },
 

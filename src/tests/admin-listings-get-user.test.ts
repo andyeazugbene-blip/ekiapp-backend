@@ -12,6 +12,7 @@ vi.mock("../lib/prisma", () => ({
     user: { findUnique: vi.fn() },
     order: { findMany: vi.fn(), count: vi.fn() },
     conversation: { findFirst: vi.fn() },
+    pushToken: { count: vi.fn().mockResolvedValue(0) },
   },
 }));
 
