@@ -30,7 +30,43 @@ export interface ValidatePromoInput extends StoreScopedPromoInput {
    * product-scoped coupon's discount against only the matching items rather
    * than the whole order — see promos.service.ts's validatePromo().
    */
-  items?: { productId: string; amount: number }[];
+  items?: { productId: string; amount: number; quantity?: number }[];
+}
+
+interface PublicDealBase {
+  id: string;
+  vendorId: string;
+  code: string;
+  value: number;
+  type: string;
+  storeName: string;
+  storeSlug?: string;
+  currency?: string;
+}
+
+/** A bundle on the storefront. Bundles made before 2026-09 carry only the base fields. */
+export interface PublicBundleDeal extends PublicDealBase {
+  kind: "bundle";
+  productIds: string[];
+  name?: string;
+  bundlePriceMinor?: number;
+  regularPriceMinor?: number;
+  quantityAvailable?: number | null;
+  items?: { productId: string; title: string; priceMinor: number; currency: string; image: string | null }[];
+  shareUrl?: string;
+}
+
+/** A flash sale on the storefront. Sales made before 2026-09 carry only the base fields. */
+export interface PublicFlashDeal extends PublicDealBase {
+  kind: "flash";
+  productId: string;
+  endsAt: string | null;
+  startsAt?: string;
+  productTitle?: string;
+  image?: string | null;
+  salePriceMinor?: number;
+  regularPriceMinor?: number;
+  shareUrl?: string;
 }
 
 export interface PromoValidationResult {

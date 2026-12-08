@@ -13,7 +13,7 @@ import { ledgerService } from "../ledger/ledger.service";
 import { LedgerAccountType, LedgerDirection, LedgerOwnerType } from "@prisma/client";
 import { enqueueProductStockDepleted } from "../products/product-stock-events";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
-import { assertSameAccountWorld } from "../../shared/test-accounts";
+import { assertSameAccountWorld, viewerIsTest } from "../../shared/test-accounts";
 
 export interface InitializeEscrowInput {
   cartId: string;
@@ -125,6 +125,7 @@ export const paystackService = {
 
     // Get buyer email
     await assertSameAccountWorld(buyerId, [vendorId]);
+    const accountIsTest = await viewerIsTest(buyerId);
     const buyer = await prisma.user.findUnique({ where: { id: buyerId }, select: { email: true } });
     if (!buyer) throw new AppError("Buyer not found", 404);
 
@@ -150,6 +151,7 @@ export const paystackService = {
           buyerId,
           vendorId,
           orderNumber,
+          isTest: accountIsTest,
           status: "PENDING",
           escrowType: "DOMESTIC_AFRICA",
           subtotalAmount: subtotal,

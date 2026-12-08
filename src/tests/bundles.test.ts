@@ -154,14 +154,37 @@ describe("bundlesService.listPublic — sold-out bundles never shown for sale", 
   // A bundle can't be honoured once any one of its products is unpublished
   // (drafted) — it must drop off the public feed the moment a vendor does
   // that to any item, without anyone touching the bundle row itself.
-  it("also requires every item's product to still be published (isActive)", async () => {
+  it("requires every item's product to be published and in stock, and the bundle's code to be on", async () => {
     m.bundle.findMany.mockResolvedValue([]);
     await bundlesService.listPublic();
     expect(m.bundle.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ items: { every: { product: { isActive: true } } } }),
+        where: expect.objectContaining({
+          items: { some: {}, every: { product: { isActive: true, stock: { gt: 0 } } } },
+          promoCode: { isActive: true },
+        }),
       }),
     );
+  });
+
+  it("returns what the storefront needs to show and sell the bundle", async () => {
+    m.bundle.findMany.mockResolvedValue([
+      {
+        id: "egusi", vendorId: "vendor-1", name: "Egusi Soup Bundle", bundlePriceMinor: 2500, currency: "GBP",
+        vendor: { storeName: "Queen Foods", storeSlug: "queen-foods" },
+        items: [
+          { productId: "p1", product: { id: "p1", title: "Egusi", priceInCents: 1800, currency: "GBP", images: ["https://img/egusi.jpg"] } },
+          { productId: "p2", product: { id: "p2", title: "Palm Oil", priceInCents: 1200, currency: "GBP", images: [] } },
+        ],
+        promoCode: { code: "BUNDLEX", type: "FIXED_AMOUNT", value: 500, maxUses: null, usedCount: 0 },
+      },
+    ] as never);
+    const [bundle] = await bundlesService.listPublic();
+    expect(bundle).toMatchObject({
+      name: "Egusi Soup Bundle", code: "BUNDLEX", bundlePriceMinor: 2500, regularPriceMinor: 3000, quantityAvailable: null,
+      productIds: ["p1", "p2"],
+      items: [{ productId: "p1", title: "Egusi", image: "https://img/egusi.jpg" }, { productId: "p2", title: "Palm Oil", image: null }],
+    });
   });
 
   it("excludes a bundle whose maxUses has been reached, includes one that hasn't", async () => {
@@ -169,14 +192,14 @@ describe("bundlesService.listPublic — sold-out bundles never shown for sale", 
       {
         id: "bundle-sold-out", vendorId: "vendor-1", name: "Gone", bundlePriceMinor: 1000, currency: "GBP",
         vendor: { storeName: "Queen Foods", storeSlug: "queen-foods" },
-        items: [{ productId: "p1", product: { priceInCents: 1000 } }],
-        promoCode: { code: "BUNDLE1", maxUses: 5, usedCount: 5 },
+        items: [{ productId: "p1", product: { id: "p1", title: "A", priceInCents: 1000, currency: "GBP", images: [] } }],
+        promoCode: { code: "BUNDLE1", type: "FIXED_AMOUNT", value: 100, maxUses: 5, usedCount: 5 },
       },
       {
         id: "bundle-available", vendorId: "vendor-1", name: "Available", bundlePriceMinor: 1000, currency: "GBP",
         vendor: { storeName: "Queen Foods", storeSlug: "queen-foods" },
-        items: [{ productId: "p2", product: { priceInCents: 1000 } }],
-        promoCode: { code: "BUNDLE2", maxUses: 5, usedCount: 2 },
+        items: [{ productId: "p2", product: { id: "p2", title: "B", priceInCents: 1000, currency: "GBP", images: [] } }],
+        promoCode: { code: "BUNDLE2", type: "FIXED_AMOUNT", value: 100, maxUses: 5, usedCount: 2 },
       },
     ] as never);
 

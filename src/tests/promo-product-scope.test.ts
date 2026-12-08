@@ -164,3 +164,87 @@ describe("listVendorPromoCodes — the real column is authoritative over the aud
     expect(view.productIds).toEqual(["prod-A", "prod-C"]);
   });
 });
+
+// 2026-12-08: a bundle's code was store-wide, so it took the bundle saving
+// off any order from that store, bundle items or not. A flash sale's code
+// took the per-unit saving off once, however many units were bought.
+describe("validatePromo — bundle codes", () => {
+  const bundlePromo = () => promo({
+    code: "BUNDLE202612AB", type: "FIXED_AMOUNT", value: 500,
+    bundle: { name: "Egusi Soup Bundle", isActive: true, items: [{ productId: "egusi" }, { productId: "palm-oil" }] },
+    flashSale: null,
+  });
+
+  it("refuses the code until every bundle item is in the cart", async () => {
+    m.promoCodeFindFirst.mockResolvedValue(bundlePromo());
+    await expect(promosService.validatePromo("buyer-1", {
+      code: "BUNDLE202612AB", orderAmount: 6000, vendorId: "vendor-1",
+      items: [{ productId: "egusi", amount: 1800 }, { productId: "yam", amount: 4200 }],
+    })).rejects.toMatchObject({ code: "BUNDLE_INCOMPLETE" });
+  });
+
+  it("gives the bundle saving once every item is in the cart", async () => {
+    m.promoCodeFindFirst.mockResolvedValue(bundlePromo());
+    const result = await promosService.validatePromo("buyer-1", {
+      code: "BUNDLE202612AB", orderAmount: 7200, vendorId: "vendor-1",
+      items: [{ productId: "egusi", amount: 1800 }, { productId: "palm-oil", amount: 1200 }, { productId: "yam", amount: 4200 }],
+    });
+    expect(result.discountAmount).toBe(500);
+  });
+
+  it("refuses a bundle the vendor switched off", async () => {
+    m.promoCodeFindFirst.mockResolvedValue(promo({ ...bundlePromo(), bundle: { name: "Old", isActive: false, items: [] } }));
+    await expect(promosService.validatePromo("buyer-1", { code: "BUNDLE202612AB", orderAmount: 3000, vendorId: "vendor-1", items: [] }))
+      .rejects.toMatchObject({ code: "DEAL_INACTIVE" });
+  });
+});
+
+describe("validatePromo — flash sale codes", () => {
+  const flashPromo = () => promo({
+    code: "FLASH202612CD", type: "FIXED_AMOUNT", value: 300,
+    bundle: null,
+    flashSale: { productId: "garri", isActive: true },
+  });
+
+  it("takes the sale saving off every unit of the sale product", async () => {
+    m.promoCodeFindFirst.mockResolvedValue(flashPromo());
+    const result = await promosService.validatePromo("buyer-1", {
+      code: "FLASH202612CD", orderAmount: 5000, vendorId: "vendor-1",
+      items: [{ productId: "garri", amount: 3000, quantity: 3 }, { productId: "yam", amount: 2000, quantity: 1 }],
+    });
+    expect(result.discountAmount).toBe(900);
+  });
+
+  it("does nothing for a cart without the sale product", async () => {
+    m.promoCodeFindFirst.mockResolvedValue(flashPromo());
+    await expect(promosService.validatePromo("buyer-1", {
+      code: "FLASH202612CD", orderAmount: 2000, vendorId: "vendor-1",
+      items: [{ productId: "yam", amount: 2000, quantity: 1 }],
+    })).rejects.toMatchObject({ code: "PROMO_NOT_APPLICABLE" });
+  });
+
+  it("refuses a sale whose code has expired", async () => {
+    m.promoCodeFindFirst.mockResolvedValue(promo({ ...flashPromo(), validUntil: new Date(Date.now() - 60_000) }));
+    await expect(promosService.validatePromo("buyer-1", {
+      code: "FLASH202612CD", orderAmount: 1000, vendorId: "vendor-1",
+      items: [{ productId: "garri", amount: 1000, quantity: 1 }],
+    })).rejects.toThrow("Promo code has expired");
+  });
+});
+
+describe("validatePromo — minimum spend message (8 Dec 2026 audit)", () => {
+  it("words the minimum in the store's currency, not raw cents", async () => {
+    m.vendorFindUnique.mockResolvedValue({ ...VENDOR, currency: "GBP" });
+    m.promoCodeFindFirst.mockResolvedValue(promo({ code: "WELCOME10", minOrderAmount: 1500 }));
+    await expect(
+      promosService.validatePromo("buyer-1", { code: "WELCOME10", orderAmount: 876, vendorId: "vendor-1" }),
+    ).rejects.toMatchObject({ statusCode: 400, code: "PROMO_MIN_ORDER", message: "Spend at least £15.00 to use this code" });
+  });
+
+  it("still accepts the code once the order reaches the minimum", async () => {
+    m.vendorFindUnique.mockResolvedValue({ ...VENDOR, currency: "GBP" });
+    m.promoCodeFindFirst.mockResolvedValue(promo({ code: "WELCOME10", type: "PERCENTAGE", value: 10, minOrderAmount: 1500 }));
+    const result = await promosService.validatePromo("buyer-1", { code: "WELCOME10", orderAmount: 1500, vendorId: "vendor-1" });
+    expect(result.discountAmount).toBe(150);
+  });
+});

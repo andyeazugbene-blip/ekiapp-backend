@@ -10,8 +10,10 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
+const world = vi.hoisted(() => ({ viewerIsTest: vi.fn(async () => false) }));
+
 vi.mock("../shared/test-accounts", () => ({
-  viewerIsTest: async () => false,
+  viewerIsTest: world.viewerIsTest,
   assertSameAccountWorld: async () => undefined,
   assertCardAllowedForAccount: async () => undefined,
 }));
@@ -53,6 +55,7 @@ const mValidatePromo = vi.mocked(promosService.validatePromo);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  world.viewerIsTest.mockResolvedValue(false);
   m.checkout.update.mockResolvedValue({} as never);
   // No active discount campaigns — irrelevant to the PaymentSheet response shape under test.
   m.campaign.findMany.mockResolvedValue([] as never);
@@ -453,5 +456,66 @@ describe("paymentsService.createPaymentIntent — PaymentSheet response shape", 
     expect(tx.promoRedemption.create).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ promoCodeId: "promo-1", buyerId: "buyer-1" }) }),
     );
+  });
+});
+
+describe("paymentsService.createPaymentIntent — December 2026 audit", () => {
+  function cartFrom(vendorId: string) {
+    m.cart.findUnique.mockResolvedValue({
+      id: "cart-1",
+      buyerId: "buyer-1",
+      items: [{ productId: "p1", quantity: 1, product: { vendorId, priceInCents: 1000, currency: "gbp", isActive: true, stock: 10, weightGrams: 100, title: "Item" } }],
+    } as never);
+    m.deliveryZone.findFirst.mockResolvedValue({ id: "zone-1", country: "united kingdom", isActive: true, currency: "gbp", baseFeeAmount: 0, feePerKgAmount: 0 } as never);
+  }
+  function transaction() {
+    const tx = {
+      product: { updateMany: vi.fn().mockResolvedValue({ count: 1 }), findUnique: vi.fn().mockResolvedValue(null) },
+      checkout: { create: vi.fn().mockResolvedValue({ id: "co-7" }) },
+      order: { create: vi.fn().mockResolvedValue({ id: "ord-7" }) },
+      orderItem: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
+      payment: { create: vi.fn().mockResolvedValue({ id: "pay-7", vendorEarningsAmount: 0, currency: "gbp" }) },
+      promoCode: { findFirst: vi.fn().mockResolvedValue({ id: "promo-1", maxUses: null }), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+      promoRedemption: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue({}) },
+    };
+    m.$transaction.mockImplementationOnce(async (cb: any) => cb(tx));
+    return tx;
+  }
+
+  it("finds a typed code among the stores in this cart only, whatever its case — two stores can both run WELCOME10", async () => {
+    cartFrom("v2");
+    transaction();
+    m.promoCode.findFirst.mockResolvedValue({ vendorId: "v2" } as never);
+    mValidatePromo.mockResolvedValue({ discountAmount: 100, code: "WELCOME10", type: "PERCENTAGE", value: 10 } as never);
+    mPiCreate.mockResolvedValue({ id: "pi_test_shared", client_secret: "secret" } as never);
+
+    await paymentsService.createPaymentIntent({ cartId: "cart-1", deliveryCountry: "united kingdom", promoCode: " welcome10 " }, "buyer-1");
+
+    expect(m.promoCode.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { code: "WELCOME10", isActive: true, vendorId: { in: ["v2"] } },
+    }));
+    expect(mValidatePromo).toHaveBeenCalledWith("buyer-1", expect.objectContaining({ code: "WELCOME10", vendorId: "v2" }));
+  });
+
+  it("saves a demo buyer's order and payment as demo, so they stay out of real revenue and payouts", async () => {
+    world.viewerIsTest.mockResolvedValue(true);
+    cartFrom("demo-vendor");
+    const tx = transaction();
+    mPiCreate.mockResolvedValue({ id: "pi_test_demo", client_secret: "secret" } as never);
+
+    await paymentsService.createPaymentIntent({ cartId: "cart-1", deliveryCountry: "united kingdom" }, "buyer-1");
+
+    expect(tx.order.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ isTest: true }) }));
+    expect(tx.payment.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ isTest: true }) }));
+  });
+
+  it("saves a real buyer's order as real", async () => {
+    cartFrom("v1");
+    const tx = transaction();
+    mPiCreate.mockResolvedValue({ id: "pi_test_real", client_secret: "secret" } as never);
+
+    await paymentsService.createPaymentIntent({ cartId: "cart-1", deliveryCountry: "united kingdom" }, "buyer-1");
+
+    expect(tx.order.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ isTest: false }) }));
   });
 });

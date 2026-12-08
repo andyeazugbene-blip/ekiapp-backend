@@ -1,4 +1,5 @@
 import { logger } from "../../lib/logger";
+import { resolveOfferAudience, type OfferAudience } from "../vendors/vendor-offer-audience.service";
 import { prisma } from "../../lib/prisma";
 import { pushNotifications } from "../../lib/push-notifications";
 import { isBlocked } from "../reports/reports.service";
@@ -290,38 +291,41 @@ export const messagesService = {
    * against real orders, one failure doesn't stop the rest, and repeating a
    * send (a retry after a partial failure) doesn't message anyone twice.
    */
-  async sendVendorOffer(userId: string, input: { buyerIds: string[]; message: string }) {
+  /**
+   * Sends a vendor's offer as an in-app message to each buyer in the
+   * audience who can receive marketing (see resolveOfferAudience). The
+   * audience is worked out here, from every buyer, not by the app; a list of
+   * buyerIds (older app builds) is checked the same way.
+   */
+  async sendVendorOffer(
+    userId: string,
+    input: { message: string; audience?: OfferAudience; buyerId?: string; productId?: string; buyerIds?: string[] },
+  ) {
     const message = input.message.trim();
     if (!message) throw new AppError("Write a message before sending an offer.", 400);
-    const buyerIds = [...new Set(input.buyerIds)];
-    if (buyerIds.length === 0) throw new AppError("Choose at least one buyer.", 400);
-    if (buyerIds.length > MAX_OFFER_RECIPIENTS) {
-      throw new AppError(`An offer can reach up to ${MAX_OFFER_RECIPIENTS} buyers at a time.`, 400);
-    }
 
     const vendor = await prisma.vendor.findUnique({ where: { userId }, select: { id: true } });
     if (!vendor) throw new AppError("Vendor profile required", 403);
 
-    const orders = await prisma.order.findMany({
-      where: { vendorId: vendor.id, buyerId: { in: buyerIds }, status: { notIn: ["PENDING", "FAILED", "CANCELLED"] } },
-      select: { id: true, buyerId: true },
-      orderBy: { createdAt: "desc" },
+    const buyerIds = input.buyerIds ? [...new Set(input.buyerIds)] : undefined;
+    if (!input.audience && (!buyerIds || buyerIds.length === 0)) throw new AppError("Choose at least one buyer.", 400);
+    const resolved = await resolveOfferAudience(vendor.id, input.audience ?? "all_buyers", {
+      buyerId: input.buyerId,
+      productId: input.productId,
+      buyerIds,
     });
-    const latestOrderByBuyer = new Map<string, string>();
-    for (const order of orders) {
-      if (!latestOrderByBuyer.has(order.buyerId)) latestOrderByBuyer.set(order.buyerId, order.id);
+    // Older app builds sent buyerIds that were never this store's buyers; count them too.
+    const notBuyers = buyerIds && !input.audience ? buyerIds.length - resolved.segmentTotal : 0;
+
+    if (resolved.recipients.length > MAX_OFFER_RECIPIENTS) {
+      throw new AppError(`An offer can reach up to ${MAX_OFFER_RECIPIENTS} buyers at a time.`, 400);
     }
 
     const repeatCutoff = new Date(Date.now() - OFFER_REPEAT_WINDOW_MS);
     let sent = 0;
     let alreadySent = 0;
-    let failed = 0;
-    for (const buyerId of buyerIds) {
-      const orderId = latestOrderByBuyer.get(buyerId);
-      if (!orderId) {
-        failed += 1;
-        continue;
-      }
+    let failed = notBuyers;
+    for (const { buyerId, orderId } of resolved.recipients) {
       try {
         const conversation = await this.createConversation(userId, { participantId: buyerId, orderId });
         const repeat = await prisma.message.findFirst({
@@ -340,15 +344,32 @@ export const messagesService = {
       }
     }
 
+    const breakdown = {
+      audience: resolved.audience,
+      segmentTotal: resolved.segmentTotal,
+      eligible: resolved.eligible,
+      excluded: resolved.excluded,
+      sent,
+      alreadySent,
+      failed,
+    };
     await recordAudit({
       actorId: userId,
       action: "VENDOR_OFFER_SENT",
       entityType: "Vendor",
       entityId: vendor.id,
-      metadata: { sent, alreadySent, failed },
+      metadata: breakdown,
     }).catch(() => undefined);
 
-    return { sent, alreadySent, failed };
+    return breakdown;
+  },
+
+  /** What an offer to this audience would reach, without sending anything. */
+  async previewVendorOfferAudience(userId: string, input: { audience: OfferAudience; buyerId?: string; productId?: string }) {
+    const vendor = await prisma.vendor.findUnique({ where: { userId }, select: { id: true } });
+    if (!vendor) throw new AppError("Vendor profile required", 403);
+    const { recipients: _recipients, ...breakdown } = await resolveOfferAudience(vendor.id, input.audience, input);
+    return breakdown;
   },
 
   async createConversation(

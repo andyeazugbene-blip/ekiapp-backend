@@ -134,7 +134,23 @@ export function validateValidatePromoInput(input: unknown): ValidatePromoInput {
     throw new AppError("vendorId or storeSlug is required", 400);
   }
 
-  return { ...scope, code: raw.code.trim().toUpperCase(), orderAmount };
+  // Optional cart lines, so a bundle, flash sale or product-scoped code can
+  // be checked against what is actually in the cart before checkout.
+  let items: ValidatePromoInput["items"];
+  if (raw.items !== undefined) {
+    if (!Array.isArray(raw.items)) throw new AppError("items must be an array", 400);
+    items = raw.items.map((entry, index) => {
+      const line = (entry ?? {}) as Record<string, unknown>;
+      const amount = Number(line.amount);
+      const quantity = line.quantity === undefined ? undefined : Number(line.quantity);
+      if (typeof line.productId !== "string" || !line.productId.trim()) throw new AppError(`items[${index}].productId is required`, 400);
+      if (!Number.isInteger(amount) || amount < 0) throw new AppError(`items[${index}].amount must be a whole number of cents`, 400);
+      if (quantity !== undefined && (!Number.isInteger(quantity) || quantity < 1)) throw new AppError(`items[${index}].quantity must be a positive whole number`, 400);
+      return { productId: line.productId.trim(), amount, ...(quantity !== undefined ? { quantity } : {}) };
+    });
+  }
+
+  return { ...scope, code: raw.code.trim().toUpperCase(), orderAmount, ...(items ? { items } : {}) };
 }
 
 export function validateCreateVendorPromoCodeInput(input: unknown): CreateVendorPromoCodeInput {

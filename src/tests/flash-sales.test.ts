@@ -119,14 +119,37 @@ describe("flashSalesService.listPublic — only real, currently-active-by-date s
 
   // A vendor unpublishing (drafting) the product must pull its flash sale
   // off the public feed immediately — without anyone touching the sale row.
-  it("also requires the underlying product to still be published (isActive)", async () => {
+  it("requires the product to be published and in stock, and the sale's code to be on", async () => {
     m.flashSale.findMany.mockResolvedValue([]);
     await flashSalesService.listPublic();
     expect(m.flashSale.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ product: { isActive: true } }),
+        where: expect.objectContaining({ product: { isActive: true, stock: { gt: 0 } }, promoCode: { isActive: true } }),
       }),
     );
+  });
+
+  it("shows a sale only between its start and end, whatever the server's time zone", async () => {
+    m.flashSale.findMany.mockResolvedValue([]);
+    const now = new Date("2026-12-06T09:30:00.000Z");
+    await flashSalesService.listPublic(false, now);
+    const where = (m.flashSale.findMany.mock.calls[0][0] as { where: Record<string, unknown> }).where;
+    expect(where.startsAt).toEqual({ lte: now });
+    expect(where.endsAt).toEqual({ gte: now });
+  });
+
+  it("returns the sale price next to the regular price", async () => {
+    m.flashSale.findMany.mockResolvedValue([
+      {
+        id: "f1", vendorId: "vendor-1", productId: "garri", salePriceMinor: 700, currency: "GBP",
+        startsAt: new Date("2026-12-06T00:00:00Z"), endsAt: new Date("2026-12-09T00:00:00Z"),
+        vendor: { storeName: "Queen Foods", storeSlug: "queen-foods" },
+        product: { id: "garri", title: "Yellow Garri", priceInCents: 1000, currency: "GBP", images: [] },
+        promoCode: { code: "FLASHX", type: "FIXED_AMOUNT", value: 300 },
+      },
+    ] as never);
+    const [sale] = await flashSalesService.listPublic();
+    expect(sale).toMatchObject({ productTitle: "Yellow Garri", salePriceMinor: 700, regularPriceMinor: 1000, code: "FLASHX", endsAt: "2026-12-09T00:00:00.000Z" });
   });
 });
 

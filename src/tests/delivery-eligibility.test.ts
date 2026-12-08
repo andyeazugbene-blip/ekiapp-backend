@@ -220,3 +220,24 @@ describe("deliveryService.calculate — per-vendor eligibility", () => {
     expect(after.deliveryAmount).toBe(200);
   });
 });
+
+describe("country spellings (2026-12-08: demo buyers saved as \"GB\" could not check out)", () => {
+  it("treats a country code, a short name and the full name as the same country", async () => {
+    const { countrySpellings } = await import("../shared/delivery-eligibility");
+    for (const input of ["GB", "gb", "UK", "United Kingdom"]) {
+      expect(countrySpellings(input)).toEqual(expect.arrayContaining(["United Kingdom", "UK", "GB"]));
+    }
+    expect(countrySpellings("Nigeria")).toEqual(["Nigeria"]);
+  });
+
+  it("finds a vendor's \"United Kingdom\" zone for a buyer whose country is \"GB\"", async () => {
+    const { resolveVendorDeliveryZone } = await import("../shared/delivery-eligibility");
+    m.deliveryZone.findFirst.mockResolvedValue({ id: "z", country: "United Kingdom", isActive: true } as never);
+
+    const result = await resolveVendorDeliveryZone("v1", "GB", null);
+
+    expect(result.eligible).toBe(true);
+    const where = (m.deliveryZone.findFirst.mock.calls.at(-1)![0] as { where: { OR: { country: { equals: string } }[] } }).where;
+    expect(where.OR.map((c) => c.country.equals)).toEqual(expect.arrayContaining(["GB", "United Kingdom"]));
+  });
+});

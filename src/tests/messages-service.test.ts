@@ -32,6 +32,13 @@ vi.mock("../lib/push-notifications", () => ({
 }));
 
 import { prisma } from "../lib/prisma";
+const audience = vi.hoisted(() => ({ resolveOfferAudience: vi.fn() }));
+vi.mock("../modules/vendors/vendor-offer-audience.service", () => ({ resolveOfferAudience: audience.resolveOfferAudience }));
+
+function resolved(recipients: { buyerId: string; orderId: string }[], segmentTotal = recipients.length) {
+  return { audience: "all_buyers", segmentTotal, eligible: recipients.length, excluded: {}, recipients };
+}
+
 import { messagesService } from "../modules/messages/messages.service";
 
 const m = vi.mocked(prisma, true) as any;
@@ -592,23 +599,33 @@ describe("sendVendorOffer", () => {
   });
 
   it("never messages someone who has not bought from this store", async () => {
-    m.order.findMany.mockResolvedValue([]);
-    await expect(messagesService.sendVendorOffer(OWNER.id, { buyerIds: [OTHER_BUYER.id], message: "Hi" })).resolves.toEqual({ sent: 0, alreadySent: 0, failed: 1 });
+    audience.resolveOfferAudience.mockResolvedValue(resolved([], 0));
+    await expect(messagesService.sendVendorOffer(OWNER.id, { buyerIds: [OTHER_BUYER.id], message: "Hi" })).resolves.toMatchObject({ sent: 0, alreadySent: 0, failed: 1 });
     expect(m.message.create).not.toHaveBeenCalled();
   });
 
   it("does not send the same offer twice when a send is retried", async () => {
-    m.order.findMany.mockResolvedValue([{ id: "order-b1", buyerId: BUYER.id }]);
+    audience.resolveOfferAudience.mockResolvedValue(resolved([{ buyerId: BUYER.id, orderId: "order-b1" }]));
     m.message.findFirst.mockResolvedValue({ id: "already" });
-    await expect(messagesService.sendVendorOffer(OWNER.id, { buyerIds: [BUYER.id], message: "Offer" })).resolves.toEqual({ sent: 0, alreadySent: 1, failed: 0 });
+    await expect(messagesService.sendVendorOffer(OWNER.id, { buyerIds: [BUYER.id], message: "Offer" })).resolves.toMatchObject({ sent: 0, alreadySent: 1, failed: 0 });
     expect(m.message.create).not.toHaveBeenCalled();
   });
 
   it("keeps sending to the rest when one buyer fails", async () => {
-    m.order.findMany.mockResolvedValue([{ id: "order-b1", buyerId: BUYER.id }, { id: "order-b2", buyerId: OTHER_BUYER.id }]);
+    audience.resolveOfferAudience.mockResolvedValue(resolved([{ buyerId: BUYER.id, orderId: "order-b1" }, { buyerId: OTHER_BUYER.id, orderId: "order-b2" }]));
     m.message.findFirst.mockResolvedValue(null);
     m.conversation.create.mockRejectedValueOnce(new Error("boom")).mockResolvedValue({ id: "conv-o" });
 
-    await expect(messagesService.sendVendorOffer(OWNER.id, { buyerIds: [BUYER.id, OTHER_BUYER.id], message: "Offer" })).resolves.toEqual({ sent: 1, alreadySent: 0, failed: 1 });
+    await expect(messagesService.sendVendorOffer(OWNER.id, { buyerIds: [BUYER.id, OTHER_BUYER.id], message: "Offer" })).resolves.toMatchObject({ sent: 1, alreadySent: 0, failed: 1 });
+  });
+
+  it("reports the audience, who was left out and why, and what was sent", async () => {
+    audience.resolveOfferAudience.mockResolvedValue({ audience: "inactive_buyers", segmentTotal: 12, eligible: 1, excluded: { no_marketing_consent: 11 }, recipients: [{ buyerId: BUYER.id, orderId: "order-b1" }] });
+    m.message.findFirst.mockResolvedValue(null);
+
+    const result = await messagesService.sendVendorOffer(OWNER.id, { audience: "inactive_buyers", message: "We miss you" });
+
+    expect(audience.resolveOfferAudience).toHaveBeenCalledWith("vendor-9", "inactive_buyers", expect.objectContaining({ buyerIds: undefined }));
+    expect(result).toEqual({ audience: "inactive_buyers", segmentTotal: 12, eligible: 1, excluded: { no_marketing_consent: 11 }, sent: 1, alreadySent: 0, failed: 0 });
   });
 });
