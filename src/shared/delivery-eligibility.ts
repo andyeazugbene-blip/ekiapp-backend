@@ -1,6 +1,7 @@
 import type { DeliveryZone } from "@prisma/client";
 
 import { prisma } from "../lib/prisma";
+import { countryNamesForMarketCode, resolveMarketCode } from "./currency";
 
 export type VendorEligibilityReason = "VENDOR_ZONE_INACTIVE" | "NO_COVERAGE" | "OVER_MAX_WEIGHT";
 
@@ -22,8 +23,25 @@ export interface VendorEligibilityResult {
  */
 export async function findGlobalDeliveryZone(country: string): Promise<DeliveryZone | null> {
   return prisma.deliveryZone.findFirst({
-    where: { vendorId: null, country: { equals: country, mode: "insensitive" }, isActive: true },
+    where: { vendorId: null, OR: countryMatch(country), isActive: true },
   });
+}
+
+/**
+ * Every spelling of the same country, so "GB", "UK" and "United Kingdom"
+ * all find a zone saved as "United Kingdom". Accounts made from a country
+ * code (Admin's demo accounts store "GB") and the app's "UK" default used
+ * to match nothing, and every item showed as undeliverable.
+ */
+export function countrySpellings(country: string): string[] {
+  const trimmed = country.trim();
+  const code = resolveMarketCode(trimmed);
+  const names = code ? [code, ...countryNamesForMarketCode(code)] : [];
+  return [...new Set([trimmed, ...names].filter(Boolean))];
+}
+
+function countryMatch(country: string) {
+  return countrySpellings(country).map((spelling) => ({ country: { equals: spelling, mode: "insensitive" as const } }));
 }
 
 /**
@@ -46,7 +64,7 @@ export async function resolveVendorDeliveryZone(
   globalZone: DeliveryZone | null,
 ): Promise<VendorEligibilityResult> {
   const vendorZone = await prisma.deliveryZone.findFirst({
-    where: { vendorId, country: { equals: country, mode: "insensitive" } },
+    where: { vendorId, OR: countryMatch(country) },
   });
 
   if (vendorZone) {

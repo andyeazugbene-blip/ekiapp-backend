@@ -15,6 +15,7 @@ import { resolveVendorCommission } from "../subscriptions/subscription-plan-util
 import { DEFAULT_DEMO_CATALOGUE, validateDemoCatalogue, type DemoCatalogue, type DemoCatalogueProduct } from "./demo-catalogue";
 import { DEMO_CUSTOMER_NAMES, planHistory, type PlannedOrder } from "./demo-history";
 import { purgeDemoActivity, type PurgeResult } from "./demo-purge";
+import { detectCartRecovery, detectReorderReminder } from "../automation/automation.detectors";
 import { createDemoRandom } from "./demo-random";
 
 /**
@@ -203,6 +204,25 @@ async function upsertCatalogue(ctx: EnvironmentContext): Promise<Map<string, { i
   return products;
 }
 
+/**
+ * The promo code a bundle or flash sale is bought through, made the same way
+ * bundlesService/flashSalesService make one: the saving as a fixed amount,
+ * scoped to the deal's products. Without it the deal shows but can't be bought.
+ */
+async function ensureDealPromo(
+  ctx: EnvironmentContext,
+  code: string,
+  data: { value: number; productIds: string[]; validFrom?: Date; validUntil?: Date | null },
+) {
+  const fields = { type: "FIXED_AMOUNT" as const, value: data.value, productIds: data.productIds, isActive: true, validFrom: data.validFrom ?? stamp(Date.now() - DAY), validUntil: data.validUntil ?? null };
+  return prisma.promoCode.upsert({
+    where: { vendorId_code: { vendorId: ctx.vendor.id, code } },
+    create: { vendorId: ctx.vendor.id, code, ...fields },
+    update: fields,
+    select: { id: true },
+  });
+}
+
 async function ensurePromotions(ctx: EnvironmentContext, products: Map<string, { id: string; product: DemoCatalogueProduct }>) {
   const list = [...products.values()];
   if (list.length === 0) return;
@@ -218,7 +238,9 @@ async function ensurePromotions(ctx: EnvironmentContext, products: Map<string, {
   const bundleProducts = list.slice(0, Math.min(4, list.length));
   const bundlePrice = Math.round(bundleProducts.reduce((sum, row) => sum + row.product.priceMinor, 0) * 0.85);
   const bundleRecord = await record(ctx.id, "bundle:soup-night");
-  const bundleData = { name: "Soup Night Bundle", bundlePriceMinor: bundlePrice, currency, isActive: true };
+  const bundleRegular = bundleProducts.reduce((sum, row) => sum + row.product.priceMinor, 0);
+  const bundlePromo = await ensureDealPromo(ctx, "BUNDLESOUPNIGHT", { value: bundleRegular - bundlePrice, productIds: bundleProducts.map((row) => row.id) });
+  const bundleData = { name: "Soup Night Bundle", bundlePriceMinor: bundlePrice, currency, isActive: true, promoCodeId: bundlePromo.id };
   let bundleId = bundleRecord ? (await prisma.bundle.findUnique({ where: { id: bundleRecord.recordId }, select: { id: true } }))?.id : undefined;
   if (bundleId) {
     await prisma.bundle.update({ where: { id: bundleId }, data: bundleData });
@@ -231,11 +253,13 @@ async function ensurePromotions(ctx: EnvironmentContext, products: Map<string, {
 
   // One flash sale running now and one starting soon, so both states can be shown.
   const sales = [
-    { key: "flash:now", row: list[1] ?? list[0], startsAt: now - DAY, endsAt: now + 2 * DAY, percent: 20 },
-    { key: "flash:soon", row: list[3] ?? list[0], startsAt: now + 3 * DAY, endsAt: now + 5 * DAY, percent: 15 },
+    { key: "flash:now", code: "FLASHNOW", row: list[1] ?? list[0], startsAt: now - DAY, endsAt: now + 2 * DAY, percent: 20 },
+    { key: "flash:soon", code: "FLASHSOON", row: list[3] ?? list[0], startsAt: now + 3 * DAY, endsAt: now + 5 * DAY, percent: 15 },
   ];
   for (const sale of sales) {
-    const data = { productId: sale.row.id, salePriceMinor: Math.round(sale.row.product.priceMinor * (1 - sale.percent / 100)), currency, startsAt: stamp(sale.startsAt), endsAt: stamp(sale.endsAt), isActive: true };
+    const salePriceMinor = Math.round(sale.row.product.priceMinor * (1 - sale.percent / 100));
+    const salePromo = await ensureDealPromo(ctx, sale.code, { value: sale.row.product.priceMinor - salePriceMinor, productIds: [sale.row.id], validFrom: stamp(sale.startsAt), validUntil: stamp(sale.endsAt) });
+    const data = { productId: sale.row.id, salePriceMinor, currency, startsAt: stamp(sale.startsAt), endsAt: stamp(sale.endsAt), isActive: true, promoCodeId: salePromo.id };
     const existing = await record(ctx.id, sale.key);
     const found = existing ? await prisma.flashSale.findUnique({ where: { id: existing.recordId }, select: { id: true } }) : null;
     if (found) await prisma.flashSale.update({ where: { id: found.id }, data });
@@ -269,6 +293,9 @@ async function writeHistory(
 
   // Ids are made here, so each planned order is matched to its row without relying on insert order.
   const ids = plan.orders.map(() => `c${Date.now().toString(36)}${randomBytes(8).toString("hex")}`);
+  // Same "Eki-" shape a real checkout gives, so the vendor's Orders list never shows a raw row id.
+  // Two characters longer than checkout's, because the whole batch is inserted at once.
+  const orderNumbers = plan.orders.map(() => `Eki-${randomBytes(4).toString("hex").slice(0, 7).toUpperCase()}`);
   const orders = await db.order.createManyAndReturn({
     data: plan.orders.map((order, index) => {
       const customer = customers.get(order.customerKey)!;
@@ -276,7 +303,7 @@ async function writeHistory(
       const platformFee = calculatePlatformFee(subtotal, feeBps);
       const total = subtotal + order.deliveryFeeMinor;
       return {
-        id: ids[index], isTest: true, buyerId: customer.userId, vendorId: ctx.vendor.id, status: order.status,
+        id: ids[index], orderNumber: orderNumbers[index], isTest: true, buyerId: customer.userId, vendorId: ctx.vendor.id, status: order.status,
         subtotalAmount: subtotal, deliveryFeeAmount: order.deliveryFeeMinor, platformFeeAmount: platformFee, vendorEarnings: total - platformFee,
         commissionBps: feeBps, totalAmount: total, currency, checkoutCurrency: currency, deliveryZoneId: zone?.id ?? null,
         deliveryAddress: customer.name, deliveredAt: order.deliveredAt ?? null,
@@ -485,7 +512,6 @@ async function writeSubscriptions(
 }
 
 async function writeCommunityBuys(db: Db, ctx: EnvironmentContext, customers: Map<string, { userId: string; addressId: string; name: string }>, products: Map<string, { id: string; product: DemoCatalogueProduct }>) {
-  if (await record(ctx.id, "community", db)) return;
   const now = Date.now();
   const code = countryCode(ctx);
   const organiser = (await db.organiserProfile.findUnique({ where: { userId: ctx.owner.id }, select: { id: true } }))
@@ -496,15 +522,29 @@ async function writeCommunityBuys(db: Db, ctx: EnvironmentContext, customers: Ma
     { title: "Bulk Garri for the Community", product: list[1] ?? list[0], shares: 16, joined: 12, status: "LIVE" as const, deadline: now + 4 * DAY },
     { title: "Stockfish Share, Family Size", product: list[4] ?? list[0], shares: 4, joined: 4, status: "LIVE" as const, deadline: now + 12 * DAY },
     { title: "Egusi Bulk Buy, December", product: list[0], shares: 22, joined: 15, status: "COMPLETED" as const, deadline: now - 20 * DAY },
+    // One cow, butchered and split into 40 equal shares of about 5 kg each.
+    // Goal and maximum are both 40: a cow can't be split into more shares.
+    {
+      title: "Cow Meat Share", product: list[0], shares: 26, joined: 18, status: "LIVE" as const, deadline: now + 6 * DAY,
+      override: {
+        description: "We're buying one whole grass-fed cow from a farm we know and splitting it into 40 equal shares of about 5 kg — mixed cuts, bone-in, butchered and bagged. Collection from the organiser on the day the meat arrives. Up to 4 shares each.",
+        pricePerShareMinor: 4500, minimumShares: 30, goalShares: 40, maximumShares: 40, perBuyerMaxShares: 4, unit: "share (about 5 kg)", quantityPerOrder: 1, images: [] as string[],
+      },
+    },
   ];
   for (const [i, spec] of specs.entries()) {
-    const price = Math.round(spec.product.product.priceMinor * 4 * 0.8);
+    // Each campaign is remembered on its own, so populating again adds a new one without repeating the rest.
+    if (await record(ctx.id, `campaign:${i}`, db)) continue;
+    const override = "override" in spec ? spec.override : undefined;
+    const price = override?.pricePerShareMinor ?? Math.round(spec.product.product.priceMinor * 4 * 0.8);
     const completed = spec.status === "COMPLETED";
     const campaign = await db.communityCampaign.create({
       data: {
-        organiserId: organiser.id, title: spec.title, description: `Join neighbours to buy ${spec.product.product.title} in bulk at a lower price. Collection from the organiser.`,
-        country: code, currency: ctx.vendor.currency.toUpperCase(), targetAmount: 10 * price, status: spec.status, pricePerShareMinor: price,
-        minimumShares: 10, goalShares: 20, maximumShares: 30, unit: "share", quantityPerOrder: 4, images: spec.product.product.images,
+        organiserId: organiser.id, title: spec.title, description: override?.description ?? `Join neighbours to buy ${spec.product.product.title} in bulk at a lower price. Collection from the organiser.`,
+        country: code, currency: ctx.vendor.currency.toUpperCase(), targetAmount: (override?.minimumShares ?? 10) * price, status: spec.status, pricePerShareMinor: price,
+        minimumShares: override?.minimumShares ?? 10, goalShares: override?.goalShares ?? 20, maximumShares: override?.maximumShares ?? 30,
+        perBuyerMaxShares: override?.perBuyerMaxShares ?? null, unit: override?.unit ?? "share", quantityPerOrder: override?.quantityPerOrder ?? 4,
+        images: override?.images ?? spec.product.product.images,
         deadline: stamp(spec.deadline), deliveryPreference: "COLLECTION", fulfilmentOwner: "SELF",
         collectionAddressLine1: "14 Rye Lane", collectionCity: ctx.catalogue.city ?? "London", collectionPostcode: "SE15 5BY",
         confirmedShares: spec.shares, paidTotal: completed ? spec.shares * price : 0, publishedAt: stamp(spec.deadline - 21 * DAY),
@@ -518,13 +558,17 @@ async function writeCommunityBuys(db: Db, ctx: EnvironmentContext, customers: Ma
     for (let p = 0; p < spec.joined; p++) {
       // Stepping by 7 through 36 people never repeats, so nobody joins the same campaign twice.
       const person = people[(p * 7 + i * 11) % people.length];
-      const quantity = p === spec.joined - 1 ? remaining : Math.max(1, Math.min(remaining - (spec.joined - p - 1), p % 3 === 0 ? 2 : 1));
+      const perBuyerMax = override?.perBuyerMaxShares ?? Infinity;
+      const quantity = Math.min(perBuyerMax, p === spec.joined - 1 ? remaining : Math.max(1, Math.min(remaining - (spec.joined - p - 1), p % 3 === 0 ? 2 : 1)));
       if (quantity <= 0) break;
       remaining -= quantity;
       const joinedAt = stamp(spec.deadline - (20 - p) * DAY);
       const participant = await db.campaignParticipant.create({ data: { campaignId: campaign.id, userId: person.userId, joinedAt }, select: { id: true } });
       await db.campaignContribution.create({ data: { campaignId: campaign.id, participantId: participant.id, amount: quantity * price, currency: ctx.vendor.currency.toUpperCase(), quantity, status: completed ? "PAID" : "PLEDGED", createdAt: joinedAt } });
     }
+    // The share counter always equals what the participants actually hold.
+    const allocated = spec.shares - remaining;
+    await db.communityCampaign.update({ where: { id: campaign.id }, data: { confirmedShares: allocated, paidTotal: completed ? allocated * price : 0 } });
     if (completed) {
       await db.campaignFulfilment.create({ data: { campaignId: campaign.id, status: "COMPLETED", method: "COLLECTION", notes: "Collected by every participant." } });
     }
@@ -630,7 +674,43 @@ async function demoRoots(ctx: EnvironmentContext) {
   };
 }
 
+export const DEMO_REMINDER_TYPES = ["CART_RECOVERY", "REORDER_REMINDER"] as const;
+export type DemoReminderType = (typeof DEMO_REMINDER_TYPES)[number];
+
 export const demoEnvironmentService = {
+  /**
+   * Runs the real abandoned-cart and reorder detectors for this demo store
+   * now, instead of waiting for the store's reminder delay. Only demo
+   * (isTest) buyers are reached. Consent, dedupe, frequency caps and every
+   * delivery channel work exactly as in the scheduled sweep, and the result
+   * lists each reminder with what happened to it.
+   */
+  async sendRemindersNow(id: string, types: DemoReminderType[] = [...DEMO_REMINDER_TYPES]) {
+    const ctx = await loadContext(id);
+    await demoRoots(ctx); // refuses if this demo is tied to a real account
+    const startedAt = new Date();
+    const scope = { vendorId: ctx.vendor.id, ignoreWait: true, bypassQuietHours: true, testRecipientsOnly: true };
+    const scheduled: Partial<Record<DemoReminderType, number>> = {};
+    if (types.includes("CART_RECOVERY")) scheduled.CART_RECOVERY = await detectCartRecovery(scope);
+    if (types.includes("REORDER_REMINDER")) scheduled.REORDER_REMINDER = await detectReorderReminder(scope);
+    const runs = await prisma.automationRun.findMany({
+      where: { vendorId: ctx.vendor.id, type: { in: types }, updatedAt: { gte: startedAt } },
+      select: { id: true, type: true, status: true, suppressedReason: true, failureReason: true, channelResults: true, recipient: { select: { name: true } } },
+      orderBy: { createdAt: "asc" },
+    });
+    return {
+      scheduled,
+      runs: runs.map((run) => ({
+        id: run.id,
+        type: run.type,
+        status: run.status,
+        recipientName: run.recipient.name,
+        reason: run.suppressedReason ?? run.failureReason ?? null,
+        channels: run.channelResults,
+      })),
+    };
+  },
+
   async list() {
     const environments = await prisma.demoEnvironment.findMany({ orderBy: { createdAt: "desc" } });
     const owners = await prisma.user.findMany({ where: { id: { in: environments.map((row) => row.ownerUserId) } }, select: { id: true, email: true, name: true, vendor: { select: { storeName: true } } } });

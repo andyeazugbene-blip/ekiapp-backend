@@ -56,6 +56,19 @@ describe("Promo Validation", () => {
       expect(() => validateValidatePromoInput({ orderAmount: 5000 })).toThrow();
     });
 
+    it("passes cart lines through, so bundle and flash sale codes can be checked before checkout", () => {
+      const result = validateValidatePromoInput({ code: "bundle1", orderAmount: 3500, vendorId: "v1", items: [{ productId: "p1", amount: 1200, quantity: 2 }, { productId: "p2", amount: 800 }] });
+      expect(result.code).toBe("BUNDLE1");
+      expect(result.items).toEqual([{ productId: "p1", amount: 1200, quantity: 2 }, { productId: "p2", amount: 800 }]);
+    });
+
+    it("rejects malformed cart lines", () => {
+      expect(() => validateValidatePromoInput({ code: "X", orderAmount: 100, vendorId: "v1", items: "p1" })).toThrow();
+      expect(() => validateValidatePromoInput({ code: "X", orderAmount: 100, vendorId: "v1", items: [{ amount: 100 }] })).toThrow();
+      expect(() => validateValidatePromoInput({ code: "X", orderAmount: 100, vendorId: "v1", items: [{ productId: "p1", amount: 1.5 }] })).toThrow();
+      expect(() => validateValidatePromoInput({ code: "X", orderAmount: 100, vendorId: "v1", items: [{ productId: "p1", amount: 100, quantity: 0 }] })).toThrow();
+    });
+
     it("rejects non-positive amount", () => {
       expect(() => validateValidatePromoInput({ code: "X", orderAmount: 0 })).toThrow();
     });

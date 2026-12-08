@@ -2,15 +2,36 @@ import type { Request, Response } from "express";
 
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
+import { isOfferAudience, type OfferAudience } from "./vendor-offer-audience.service";
 import { messagesService } from "../messages/messages.service";
 
 export async function sendVendorOffer(request: Request, response: Response): Promise<void> {
   const userId = requireUserId(request);
-  const { buyerIds, message } = (request.body ?? {}) as { buyerIds?: unknown; message?: unknown };
-  if (!Array.isArray(buyerIds) || !buyerIds.every((id) => typeof id === "string") || typeof message !== "string") {
-    throw new AppError("buyerIds and message are required", 400);
+  const { buyerIds, message, audience, buyerId, productId } = (request.body ?? {}) as Record<string, unknown>;
+  if (typeof message !== "string") throw new AppError("message is required", 400);
+  if (audience !== undefined && !isOfferAudience(audience)) throw new AppError("Unknown audience", 400);
+  if (audience === undefined && (!Array.isArray(buyerIds) || !buyerIds.every((id) => typeof id === "string"))) {
+    throw new AppError("audience or buyerIds is required", 400);
   }
-  response.status(200).json(await messagesService.sendVendorOffer(userId, { buyerIds: buyerIds as string[], message }));
+  response.status(200).json(await messagesService.sendVendorOffer(userId, {
+    message,
+    audience: audience as OfferAudience | undefined,
+    buyerId: typeof buyerId === "string" ? buyerId : undefined,
+    productId: typeof productId === "string" ? productId : undefined,
+    buyerIds: audience === undefined ? (buyerIds as string[]) : undefined,
+  }));
+}
+
+/** GET /api/vendors/me/offers/audience — who an offer would reach, and who would be left out and why. */
+export async function previewVendorOfferAudience(request: Request, response: Response): Promise<void> {
+  const userId = requireUserId(request);
+  const { audience, buyerId, productId } = request.query;
+  if (!isOfferAudience(audience)) throw new AppError("Unknown audience", 400);
+  response.status(200).json(await messagesService.previewVendorOfferAudience(userId, {
+    audience,
+    buyerId: typeof buyerId === "string" ? buyerId : undefined,
+    productId: typeof productId === "string" ? productId : undefined,
+  }));
 }
 
 function requireUserId(request: Request): string {

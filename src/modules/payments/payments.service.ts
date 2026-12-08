@@ -27,7 +27,7 @@ import { communicationService } from "../communications/communication.service";
 import { assertVendorsPurchasable } from "../products/seller-readiness";
 import { enqueueProductStockDepleted } from "../products/product-stock-events";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
-import { assertCardAllowedForAccount, assertSameAccountWorld } from "../../shared/test-accounts";
+import { assertCardAllowedForAccount, assertSameAccountWorld, viewerIsTest } from "../../shared/test-accounts";
 
 interface VendorGroup {
   vendorId: string;
@@ -95,6 +95,11 @@ class PaymentsService {
     // able to receive payment (env SELLER_PAYMENT_READINESS_GATE, default on).
     await assertVendorsPurchasable(cart.items.map((item) => item.product.vendorId));
     await assertSameAccountWorld(authenticatedBuyerId, cart.items.map((item) => item.product.vendorId));
+    // Buyer and sellers are on the same side of the demo boundary (checked
+    // above), so the order and payment take that side too. Admin revenue,
+    // payouts and reports leave out isTest rows; a demo checkout saved as
+    // real would show up in them.
+    const accountIsTest = await viewerIsTest(authenticatedBuyerId);
 
     const outOfStock = cart.items.find((item) => item.product.stock < item.quantity);
     if (outOfStock) throw new AppError(`Insufficient stock for "${outOfStock.product.title}"`, 400);
@@ -269,13 +274,23 @@ class PaymentsService {
     // buyer who omits promoVendorId, the normal case, could reuse a
     // maxUses:1 coupon indefinitely because usedCount was never incremented).
     let promoVendorId: string | undefined;
-    if (payload.promoCode) {
+    // Codes are stored upper-case; a buyer may type "welcome10".
+    const promoCodeInput = payload.promoCode?.trim().toUpperCase() || undefined;
+    if (promoCodeInput) {
       // Auto-resolve vendor from promo code if promoVendorId not provided
       promoVendorId = payload.promoVendorId;
       if (!promoVendorId) {
+        // Codes are unique per store, not platform-wide: two stores can both
+        // run WELCOME10. Look only at the stores in this cart, or a buyer at
+        // one would be told the code belongs to the other.
         const promoRecord = await prisma.promoCode.findFirst({
-          where: { code: payload.promoCode, isActive: true },
+          where: {
+            code: promoCodeInput,
+            isActive: true,
+            vendorId: { in: vendorGroups.map((g) => g.vendorId) },
+          },
           select: { vendorId: true },
+          orderBy: { createdAt: "desc" },
         });
         promoVendorId = promoRecord?.vendorId;
       }
@@ -288,16 +303,16 @@ class PaymentsService {
       }
       const orderAmountCents = targetGroup.subtotalAmount;
       const validation = await promosService.validatePromo(buyerId, {
-        code: payload.promoCode,
+        code: promoCodeInput,
         orderAmount: orderAmountCents,
         vendorId: promoVendorId,
         // Real per-item subtotals so a product-scoped coupon only discounts
         // the items it was actually created for — see validatePromo()'s own
         // comment for the bug this closes.
-        items: targetGroup.items.map((item) => ({ productId: item.productId, amount: item.totalAmount })),
+        items: targetGroup.items.map((item) => ({ productId: item.productId, amount: item.totalAmount, quantity: item.quantity })),
       });
       promoDiscount = validation.discountAmount;
-      promoCodeApplied = payload.promoCode;
+      promoCodeApplied = promoCodeInput;
 
       // Apply discount to the target vendor group (native currency, unchanged)
       targetGroup.discountAmount = promoDiscount;
@@ -483,6 +498,7 @@ class PaymentsService {
             buyerId,
             vendorId: group.vendorId,
             orderNumber,
+            isTest: accountIsTest,
             status: stripeAmount === 0 ? "PAID" : "PENDING",
             subtotalAmount: group.subtotalAmount,
             deliveryFeeAmount: group.deliveryFeeAmount,
@@ -525,6 +541,7 @@ class PaymentsService {
         const payment = await tx.payment.create({
           data: {
             orderId: order.id,
+            isTest: accountIsTest,
             amount: group.totalAmount,
             platformFeeAmount: group.platformFeeAmount,
             vendorEarningsAmount: group.vendorEarningsAmount,

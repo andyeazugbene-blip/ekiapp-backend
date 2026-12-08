@@ -314,7 +314,7 @@ import {
 } from "../community-buy/supplier-offers.controller";
 import { adminRestoreProduct, adminUnpublishProduct } from "./admin-products.controller";
 import { adminProvisionDemoAccount, adminCreateDemoAccount, adminFillDemoAccount } from "./admin-demo-accounts.controller";
-import { createDemoEnvironment, getDemoEnvironment, listDemoEnvironments, populateDemoEnvironment, resetDemoEnvironment, restoreDemoEnvironment, setDemoPassword, updateDemoCatalogue, updateDemoEnvironment } from "../demo/demo-environment.controller";
+import { createDemoEnvironment, getDemoEnvironment, listDemoEnvironments, populateDemoEnvironment, resetDemoEnvironment, restoreDemoEnvironment, sendDemoReminders, setDemoPassword, updateDemoCatalogue, updateDemoEnvironment } from "../demo/demo-environment.controller";
 import { adminCampaignsRouter } from "../campaigns/campaigns.routes";
 import { adminResetUsers } from "./admin-reset.controller";
 import { adminContactPrivacy, revealSupplierContact, revealUserContact, revealVendorContact } from "./admin-pii";
@@ -790,6 +790,7 @@ adminRouter.post("/demo-environments/:id/reset", asyncHandler(requireAdminPermis
 adminRouter.post("/demo-environments/:id/restore", asyncHandler(requireAdminPermission("users.mutate")), asyncHandler(require2fa), asyncHandler(restoreDemoEnvironment));
 adminRouter.put("/demo-environments/:id/catalogue", asyncHandler(requireAdminPermission("users.mutate")), asyncHandler(require2fa), asyncHandler(updateDemoCatalogue));
 adminRouter.post("/demo-environments/:id/password", asyncHandler(requireAdminPermission("users.mutate")), asyncHandler(require2fa), asyncHandler(setDemoPassword));
+adminRouter.post("/demo-environments/:id/reminders", asyncHandler(requireAdminPermission("users.mutate")), asyncHandler(require2fa), asyncHandler(sendDemoReminders));
 
 // Escrow health monitoring
 adminRouter.get("/escrow/health", asyncHandler(requireAdminPermission("escrow.read")), asyncHandler(getEscrowHealth));

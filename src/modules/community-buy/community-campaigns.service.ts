@@ -510,6 +510,19 @@ export function parseReviewCriteria(raw: unknown): ReviewCriteria | undefined {
 /** Background jobs skip demo campaigns, so they can never close, charge or refund one. */
 const REAL_CAMPAIGN = { organiser: { user: { isTest: false } } };
 
+/**
+ * Contribution states that mean someone is in the campaign. Joining creates a
+ * participant row before any pledge or payment (campaign-contributions.join),
+ * and that row stays when a card is never saved or a contribution is
+ * cancelled or refunded. Counting rows therefore over-counted people — a
+ * campaign could show more participants than it has shares. Only people
+ * with one of these contributions are counted.
+ */
+export const COUNTED_CONTRIBUTION_STATUSES = ["PLEDGED", "PAID", "PAYMENT_PROCESSING", "CHARGE_FAILED"] as const;
+const COUNTED_PARTICIPANTS = {
+  where: { contributions: { some: { status: { in: [...COUNTED_CONTRIBUTION_STATUSES] } } } },
+};
+
 const ORGANISER_VISIBLE_CONTRIBUTIONS = ["PLEDGED", "PAID", "PAYMENT_PROCESSING", "PAYMENT_FAILED", "CHARGE_FAILED", "REFUND_PENDING", "REFUND_PROCESSING", "REFUND_FAILED", "REFUNDED"] as const;
 const COUNTED_CONTRIBUTIONS = new Set<string>(["PLEDGED", "PAID", "PAYMENT_PROCESSING"]);
 
@@ -1516,7 +1529,7 @@ export const communityCampaignsService = {
       minimumShares: campaign.minimumShares,
       maximumShares: campaign.maximumShares,
       percentOfGoal: goal > 0 ? Math.min(100, Math.round((campaign.confirmedShares / goal) * 100)) : null,
-      participantCount: await prisma.campaignParticipant.count({ where: { campaignId } }),
+      participantCount: await prisma.campaignParticipant.count({ where: { campaignId, ...COUNTED_PARTICIPANTS.where } }),
       committedQuantity: sum(["PLEDGED", "PAID", "PAYMENT_PROCESSING", "CHARGE_FAILED"], "quantity"),
       paidQuantity: sum(["PAID"], "quantity"),
     };
@@ -2036,7 +2049,7 @@ export const communityCampaignsService = {
         supplier: { include: { vendor: { select: { storeName: true } } } },
         supplierAccount: { include: { user: { select: { name: true } } } },
         contributions: { where: { status: "PAID" }, select: { amount: true } },
-        _count: { select: { participants: true } },
+        _count: { select: { participants: COUNTED_PARTICIPANTS } },
       },
       orderBy: { createdAt: "desc" },
     });
@@ -2078,7 +2091,7 @@ export const communityCampaignsService = {
         supplierAccount: { include: { user: { select: { name: true } } } },
         organiser: { select: { firstNameOnlyDisplay: true, isVerified: true, user: { select: { name: true } } } },
         contributions: { where: { status: "PAID" }, select: { amount: true, quantity: true } },
-        _count: { select: { participants: true } },
+        _count: { select: { participants: COUNTED_PARTICIPANTS } },
       },
     });
     if (!campaign) throw new AppError("Campaign not found", 404);

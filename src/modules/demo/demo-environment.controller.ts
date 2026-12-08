@@ -3,7 +3,7 @@ import type { Request, Response } from "express";
 import { AppError } from "../../shared/errors/app-error";
 import { recordAudit, requireAuditReason } from "../../shared/utils/audit";
 import { adminDemoAccountsService } from "../admin/admin-demo-accounts.service";
-import { demoEnvironmentService } from "./demo-environment.service";
+import { DEMO_REMINDER_TYPES, demoEnvironmentService, type DemoReminderType } from "./demo-environment.service";
 
 function actorOf(request: Request): string {
   if (!request.user) throw new AppError("Unauthorized", 401);
@@ -91,4 +91,17 @@ export async function setDemoPassword(request: Request, response: Response): Pro
   // The password itself is never written to the audit log.
   await recordAudit({ request, actorId, action: "demo_environment.password", entityType: "DemoEnvironment", entityId: id, reason, failClosed: true });
   response.json({ ok: true });
+}
+
+/** POST /admin/demo-environments/:id/reminders — run the abandoned-cart and reorder reminders now. */
+export async function sendDemoReminders(request: Request, response: Response): Promise<void> {
+  const actorId = actorOf(request);
+  const reason = requireAuditReason(request.body?.reason, "demo reminders reason");
+  const id = idOf(request);
+  const requested = request.body?.types;
+  const types = Array.isArray(requested) ? requested.filter((type): type is DemoReminderType => (DEMO_REMINDER_TYPES as readonly string[]).includes(type)) : [...DEMO_REMINDER_TYPES];
+  if (types.length === 0) throw new AppError("Choose abandoned cart or reorder reminders.", 400);
+  const result = await demoEnvironmentService.sendRemindersNow(id, types);
+  await recordAudit({ request, actorId, action: "demo_environment.reminders", entityType: "DemoEnvironment", entityId: id, reason, afterState: { scheduled: result.scheduled, runs: result.runs.length }, failClosed: true });
+  response.json(result);
 }

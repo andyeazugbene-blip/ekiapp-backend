@@ -4,6 +4,7 @@ import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
 import { publicStoresService } from "../public-stores/public-stores.service";
 import { subscriptionsService } from "../subscriptions/subscriptions.service";
+import { BUYER_COUNTED_ORDER_STATUSES, isInactiveBuyer } from "./vendor-offer-audience.service";
 import type {
   VendorAnalyticsData,
   VendorAnalyticsInsight,
@@ -11,18 +12,7 @@ import type {
   VendorAnalyticsTopProduct,
 } from "./vendors-analytics.types";
 
-const PAID_STATUSES = [
-  OrderStatus.PAID,
-  OrderStatus.PAYMENT_SECURED,
-  OrderStatus.CONFIRMED,
-  OrderStatus.VENDOR_CONFIRMED,
-  OrderStatus.PROCESSING,
-  OrderStatus.DISPATCHED,
-  OrderStatus.IN_TRANSIT,
-  OrderStatus.DELIVERED,
-  OrderStatus.COMPLETED,
-  OrderStatus.AUTO_RELEASED,
-];
+const PAID_STATUSES = BUYER_COUNTED_ORDER_STATUSES;
 
 const COMPLETED_STATUSES = new Set<OrderStatus>([
   OrderStatus.DELIVERED,
@@ -280,9 +270,9 @@ export const vendorAnalyticsService = {
       orderBuyerIds.set(order.buyerId, current);
     }
 
-    const inactiveCutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     const repeatBuyers = [...orderBuyerIds.values()].filter((buyer) => buyer.count > 1).length;
-    const inactiveBuyers30d = [...orderBuyerIds.values()].filter((buyer) => buyer.lastOrderAt < inactiveCutoff).length;
+    // Same rule and order statuses as an offer to "inactive buyers" (vendor-offer-audience.service.ts).
+    const inactiveBuyers30d = [...orderBuyerIds.values()].filter((buyer) => isInactiveBuyer(buyer.lastOrderAt)).length;
 
     const firstOrders = await prisma.order.groupBy({
       by: ["buyerId"],

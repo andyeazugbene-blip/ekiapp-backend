@@ -2,13 +2,18 @@
 
 import { prisma } from "../../lib/prisma";
 import { CURSOR_ORDER_BY } from "../../shared/constants";
+import { formatPrice } from "../../shared/exchange-rates";
 import { AppError } from "../../shared/errors/app-error";
 import { buildVendorShareUrl } from "../vendors/vendors.service";
 import { subscriptionsService } from "../subscriptions/subscriptions.service";
+import { bundlesService } from "./bundles.service";
+import { flashSalesService } from "./flash-sales.service";
 import type {
   CreatePromoCodeInput,
   CreateVendorPromoCodeInput,
   PromoValidationResult,
+  PublicBundleDeal,
+  PublicFlashDeal,
   StoreScopedPromoInput,
   UpdatePromoCodeInput,
   ValidatePromoInput,
@@ -19,6 +24,8 @@ type PromoVendor = {
   id: string;
   storeSlug: string;
   isSuspended: boolean;
+  /** Present where the lookup selects it; used to word money in buyer-facing errors. */
+  currency?: string;
 };
 
 type VendorPromoMetadata = {
@@ -122,11 +129,11 @@ async function requirePromoVendor(input: StoreScopedPromoInput): Promise<PromoVe
   const vendor = vendorId
     ? await prisma.vendor.findUnique({
         where: { id: vendorId },
-        select: { id: true, storeSlug: true, isSuspended: true },
+        select: { id: true, storeSlug: true, isSuspended: true, currency: true },
       })
     : await prisma.vendor.findUnique({
         where: { storeSlug: storeSlug ?? "" },
-        select: { id: true, storeSlug: true, isSuspended: true },
+        select: { id: true, storeSlug: true, isSuspended: true, currency: true },
       });
 
   if (!vendor || vendor.isSuspended) {
@@ -338,9 +345,35 @@ export const promosService = {
     await prisma.promoCode.delete({ where: { id: promoId } });
   },
 
+  /**
+   * The buyer storefront's deals feed (GET /api/promo-codes/deals).
+   *
+   * Bundles and flash sales are read from their own tables, the source of
+   * truth since 2026-09. Before 2026-12-08 this feed only scanned PromoCode
+   * rows by code prefix and took product ids from an audit-log snapshot that
+   * the Bundle/FlashSale create paths never write — so every flash sale was
+   * dropped (no product id) and every bundle showed as a nameless code. Older
+   * prefix-only promo codes with no Bundle/FlashSale row are still listed.
+   */
   async listPublicDeals(viewerIsTest = false): Promise<{
-    bundles: Array<{ id: string; vendorId: string; code: string; value: number; type: string; storeName: string; productIds: string[] }>;
-    flashSales: Array<{ id: string; vendorId: string; code: string; value: number; type: string; storeName: string; productId: string; endsAt: string | null }>;
+    bundles: PublicBundleDeal[];
+    flashSales: PublicFlashDeal[];
+  }> {
+    const [realBundles, realFlashSales, legacy] = await Promise.all([
+      bundlesService.listPublic(viewerIsTest),
+      flashSalesService.listPublic(viewerIsTest),
+      this.listLegacyPublicDeals(viewerIsTest),
+    ]);
+    return {
+      bundles: [...realBundles.map((b) => ({ ...b, kind: "bundle" as const })), ...legacy.bundles],
+      flashSales: [...realFlashSales.map((f) => ({ ...f, kind: "flash" as const })), ...legacy.flashSales],
+    };
+  },
+
+  /** Promo codes made before Bundle/FlashSale existed: prefix + audit-log product snapshot. */
+  async listLegacyPublicDeals(viewerIsTest = false): Promise<{
+    bundles: PublicBundleDeal[];
+    flashSales: PublicFlashDeal[];
   }> {
     const now = new Date();
     const promos = await prisma.promoCode.findMany({
@@ -349,6 +382,7 @@ export const promosService = {
         validFrom: { lte: now },
         OR: [{ validUntil: null }, { validUntil: { gte: now } }],
         code: { startsWith: "BUNDLE" },
+        bundle: null,
         vendor: { isTest: viewerIsTest },
       },
       include: { vendor: { select: { storeName: true } } },
@@ -361,6 +395,7 @@ export const promosService = {
         validFrom: { lte: now },
         OR: [{ validUntil: null }, { validUntil: { gte: now } }],
         code: { startsWith: "FLASH" },
+        flashSale: null,
         vendor: { isTest: viewerIsTest },
       },
       include: { vendor: { select: { storeName: true } } },
@@ -411,6 +446,7 @@ export const promosService = {
           storeName: p.vendor.storeName,
           productIds: rawProductIds.filter((id) => activeProductIds.has(id)),
           hadProductIds: rawProductIds.length > 0,
+          kind: "bundle" as const,
         };
       })
       // Only drop a deal that WAS tied to specific products and now has none
@@ -429,6 +465,7 @@ export const promosService = {
         storeName: p.vendor.storeName,
         productId: (metaMap.get(p.id)?.productIds ?? [])[0] ?? "",
         endsAt: p.validUntil?.toISOString() ?? null,
+        kind: "flash" as const,
       }))
       // A flash sale is always tied to exactly one product — if it's been
       // unpublished/drafted, the sale can no longer be honoured.
@@ -444,10 +481,17 @@ export const promosService = {
     const vendor = await requirePromoVendor(input);
     const promo = await prisma.promoCode.findFirst({
       where: { vendorId: vendor.id, code: input.code },
+      include: {
+        bundle: { select: { name: true, isActive: true, items: { select: { productId: true } } } },
+        flashSale: { select: { productId: true, isActive: true } },
+      },
     });
 
     if (!promo || !promo.isActive) {
       throw new AppError("Invalid promo code for this store", 400);
+    }
+    if ((promo.bundle && !promo.bundle.isActive) || (promo.flashSale && !promo.flashSale.isActive)) {
+      throw new AppError("This deal has ended", 400, null, "DEAL_INACTIVE");
     }
 
     const now = new Date();
@@ -461,7 +505,11 @@ export const promosService = {
       throw new AppError("Promo code usage limit reached", 400);
     }
     if (promo.minOrderAmount && input.orderAmount < promo.minOrderAmount) {
-      throw new AppError(`Minimum order amount is ${promo.minOrderAmount} cents`, 400);
+      // Shown to buyers as-is, so word it in the store's money, never raw cents.
+      const minimum = vendor.currency
+        ? formatPrice(promo.minOrderAmount, vendor.currency)
+        : (promo.minOrderAmount / 100).toFixed(2);
+      throw new AppError(`Spend at least ${minimum} to use this code`, 400, null, "PROMO_MIN_ORDER");
     }
 
     const existingRedemption = await prisma.promoRedemption.findUnique({
@@ -478,6 +526,37 @@ export const promosService = {
     // than silently granting the full-order discount a scoped coupon was
     // never meant to give.
     let discountBase = input.orderAmount;
+    // A bundle's code is the bundle price, so it only applies when every item
+    // in the bundle is in the cart, and only to those items. Before
+    // 2026-12-08 bundle codes were store-wide: the code took the bundle's
+    // saving off any order from that store, bundle items or not.
+    if (promo.bundle) {
+      if (!input.items) {
+        throw new AppError("This bundle price applies to its items only.", 400, null, "PROMO_SCOPE_UNKNOWN");
+      }
+      const inCart = new Set(input.items.map((item) => item.productId));
+      const bundleProductIds = promo.bundle.items.map((item) => item.productId);
+      if (bundleProductIds.length === 0 || !bundleProductIds.every((id) => inCart.has(id))) {
+        throw new AppError(`Add every item in "${promo.bundle.name}" to your cart to get the bundle price.`, 400, null, "BUNDLE_INCOMPLETE");
+      }
+      const bundleSet = new Set(bundleProductIds);
+      discountBase = input.items.filter((item) => bundleSet.has(item.productId)).reduce((sum, item) => sum + item.amount, 0);
+      return this.promoResult(promo, vendor, Math.min(promo.value, discountBase));
+    }
+    // A flash sale's code is a per-unit price cut on one product: each unit
+    // of that product in the cart gets it, nothing else does.
+    if (promo.flashSale) {
+      if (!input.items) {
+        throw new AppError("This sale price applies to its product only.", 400, null, "PROMO_SCOPE_UNKNOWN");
+      }
+      const lines = input.items.filter((item) => item.productId === promo.flashSale!.productId);
+      const units = lines.reduce((sum, item) => sum + Math.max(1, item.quantity ?? 1), 0);
+      discountBase = lines.reduce((sum, item) => sum + item.amount, 0);
+      if (discountBase <= 0) {
+        throw new AppError("This sale price doesn't apply to any items in your cart", 400, null, "PROMO_NOT_APPLICABLE");
+      }
+      return this.promoResult(promo, vendor, Math.min(promo.value * units, discountBase));
+    }
     if (promo.productIds && promo.productIds.length > 0) {
       if (!input.items) {
         throw new AppError("This promo code applies to specific items only.", 400, null, "PROMO_SCOPE_UNKNOWN");
@@ -498,6 +577,10 @@ export const promosService = {
       discountAmount = Math.min(promo.value, discountBase);
     }
 
+    return this.promoResult(promo, vendor, discountAmount);
+  },
+
+  promoResult(promo: PromoCode, vendor: { id: string; storeSlug: string }, discountAmount: number): PromoValidationResult {
     return {
       valid: true,
       discountAmount,

@@ -67,7 +67,7 @@ export const flashSalesService = {
 
     const flashSale = await prisma.$transaction(async (tx) => {
       const promo = await tx.promoCode.create({
-        data: { vendorId: vendor.id, code, type: "FIXED_AMOUNT", value: discountValue, validFrom: startsAt, validUntil: endsAt, isActive: true },
+        data: { vendorId: vendor.id, code, type: "FIXED_AMOUNT", value: discountValue, validFrom: startsAt, validUntil: endsAt, isActive: true, productIds: [input.productId] },
       });
       return tx.flashSale.create({
         data: { vendorId: vendor.id, productId: input.productId, salePriceMinor: input.salePriceMinor, currency, startsAt, endsAt, promoCodeId: promo.id },
@@ -116,19 +116,25 @@ export const flashSalesService = {
   },
 
   /**
-   * Public storefront read — real ACTIVE-by-date flash sales only, from the
-   * real table, not a prefix scan. `product.isActive` is checked too: a
-   * vendor unpublishing (drafting) the product must pull its flash sale off
-   * the live feed immediately, without anyone touching the sale itself.
+   * Public storefront read — flash sales that are live right now, from the
+   * real table. The product must still be published and in stock, and the
+   * linked promo code must still be on: otherwise a buyer could not get the
+   * sale price, so the sale isn't shown.
    */
-  async listPublic(viewerIsTest = false) {
-    const now = new Date();
+  async listPublic(viewerIsTest = false, now = new Date()) {
     const flashSales = await prisma.flashSale.findMany({
-      where: { isActive: true, vendor: { isTest: viewerIsTest }, startsAt: { lte: now }, endsAt: { gte: now }, product: { isActive: true } },
+      where: {
+        isActive: true,
+        vendor: { isTest: viewerIsTest, isSuspended: false },
+        startsAt: { lte: now },
+        endsAt: { gte: now },
+        product: { isActive: true, stock: { gt: 0 } },
+        promoCode: { isActive: true },
+      },
       include: {
         vendor: { select: { storeName: true, storeSlug: true } },
         product: { select: { id: true, title: true, priceInCents: true, currency: true, images: true } },
-        promoCode: { select: { code: true } },
+        promoCode: { select: { code: true, type: true, value: true } },
       },
       orderBy: { endsAt: "asc" },
     });
@@ -136,14 +142,19 @@ export const flashSalesService = {
       id: f.id,
       vendorId: f.vendorId,
       storeName: f.vendor.storeName,
+      storeSlug: f.vendor.storeSlug,
       productId: f.productId,
       productTitle: f.product.title,
+      image: f.product.images[0] ?? null,
+      code: f.promoCode!.code,
+      type: f.promoCode!.type,
+      value: f.promoCode!.value,
       salePriceMinor: f.salePriceMinor,
       regularPriceMinor: f.product.priceInCents,
       currency: f.currency,
       startsAt: f.startsAt.toISOString(),
       endsAt: f.endsAt.toISOString(),
-      shareUrl: shareUrl(f.vendor.storeSlug, f.promoCode?.code ?? ""),
+      shareUrl: shareUrl(f.vendor.storeSlug, f.promoCode!.code),
     }));
   },
 };

@@ -29,7 +29,7 @@ vi.mock("../modules/automation/automation.service", () => ({
 }));
 
 import { prisma } from "../lib/prisma";
-import { automationDetectors } from "../modules/automation/automation.detectors";
+import { automationDetectors, detectCartRecovery, detectReorderReminder } from "../modules/automation/automation.detectors";
 
 const m = vi.mocked(prisma, true);
 
@@ -377,6 +377,24 @@ describe("automationDetectors.runSweep — REORDER_REMINDER (vendor-configurable
     const secondKey = mockScheduleAutomation.mock.calls.find(([a]: any[]) => a.type === "REORDER_REMINDER")?.[0].subjectKey;
 
     expect(firstKey).toBe(secondKey);
+  });
+
+  it("sends one reminder per buyer per store, naming the products, not one per product per order (2026-12-08: a regular got five at once)", async () => {
+    const older = deliveredOrder({ id: "order-old", daysAgo: 9, productId: "rice", title: "Rice 5kg" });
+    const newer = { ...deliveredOrder({ id: "order-new", daysAgo: 2, productId: "garri", title: "Yellow Garri" }) };
+    newer.items.push({ productId: "oil", product: { title: "Palm Oil", isActive: true, stock: 4 } });
+    const otherStore = deliveredOrder({ id: "order-other", daysAgo: 3, vendorId: "vendor-2", productId: "yam", title: "Yam" });
+    m.order.findMany.mockResolvedValue([older, newer, otherStore] as never);
+
+    await automationDetectors.runSweep();
+
+    const reorder = mockScheduleAutomation.mock.calls.map(([a]: any[]) => a).filter((a: any) => a.type === "REORDER_REMINDER");
+    expect(reorder).toHaveLength(2);
+    const first = reorder.find((a: any) => a.vendorId === "vendor-1");
+    expect(first).toMatchObject({ recipientUserId: "buyer-1", subjectKey: "order-new:garri", body: "You ordered Yellow Garri, Palm Oil and 1 more — need more?" });
+    // The default template renders {{product_title}}, so it must carry the same list.
+    expect(first.data).toMatchObject({ product_title: "Yellow Garri, Palm Oil and 1 more" });
+    expect(reorder.find((a: any) => a.vendorId === "vendor-2")).toMatchObject({ subjectKey: "order-other:yam" });
   });
 });
 
@@ -770,5 +788,38 @@ describe("automationDetectors.runSweep — coalescing (bug fix 2026-10-11: no st
     const firstProductIndex = types.indexOf("FIRST_PRODUCT_REMINDER");
     expect(lowStockIndex).toBeGreaterThanOrEqual(0);
     expect(firstProductIndex).toBeGreaterThan(lowStockIndex);
+  });
+});
+
+describe("demo \"send reminders now\" scope (2026-12-08)", () => {
+  const item = (ageMinutes: number) => ({ id: "item-z", createdAt: new Date(NOW.getTime() - ageMinutes * 60_000), product: { vendorId: "demo-vendor", isActive: true, stock: 5 } });
+
+  it("waives only the wait: a cart left 5 minutes ago gets the first reminder, still through the consent-checking scheduler", async () => {
+    m.cart.findMany.mockResolvedValue([{ id: "cart-z", buyerId: "demo-buyer", items: [item(5)] }] as never);
+    mockGetVendorAutomationConfig.mockResolvedValue({ reminderHours: 2, secondReminderHours: 24 });
+
+    const scheduled = await detectCartRecovery({ vendorId: "demo-vendor", ignoreWait: true, bypassQuietHours: true, testRecipientsOnly: true });
+
+    expect(scheduled).toBe(1);
+    expect(mockScheduleAutomation).toHaveBeenCalledWith(expect.objectContaining({
+      type: "CART_RECOVERY", recipientUserId: "demo-buyer", subjectKey: "cart-z:demo-vendor:first", requiresMarketingConsent: true, bypassQuietHours: true,
+    }));
+    const where = (m.cart.findMany.mock.calls[0][0] as { where: Record<string, unknown> }).where;
+    expect(where).toMatchObject({ items: { some: { product: { vendorId: "demo-vendor" } } }, buyer: { isTest: true } });
+  });
+
+  it("without the waiver the same fresh cart is left alone", async () => {
+    m.cart.findMany.mockResolvedValue([{ id: "cart-z", buyerId: "demo-buyer", items: [item(5)] }] as never);
+    mockGetVendorAutomationConfig.mockResolvedValue({ reminderHours: 2, secondReminderHours: 24 });
+
+    expect(await detectCartRecovery({ vendorId: "demo-vendor" })).toBe(0);
+    expect(mockScheduleAutomation).not.toHaveBeenCalled();
+  });
+
+  it("reorder reminders are limited to the demo store and demo buyers", async () => {
+    m.order.findMany.mockResolvedValue([] as never);
+    await detectReorderReminder({ vendorId: "demo-vendor", ignoreWait: true, testRecipientsOnly: true });
+    const where = (m.order.findMany.mock.calls[0][0] as { where: Record<string, unknown> }).where;
+    expect(where).toMatchObject({ vendorId: "demo-vendor", buyer: { isTest: true } });
   });
 });

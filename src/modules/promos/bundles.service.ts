@@ -67,7 +67,7 @@ export const bundlesService = {
 
     return prisma.$transaction(async (tx) => {
       const promo = await tx.promoCode.create({
-        data: { vendorId: vendor.id, code, type: "FIXED_AMOUNT", value: discountValue, isActive: true, maxUses: input.quantityAvailable ?? null },
+        data: { vendorId: vendor.id, code, type: "FIXED_AMOUNT", value: discountValue, isActive: true, maxUses: input.quantityAvailable ?? null, productIds },
       });
       const bundle = await tx.bundle.create({
         data: {
@@ -129,35 +129,51 @@ export const bundlesService = {
   },
 
   /**
-   * Public storefront read — real active, not-sold-out bundles only, from
-   * the real table, not a prefix scan. `items.every(product.isActive)`:
-   * a bundle can't be honoured once any one of its products is unpublished
-   * (drafted), so it drops off the live feed the moment a vendor does that
-   * to any item — no need to touch the bundle itself.
+   * Public storefront read — real active, purchasable bundles only, from the
+   * real table. A bundle drops off the live feed when any one of its products
+   * is unpublished (drafted) or out of stock, or when its promo code is gone,
+   * switched off or sold out: in each case a buyer could no longer get it at
+   * the bundle price.
    */
   async listPublic(viewerIsTest = false) {
     const bundles = await prisma.bundle.findMany({
-      where: { isActive: true, vendor: { isTest: viewerIsTest }, items: { every: { product: { isActive: true } } } },
+      where: {
+        isActive: true,
+        vendor: { isTest: viewerIsTest, isSuspended: false },
+        items: { some: {}, every: { product: { isActive: true, stock: { gt: 0 } } } },
+        promoCode: { isActive: true },
+      },
       include: {
         vendor: { select: { storeName: true, storeSlug: true } },
         items: { include: { product: { select: { id: true, title: true, priceInCents: true, currency: true, images: true } } } },
-        promoCode: { select: { code: true, maxUses: true, usedCount: true } },
+        promoCode: { select: { code: true, type: true, value: true, maxUses: true, usedCount: true } },
       },
       orderBy: { createdAt: "desc" },
     });
     return bundles
-      .filter((b) => b.promoCode?.maxUses == null || b.promoCode.usedCount < b.promoCode.maxUses)
+      .filter((b) => b.promoCode && (b.promoCode.maxUses == null || b.promoCode.usedCount < b.promoCode.maxUses))
       .map((b) => ({
         id: b.id,
         vendorId: b.vendorId,
         storeName: b.vendor.storeName,
+        storeSlug: b.vendor.storeSlug,
         name: b.name,
-        quantityAvailable: b.promoCode?.maxUses != null ? Math.max(0, b.promoCode.maxUses - b.promoCode.usedCount) : null,
+        code: b.promoCode!.code,
+        type: b.promoCode!.type,
+        value: b.promoCode!.value,
+        quantityAvailable: b.promoCode!.maxUses != null ? Math.max(0, b.promoCode!.maxUses - b.promoCode!.usedCount) : null,
         bundlePriceMinor: b.bundlePriceMinor,
         regularPriceMinor: b.items.reduce((sum, i) => sum + i.product.priceInCents, 0),
         currency: b.currency,
         productIds: b.items.map((i) => i.productId),
-        shareUrl: shareUrl(b.vendor.storeSlug, b.promoCode?.code ?? ""),
+        items: b.items.map((i) => ({
+          productId: i.product.id,
+          title: i.product.title,
+          priceMinor: i.product.priceInCents,
+          currency: i.product.currency,
+          image: i.product.images[0] ?? null,
+        })),
+        shareUrl: shareUrl(b.vendor.storeSlug, b.promoCode!.code),
       }));
   },
 };

@@ -648,10 +648,29 @@ async function detectAutomationFailureAlert(): Promise<number> {
  * is skipped entirely rather than nudging someone to check out on items
  * that can't be bought.
  */
-async function detectCartRecovery(): Promise<number> {
+/**
+ * Options for running a detector on one store only, used by Admin → Demo
+ * environments → "Send reminders now". `ignoreWait` skips the store's waiting
+ * period (the scheduled sweep never sets it); every other rule — consent,
+ * dedupe, frequency caps, delivery — still applies.
+ */
+export interface DetectorScope {
+  vendorId?: string;
+  ignoreWait?: boolean;
+  bypassQuietHours?: boolean;
+  /** Only demo (isTest) buyers. Always set together with ignoreWait. */
+  testRecipientsOnly?: boolean;
+}
+
+export async function detectCartRecovery(scope: DetectorScope = {}): Promise<number> {
   const widestCutoff = new Date(Date.now() - 60 * 60 * 1000); // API enforces reminderHours >= 1, so this is a safe pre-filter floor.
   const carts = await prisma.cart.findMany({
-    where: { items: { some: { createdAt: { lte: widestCutoff } } } },
+    where: {
+      ...(scope.vendorId
+        ? { items: { some: { product: { vendorId: scope.vendorId } } } }
+        : { items: { some: { createdAt: { lte: widestCutoff } } } }),
+      ...(scope.testRecipientsOnly ? { buyer: { isTest: true } } : {}),
+    },
     select: {
       id: true,
       buyerId: true,
@@ -673,6 +692,7 @@ async function detectCartRecovery(): Promise<number> {
     if (cart.items.length === 0) continue;
     const vendorIds = new Set(cart.items.map((item) => item.product.vendorId));
     for (const vendorId of vendorIds) {
+      if (scope.vendorId && vendorId !== scope.vendorId) continue;
       const vendorItems = cart.items.filter((item) => item.product.vendorId === vendorId);
       const stillPurchasable = vendorItems.some((item) => item.product.isActive && item.product.stock > 0);
       if (!stillPurchasable) continue; // nothing left to recover — every item is unavailable now.
@@ -681,7 +701,7 @@ async function detectCartRecovery(): Promise<number> {
       const oldestItemAge = Math.min(...vendorItems.map((item) => Date.now() - item.createdAt.getTime()));
       const touch = oldestItemAge >= secondReminderHours * 60 * 60 * 1000
         ? { key: "final", title: "Last chance — your cart is waiting", body: "Your items are still waiting. Review availability and current prices before they're gone." }
-        : oldestItemAge >= reminderHours * 60 * 60 * 1000
+        : oldestItemAge >= reminderHours * 60 * 60 * 1000 || scope.ignoreWait
           ? { key: "first", title: "You left something in your cart", body: "Items are waiting in your cart." }
           : null;
       if (!touch) continue;
@@ -692,6 +712,7 @@ async function detectCartRecovery(): Promise<number> {
         vendorId,
         subjectKey: `${cart.id}:${vendorId}:${touch.key}`,
         requiresMarketingConsent: true,
+        bypassQuietHours: scope.bypassQuietHours,
         title: touch.title,
         body: touch.body,
         data: { cart_id: cart.id, vendor_id: vendorId },
@@ -941,7 +962,7 @@ async function detectPaymentRecovery(): Promise<number> {
  *    further along" status set used elsewhere in this file — rather than
  *    inventing a second list.
  */
-async function detectReorderReminder(): Promise<number> {
+export async function detectReorderReminder(scope: DetectorScope = {}): Promise<number> {
   const windowCache = new Map<string, number>();
   async function windowDaysFor(vendorId: string): Promise<number> {
     if (!windowCache.has(vendorId)) {
@@ -955,12 +976,14 @@ async function detectReorderReminder(): Promise<number> {
   // this further below), to keep the DB query itself bounded.
   const widestWindowDays = 90;
   const from = new Date(Date.now() - widestWindowDays * DAY_MS);
-  const to = new Date(Date.now() - DAY_MS); // don't remind day-of delivery
+  const to = new Date(scope.ignoreWait ? Date.now() : Date.now() - DAY_MS); // don't remind day-of delivery
 
   const orders = await prisma.order.findMany({
     where: {
       status: { in: ["DELIVERED", "COMPLETED", "AUTO_RELEASED"] },
       deliveredAt: { gte: from, lte: to },
+      ...(scope.vendorId ? { vendorId: scope.vendorId } : {}),
+      ...(scope.testRecipientsOnly ? { buyer: { isTest: true } } : {}),
     },
     select: {
       id: true,
@@ -978,7 +1001,12 @@ async function detectReorderReminder(): Promise<number> {
     take: 500,
   });
 
-  let scheduled = 0;
+  // Work out every product still worth reordering first, then send ONE
+  // reminder per buyer per store. Before 2026-12-08 each product of each
+  // delivered order got its own notification, so a regular with five
+  // delivered orders was sent five "Time to reorder?" messages at once.
+  type Candidate = { order: (typeof orders)[number]; item: (typeof orders)[number]["items"][number] };
+  const groups = new Map<string, Candidate[]>();
   for (const order of orders) {
     if (!order.vendorId) continue; // no single vendor to configure/attribute a window to (e.g. a Community Buy order).
     const windowDays = await windowDaysFor(order.vendorId);
@@ -1005,23 +1033,42 @@ async function detectReorderReminder(): Promise<number> {
       });
       if (alreadyReordered) continue;
 
-      await automationService.scheduleAutomation({
-        type: "REORDER_REMINDER",
-        recipientUserId: order.buyerId,
-        vendorId: order.vendorId,
-        // Dedupe: one reminder per product per order, never resent.
-        subjectKey: `${order.id}:${item.productId}`,
-        requiresMarketingConsent: true,
-        title: "Time to reorder?",
-        body: `You ordered ${item.product.title} — need more?`,
-        data: {
-          order_number: order.orderNumber,
-          product_title: item.product.title,
-          product_id: item.productId,
-        },
-      });
-      scheduled++;
+      const key = `${order.buyerId}:${order.vendorId}`;
+      const group = groups.get(key) ?? [];
+      group.push({ order, item });
+      groups.set(key, group);
     }
+  }
+
+  let scheduled = 0;
+  for (const group of groups.values()) {
+    // Anchor on the most recent delivered order. Its first product keeps the
+    // order:product key used before grouping, so a buyer already reminded
+    // about that order is not reminded again, and the next reminder only
+    // comes with the next delivery.
+    const newestFirst = [...group].sort((a, b) => (b.order.deliveredAt?.getTime() ?? 0) - (a.order.deliveredAt?.getTime() ?? 0));
+    const latest = newestFirst[0];
+    const titles = [...new Map(newestFirst.map((c) => [c.item.productId, c.item.product.title])).values()];
+    const named = titles.length <= 2 ? titles.join(" and ") : `${titles.slice(0, 2).join(", ")} and ${titles.length - 2} more`;
+    await automationService.scheduleAutomation({
+      type: "REORDER_REMINDER",
+      recipientUserId: latest.order.buyerId,
+      vendorId: latest.order.vendorId!,
+      subjectKey: `${latest.order.id}:${latest.item.productId}`,
+      requiresMarketingConsent: true,
+      bypassQuietHours: scope.bypassQuietHours,
+      title: "Time to reorder?",
+      body: `You ordered ${named} — need more?`,
+      data: {
+        order_number: latest.order.orderNumber,
+        // {{product_title}} is what the reminder template shows, so it names
+        // everything being suggested, not only the first product.
+        product_title: named,
+        product_id: latest.item.productId,
+        product_ids: [...new Set(newestFirst.map((c) => c.item.productId))].join(","),
+      },
+    });
+    scheduled++;
   }
   return scheduled;
 }
