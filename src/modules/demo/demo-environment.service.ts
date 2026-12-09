@@ -463,6 +463,13 @@ async function writeEngagement(
   await rememberIn(db, ctx.id, "engagement", "AutomationRun", String(runs.length));
 }
 
+/**
+ * How often a demo buyer can choose to receive the Weekly Pantry Box. Before
+ * 9 Dec 2026 the offer was created with none, so no demo buyer could
+ * subscribe: the server answered "Frequency not offered".
+ */
+const DEMO_OFFER_FREQUENCIES = ["WEEKLY", "BIWEEKLY", "MONTHLY"] as const;
+
 async function writeSubscriptions(
   db: Db,
   ctx: EnvironmentContext,
@@ -470,12 +477,19 @@ async function writeSubscriptions(
   products: Map<string, { id: string; product: DemoCatalogueProduct }>,
   history: Awaited<ReturnType<typeof writeHistory>>,
 ) {
-  if (await record(ctx.id, "subscriptions", db)) return;
+  if (await record(ctx.id, "subscriptions", db)) {
+    // Repair offers made before the frequencies were set; running Populate again fixes them.
+    const offerRecord = await record(ctx.id, "offer:pantry", db);
+    if (offerRecord) {
+      await db.subscriptionOffer.updateMany({ where: { id: offerRecord.recordId, frequencies: { isEmpty: true } }, data: { frequencies: [...DEMO_OFFER_FREQUENCIES] } });
+    }
+    return;
+  }
   const list = [...products.values()].slice(0, 4);
   if (list.length === 0) return;
   const now = Date.now();
   const offer = await db.subscriptionOffer.create({
-    data: { vendorId: ctx.vendor.id, title: "Weekly Pantry Box", description: "Your essentials, delivered on a schedule. Skip or pause any time.", discountPercent: 5, fulfilmentMethod: "DELIVERY", createdAt: stamp(now - ctx.historyDays * DAY) },
+    data: { vendorId: ctx.vendor.id, title: "Weekly Pantry Box", description: "Your essentials, delivered on a schedule. Skip or pause any time.", discountPercent: 5, fulfilmentMethod: "DELIVERY", frequencies: [...DEMO_OFFER_FREQUENCIES], createdAt: stamp(now - ctx.historyDays * DAY) },
   });
   await db.subscriptionOfferProduct.createMany({ data: list.map((row) => ({ offerId: offer.id, productId: row.id })) });
   await rememberIn(db, ctx.id, "offer:pantry", "SubscriptionOffer", offer.id);

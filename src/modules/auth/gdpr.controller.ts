@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { isDemoPaymentMethod } from "../../shared/test-accounts";
 
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
@@ -175,6 +176,7 @@ export async function deleteAccount(request: Request, response: Response): Promi
   });
 
   for (const pm of paymentMethods) {
+    if (isDemoPaymentMethod(pm)) continue; // never existed at Stripe
     await stripe.paymentMethods.detach(pm.stripePaymentMethodId).catch(() => {});
   }
 

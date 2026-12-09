@@ -10,6 +10,21 @@ import { AppError } from "./errors/app-error";
 export const TEST_ACCOUNT_ISOLATION_CODE = "TEST_ACCOUNT_ISOLATION";
 export const DEMO_REAL_CARD_BLOCKED_CODE = "DEMO_REAL_CARD_BLOCKED";
 
+/**
+ * Demo accounts can't save a real card on live Stripe (see
+ * assertCardAllowedForAccount), so they get a demo payment method instead: a
+ * saved-method row whose ids start with these prefixes and that never exists
+ * at Stripe. Nothing may send it to Stripe; anything that would charge a
+ * saved method checks isDemoPaymentMethod first.
+ */
+export const DEMO_PAYMENT_METHOD_PREFIX = "demo_pm_";
+export const DEMO_CUSTOMER_PREFIX = "demo_cus_";
+export const DEMO_PAYMENT_METHOD_BRAND = "demo";
+
+export function isDemoPaymentMethod(method: { stripePaymentMethodId: string } | null | undefined): boolean {
+  return method?.stripePaymentMethodId.startsWith(DEMO_PAYMENT_METHOD_PREFIX) === true;
+}
+
 export async function viewerIsTest(userId: string | null | undefined): Promise<boolean> {
   if (!userId) return false;
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { isTest: true } });

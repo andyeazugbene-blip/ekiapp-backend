@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { PROMO_HOLD_MINUTES, releaseUnusedRedemption } from "../promos/promos.service";
 
 import { eventsService, EVENT_NAMES } from "../events/events.service";
 import bcrypt from "bcryptjs";
@@ -1009,11 +1010,12 @@ export const publicStoresService = {
       throw new AppError(`Minimum eligible order amount is ${promo.minOrderAmount} cents`, 400);
     }
     if (promo) {
-      const previousRedemption = await prisma.promoRedemption.findUnique({
-        where: { promoCodeId_buyerId: { promoCodeId: promo.id, buyerId: buyer.id } },
-        select: { id: true },
-      });
-      if (previousRedemption) {
+      // Same rule as the app's checkout: an order that never went through gives the code back.
+      const previousRedemption = await releaseUnusedRedemption(promo.id, buyer.id);
+      if (previousRedemption === "held") {
+        throw new AppError(`This code is held for an order you haven't paid for yet. Try again in ${PROMO_HOLD_MINUTES} minutes.`, 400, null, "PROMO_HELD");
+      }
+      if (previousRedemption === "used") {
         throw new AppError("You have already used this promo code", 400);
       }
     }

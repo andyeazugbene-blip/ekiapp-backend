@@ -21,9 +21,32 @@ function generateBundleCode(): string {
 }
 
 async function requireVendor(userId: string) {
-  const vendor = await prisma.vendor.findUnique({ where: { userId }, select: { id: true, storeSlug: true, isSuspended: true } });
+  const vendor = await prisma.vendor.findUnique({ where: { userId }, select: { id: true, storeSlug: true, isSuspended: true, isTest: true } });
   if (!vendor || vendor.isSuspended) throw new AppError("Vendor profile not found", 404);
   return vendor;
+}
+
+/**
+ * Whether buyers can see the bundle on the storefront right now, and if not,
+ * why: the same rules listPublic() applies. Vendors used to see a bundle as
+ * active while buyers never saw it, with nothing saying why.
+ */
+export function bundleStorefrontStatus(bundle: {
+  isActive: boolean;
+  items: { product: { title: string; isActive: boolean; stock: number } }[];
+  promoCode: { isActive: boolean; maxUses: number | null; usedCount: number } | null;
+}, vendor: { isTest: boolean }): { live: boolean; reason: string | null; audience: "demo" | "real" } {
+  const audience = vendor.isTest ? "demo" : "real";
+  const hidden = (reason: string) => ({ live: false, reason, audience } as const);
+  if (!bundle.isActive) return hidden("Switched off");
+  if (bundle.items.length === 0) return hidden("It has no products");
+  const unpublished = bundle.items.find((item) => !item.product.isActive);
+  if (unpublished) return hidden(`${unpublished.product.title} isn't published`);
+  const soldOut = bundle.items.find((item) => item.product.stock <= 0);
+  if (soldOut) return hidden(`${soldOut.product.title} is out of stock`);
+  if (!bundle.promoCode || !bundle.promoCode.isActive) return hidden("Its code is switched off");
+  if (bundle.promoCode.maxUses != null && bundle.promoCode.usedCount >= bundle.promoCode.maxUses) return hidden("Sold out");
+  return { live: true, reason: null, audience };
 }
 
 function shareUrl(storeSlug: string, code: string): string {
@@ -60,7 +83,8 @@ export const bundlesService = {
     if (input.bundlePriceMinor >= regularTotal) {
       throw new AppError("Bundle price must be lower than the selected products' combined regular price", 400);
     }
-    const currency = input.currency || products[0]?.currency || "EUR";
+    // Stored upper-case so screens that look up a symbol by code ("GBP" → £) find it.
+    const currency = (input.currency || products[0]?.currency || "EUR").toUpperCase();
 
     const code = generateBundleCode();
     const discountValue = regularTotal - input.bundlePriceMinor;
@@ -94,11 +118,12 @@ export const bundlesService = {
     const vendor = await requireVendor(userId);
     const bundles = await prisma.bundle.findMany({
       where: { vendorId: vendor.id },
-      include: { items: { include: { product: { select: { id: true, title: true, priceInCents: true, currency: true, images: true } } } }, promoCode: { select: { code: true, maxUses: true, usedCount: true } } },
+      include: { items: { include: { product: { select: { id: true, title: true, priceInCents: true, currency: true, images: true, isActive: true, stock: true } } } }, promoCode: { select: { code: true, isActive: true, maxUses: true, usedCount: true } } },
       orderBy: { createdAt: "desc" },
     });
     return bundles.map((b) => ({
       ...b,
+      storefront: bundleStorefrontStatus(b, { isTest: vendor.isTest === true }),
       regularPriceMinor: b.items.reduce((sum, i) => sum + i.product.priceInCents, 0),
       shareUrl: shareUrl(vendor.storeSlug, b.promoCode?.code ?? ""),
       quantityAvailable: b.promoCode?.maxUses ?? null,
