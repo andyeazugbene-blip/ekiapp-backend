@@ -164,6 +164,42 @@ async function resolvePromoVendorForRedemption(
   throw new AppError("vendorId or storeSlug is required", 400);
 }
 
+/** An unpaid order holds its code this long before the code is free to use again. */
+export const PROMO_HOLD_MINUTES = 15;
+
+/**
+ * A code is recorded against the buyer when checkout starts, before payment.
+ * If that order then failed or was cancelled, or sat unpaid past the hold,
+ * the buyer never got the discount, so the redemption is removed and the use
+ * given back. Before 9 Dec 2026 nothing removed it: one abandoned or declined
+ * checkout used up a once-per-buyer code for good ("You have already used
+ * this promo code"). Returns "free", "held" (an order is still awaiting
+ * payment) or "used".
+ */
+export async function releaseUnusedRedemption(
+  promoCodeId: string,
+  buyerId: string,
+  now = new Date(),
+): Promise<"free" | "held" | "used"> {
+  const redemption = await prisma.promoRedemption.findUnique({
+    where: { promoCodeId_buyerId: { promoCodeId, buyerId } },
+    select: { id: true, orderId: true },
+  });
+  if (!redemption) return "free";
+  if (!redemption.orderId) return "used";
+  const order = await prisma.order.findUnique({ where: { id: redemption.orderId }, select: { status: true, createdAt: true } });
+  const holdEnds = order ? order.createdAt.getTime() + PROMO_HOLD_MINUTES * 60_000 : 0;
+  const neverWentThrough = !order || order.status === "FAILED" || order.status === "CANCELLED" || (order.status === "PENDING" && holdEnds <= now.getTime());
+  if (!neverWentThrough) return order.status === "PENDING" ? "held" : "used";
+  await prisma.$transaction(async (tx) => {
+    const removed = await tx.promoRedemption.deleteMany({ where: { id: redemption.id } });
+    if (removed.count > 0) {
+      await tx.promoCode.updateMany({ where: { id: promoCodeId, usedCount: { gt: 0 } }, data: { usedCount: { decrement: 1 } } });
+    }
+  });
+  return "free";
+}
+
 export const promosService = {
   async createPromoCode(input: CreatePromoCodeInput): Promise<PromoCode> {
     const vendor = await requirePromoVendor(input);
@@ -512,10 +548,16 @@ export const promosService = {
       throw new AppError(`Spend at least ${minimum} to use this code`, 400, null, "PROMO_MIN_ORDER");
     }
 
-    const existingRedemption = await prisma.promoRedemption.findUnique({
-      where: { promoCodeId_buyerId: { promoCodeId: promo.id, buyerId } },
-    });
-    if (existingRedemption) {
+    const redemption = await releaseUnusedRedemption(promo.id, buyerId);
+    if (redemption === "held") {
+      throw new AppError(
+        `This code is held for an order you haven't paid for yet. Finish that payment, or try again in ${PROMO_HOLD_MINUTES} minutes.`,
+        400,
+        null,
+        "PROMO_HELD",
+      );
+    }
+    if (redemption === "used") {
       throw new AppError("You have already used this promo code", 400);
     }
 

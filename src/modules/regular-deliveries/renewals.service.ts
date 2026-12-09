@@ -17,6 +17,7 @@ import { adminPlatformSettingsService } from "../admin/admin-platform-settings.s
 import { enqueueProductStockDepleted } from "../products/product-stock-events";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
 import { subscriptionOffersService } from "./subscription-offers.service";
+import { isDemoPaymentMethod } from "../../shared/test-accounts";
 
 // Regular Deliveries had zero AuditLog coverage for anything beyond buyer-
 // initiated actions (those go to SubscriptionActionHistory instead, see
@@ -674,6 +675,10 @@ export const renewalsService = {
       // submitting a mismatched charge.
       if (resolveStripeCurrency(renewal.currency) !== renewal.currency.toLowerCase()) {
         throw new Error(`Card payments are not currently available in ${renewal.currency.toUpperCase()}.`);
+      }
+      // Renewals skip demo buyers; this is the backstop. A demo payment method doesn't exist at Stripe.
+      if (isDemoPaymentMethod(paymentMethod)) {
+        throw new Error("Demo payment methods are never charged.");
       }
 
       intent = await stripe.paymentIntents.create(

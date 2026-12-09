@@ -273,7 +273,15 @@ export async function confirmSetupIntent(request: Request, response: Response): 
 
 export async function listPaymentMethods(request: Request, response: Response): Promise<void> {
   const buyerId = requireUserId(request);
-  response.json({ items: await buyerPaymentMethodsService.list(buyerId) });
+  const [items, demoAccount] = await Promise.all([buyerPaymentMethodsService.list(buyerId), viewerIsTest(buyerId)]);
+  // demoAccount tells the app to offer demo payment, since a demo account can't save a real card.
+  response.json({ items, demoAccount });
+}
+
+/** POST /buyer/payment-methods/demo: a demo account's payment method, never charged. */
+export async function addDemoPaymentMethod(request: Request, response: Response): Promise<void> {
+  const buyerId = requireUserId(request);
+  response.status(201).json(await buyerPaymentMethodsService.addDemo(buyerId));
 }
 
 export async function removePaymentMethod(request: Request, response: Response): Promise<void> {

@@ -1,6 +1,15 @@
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
+import { randomUUID } from "crypto";
+
 import { AppError } from "../../shared/errors/app-error";
+import {
+  DEMO_CUSTOMER_PREFIX,
+  DEMO_PAYMENT_METHOD_BRAND,
+  DEMO_PAYMENT_METHOD_PREFIX,
+  isDemoPaymentMethod,
+  viewerIsTest,
+} from "../../shared/test-accounts";
 
 /**
  * Buyer saved payment methods (SetupIntent flow). Nothing like this
@@ -65,6 +74,36 @@ export const buyerPaymentMethodsService = {
     return { id: saved.id };
   },
 
+  /**
+   * The demo account's stand-in for a saved card. Live Stripe refuses demo
+   * accounts' cards, which left Foodstuff Subscriptions impossible to finish
+   * in the demo. This row lets the flow complete; it is never sent to Stripe,
+   * and renewals skip demo buyers, so nothing is ever charged. One per buyer.
+   */
+  async addDemo(buyerId: string): Promise<{ id: string }> {
+    if (!(await viewerIsTest(buyerId))) {
+      throw new AppError("Demo payment is only for demo accounts.", 403, undefined, "DEMO_PAYMENT_NOT_ALLOWED");
+    }
+    const existing = await prisma.buyerPaymentMethod.findFirst({
+      where: { buyerId, stripePaymentMethodId: { startsWith: DEMO_PAYMENT_METHOD_PREFIX } },
+      select: { id: true },
+    });
+    if (existing) return existing;
+    const hasExisting = await prisma.buyerPaymentMethod.findFirst({ where: { buyerId }, select: { id: true } });
+    const saved = await prisma.buyerPaymentMethod.create({
+      data: {
+        buyerId,
+        stripeCustomerId: `${DEMO_CUSTOMER_PREFIX}${buyerId}`,
+        stripePaymentMethodId: `${DEMO_PAYMENT_METHOD_PREFIX}${randomUUID()}`,
+        brand: DEMO_PAYMENT_METHOD_BRAND,
+        last4: null,
+        isDefault: !hasExisting,
+      },
+      select: { id: true },
+    });
+    return saved;
+  },
+
   async list(buyerId: string) {
     return prisma.buyerPaymentMethod.findMany({ where: { buyerId }, orderBy: { createdAt: "desc" } });
   },
@@ -78,7 +117,7 @@ export const buyerPaymentMethodsService = {
     if (activeSubscriptions > 0) {
       throw new AppError("This card is in use by an active Foodstuff Subscription. Update the subscription first.", 409);
     }
-    await stripe.paymentMethods.detach(pm.stripePaymentMethodId).catch(() => {});
+    if (!isDemoPaymentMethod(pm)) await stripe.paymentMethods.detach(pm.stripePaymentMethodId).catch(() => {});
     await prisma.buyerPaymentMethod.delete({ where: { id } });
   },
 };

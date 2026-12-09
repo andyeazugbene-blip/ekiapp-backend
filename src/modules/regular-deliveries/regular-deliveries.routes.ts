@@ -30,6 +30,7 @@ import {
   confirmSetupIntent,
   createBuyerSubscription,
   createSetupIntent,
+  addDemoPaymentMethod,
   createSubscriptionOffer,
   decideRenewalPriceChange,
   getBuyerSubscription,
@@ -117,6 +118,7 @@ export const buyerPaymentMethodsRouter = Router();
 buyerPaymentMethodsRouter.use(authenticate);
 buyerPaymentMethodsRouter.post("/setup-intent", asyncHandler(createSetupIntent));
 buyerPaymentMethodsRouter.post("/", asyncHandler(confirmSetupIntent));
+buyerPaymentMethodsRouter.post("/demo", asyncHandler(addDemoPaymentMethod));
 buyerPaymentMethodsRouter.get("/", asyncHandler(listPaymentMethods));
 buyerPaymentMethodsRouter.delete("/:id", asyncHandler(removePaymentMethod));
 
