@@ -599,12 +599,15 @@ async function writeCommunityBuys(db: Db, ctx: EnvironmentContext, customers: Ma
 }
 
 /**
- * Copies listing edits made in the app back into the catalogue, so a reset
- * or restore keeps them. A vendor naturally adds photos and fixes details in
- * the app itself. Listings added in the app join the catalogue under a new
- * key. Stock isn't copied, because filming changes it.
+ * Copies listing edits made in the app back into the catalogue, so a reset,
+ * restore or populate keeps them. A vendor naturally adds photos and fixes
+ * details in the app itself. Stock isn't copied, because filming changes it.
+ *
+ * Listings added in the app join the catalogue under a new key only with
+ * `includeNew`. Reset removes the store's listings first, so they come back
+ * once. Populate leaves them in place, so adding them would duplicate them.
  */
-async function captureStoreIntoCatalogue(ctx: EnvironmentContext): Promise<number> {
+async function captureStoreIntoCatalogue(ctx: EnvironmentContext, { includeNew }: { includeNew: boolean }): Promise<number> {
   const rows = await prisma.product.findMany({
     where: { vendorId: ctx.vendor.id },
     select: { id: true, title: true, description: true, priceInCents: true, costAmount: true, weightGrams: true, category: true, stock: true, images: true, isActive: true },
@@ -631,7 +634,7 @@ async function captureStoreIntoCatalogue(ctx: EnvironmentContext): Promise<numbe
       const before = JSON.stringify(products[index]);
       products[index] = { ...products[index], ...fromApp };
       if (JSON.stringify(products[index]) !== before) changed++;
-    } else if (!key && row.isActive && fromApp.priceMinor > 0) {
+    } else if (includeNew && !key && row.isActive && fromApp.priceMinor > 0) {
       const base = row.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50) || "product";
       let candidate = base;
       for (let n = 2; used.has(candidate); n++) candidate = `${base}-${n}`;
@@ -788,6 +791,10 @@ export const demoEnvironmentService = {
   async populate(id: string, actorId: string) {
     const ctx = await loadContext(id);
     const steps: Step[] = [];
+    // The catalogue step below writes every listing, so save edits made in the
+    // app first. If this fails, stop before anything is overwritten.
+    const kept = await captureStoreIntoCatalogue(ctx, { includeNew: false });
+    if (kept) steps.push({ label: `Kept ${kept} listing change${kept > 1 ? "s" : ""} made in the app`, ok: true });
     const step = async <T>(label: string, run: () => Promise<T>): Promise<T | null> => {
       try {
         const value = await run();
@@ -821,7 +828,7 @@ export const demoEnvironmentService = {
   async reset(id: string) {
     const ctx = await loadContext(id);
     const roots = await demoRoots(ctx);
-    const kept = await captureStoreIntoCatalogue(ctx);
+    const kept = await captureStoreIntoCatalogue(ctx, { includeNew: true });
     // Store visits are recorded in the audit log, which is append-only, so a demo never
     // invents them: visit and traffic figures come from real visits to the demo store's link.
     const purged: PurgeResult = await prisma.$transaction((tx) => purgeDemoActivity(tx, roots), { timeout: 240_000, maxWait: 15_000 });
