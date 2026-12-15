@@ -548,7 +548,15 @@ async function writeCommunityBuys(db: Db, ctx: EnvironmentContext, customers: Ma
   ];
   for (const [i, spec] of specs.entries()) {
     // Each campaign is remembered on its own, so populating again adds a new one without repeating the rest.
-    if (await record(ctx.id, `campaign:${i}`, db)) continue;
+    const existing = await record(ctx.id, `campaign:${i}`, db);
+    if (existing) {
+      // Demo campaigns are never closed by the scheduler, so a live one just stops taking pledges at its
+      // deadline. Populating again reopens it when that has passed or is less than two days away.
+      if (spec.status === "LIVE") {
+        await db.communityCampaign.updateMany({ where: { id: existing.recordId, status: "LIVE", deadline: { lt: stamp(now + 2 * DAY) } }, data: { deadline: stamp(spec.deadline) } });
+      }
+      continue;
+    }
     const override = "override" in spec ? spec.override : undefined;
     const price = override?.pricePerShareMinor ?? Math.round(spec.product.product.priceMinor * 4 * 0.8);
     const completed = spec.status === "COMPLETED";

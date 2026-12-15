@@ -231,10 +231,8 @@ async function requirePaymentMethod(userId: string, paymentMethodId: string) {
   if (!paymentMethod || paymentMethod.buyerId !== userId) {
     throw new AppError("Payment method not found. Save a card before pledging.", 404, undefined, "PAYMENT_METHOD_NOT_FOUND");
   }
-  // Pledges are charged at Stripe when the campaign succeeds, and a demo payment method isn't a card there.
-  if (isDemoPaymentMethod(paymentMethod)) {
-    throw new AppError("Demo payment can't be used for Community Buy. Choose a card.", 400, undefined, "DEMO_PAYMENT_NOT_SUPPORTED");
-  }
+  // A demo payment method is accepted: only demo accounts have one, demo buyers can only
+  // reach demo campaigns (assertCampaignSameWorld), and attemptCharge() never sends it to Stripe.
   return paymentMethod;
 }
 
@@ -459,6 +457,10 @@ export const campaignContributionsService = {
     try {
       if (resolveStripeCurrency(contribution.currency) !== contribution.currency.toLowerCase()) {
         throw new Error(`Card payments are not currently available in ${contribution.currency.toUpperCase()}.`);
+      }
+      // Scheduled closing skips demo campaigns; this is the backstop. A demo payment method doesn't exist at Stripe.
+      if (isDemoPaymentMethod(contribution.paymentMethod)) {
+        throw new Error("Demo payment methods are never charged.");
       }
       intent = await stripe.paymentIntents.create(
         {
