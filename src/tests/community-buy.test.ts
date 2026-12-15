@@ -729,6 +729,44 @@ describe("campaignContributionsService.pledge — PLEDGE_THEN_CHARGE (client man
       campaignContributionsService.pledge("buyer-1", "camp-12b", 1, "pm-2"),
     ).rejects.toMatchObject({ statusCode: 404, code: "PAYMENT_METHOD_NOT_FOUND" });
   });
+
+  const demoCampaign = {
+    id: "camp-demo", organiserId: "org-demo", status: "LIVE", deadline: new Date(Date.now() + 100000), country: "GB", currency: "GBP", pricePerShareMinor: 1000, maximumShares: 6, minimumShares: 3, confirmedShares: 0,
+  };
+  const demoPaymentRow = { id: "pm-demo", buyerId: "demo-buyer", stripeCustomerId: "demo_cus_demo-buyer", stripePaymentMethodId: "demo_pm_1" };
+  const enabledMarket = { countryCode: "GB", communityBuyEnabled: true, communityBuyPaymentsEnabled: true, communityBuyPaymentMode: "PLEDGE_THEN_CHARGE", buyerServiceFeeBps: 500, buyerServiceFeeMinAmount: 120, buyerServiceFeeMaxAmount: 500 };
+
+  it("lets a demo buyer pledge to a demo campaign with demo payment, without calling Stripe", async () => {
+    m.communityCampaign.findUnique.mockResolvedValue(demoCampaign as never);
+    m.marketConfiguration.findUnique.mockResolvedValue(enabledMarket as never);
+    m.user.findUnique.mockResolvedValue({ country: "United Kingdom", isTest: true } as never);
+    m.organiserProfile.findUnique.mockResolvedValue({ id: "org-demo", userId: "demo-organiser", user: { isTest: true } } as never);
+    m.buyerPaymentMethod.findUnique.mockResolvedValue(demoPaymentRow as never);
+    const txContribution = { create: vi.fn().mockResolvedValue({ id: "contrib-demo" }) };
+    m.$transaction.mockImplementationOnce(async (cb: any) => cb({
+      communityCampaign: { findUniqueOrThrow: vi.fn().mockResolvedValue({ ...demoCampaign, termsLockedAt: new Date() }), updateMany: vi.fn().mockResolvedValue({ count: 1 }), update: vi.fn() },
+      campaignContribution: txContribution,
+      event: { upsert: vi.fn() },
+    }));
+    m.campaignContribution.findUniqueOrThrow.mockResolvedValue({ id: "contrib-demo", status: "PLEDGED", participant: { userId: "demo-buyer" } } as never);
+
+    const result = await campaignContributionsService.pledge("demo-buyer", "camp-demo", 1, "pm-demo");
+
+    expect(result.status).toBe("PLEDGED");
+    expect(txContribution.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ paymentMethodId: "pm-demo" }) }));
+    expect(stripe.paymentIntents.create).not.toHaveBeenCalled();
+  });
+
+  it("still keeps a demo buyer out of a real campaign", async () => {
+    m.communityCampaign.findUnique.mockResolvedValue(demoCampaign as never);
+    m.marketConfiguration.findUnique.mockResolvedValue(enabledMarket as never);
+    m.user.findUnique.mockResolvedValue({ country: "United Kingdom", isTest: true } as never);
+    m.organiserProfile.findUnique.mockResolvedValue({ id: "org-real", userId: "real-organiser", user: { isTest: false } } as never);
+    m.buyerPaymentMethod.findUnique.mockResolvedValue(demoPaymentRow as never);
+
+    await expect(campaignContributionsService.pledge("demo-buyer", "camp-demo", 1, "pm-demo")).rejects.toMatchObject({ statusCode: 404 });
+    expect(m.$transaction).not.toHaveBeenCalled();
+  });
 });
 
 describe("campaignContributionsService.pledgeOrganiserTopUp", () => {
@@ -951,6 +989,23 @@ describe("campaignContributionsService.attemptCharge — the only place a pledge
     m.campaignContribution.findUniqueOrThrow.mockResolvedValueOnce({ id: "contrib-34", status: "CHARGE_FAILED" } as never);
 
     const result = await campaignContributionsService.attemptCharge("contrib-34");
+
+    expect(result.status).toBe("CHARGE_FAILED");
+    expect(stripe.paymentIntents.create).not.toHaveBeenCalled();
+  });
+
+  it("never sends a demo payment method to Stripe, even if a demo campaign is closed", async () => {
+    m.campaignContribution.findUniqueOrThrow.mockResolvedValueOnce({
+      id: "contrib-demo", campaignId: "camp-demo", quantity: 1, status: "PLEDGED", currency: "GBP", amount: 1000, buyerServiceFeeAmount: 120, deliveryFeeAmountMinor: 0,
+      participant: { userId: "demo-buyer" },
+      paymentMethod: { stripeCustomerId: "demo_cus_demo-buyer", stripePaymentMethodId: "demo_pm_1" },
+    } as never);
+    m.campaignContribution.updateMany.mockResolvedValueOnce({ count: 1 } as never);
+    m.campaignChargeAttempt.count.mockResolvedValueOnce(0 as never);
+    m.campaignChargeAttempt.create.mockResolvedValueOnce({ id: "attempt-demo" } as never);
+    m.campaignContribution.findUniqueOrThrow.mockResolvedValueOnce({ id: "contrib-demo", status: "CHARGE_FAILED" } as never);
+
+    const result = await campaignContributionsService.attemptCharge("contrib-demo");
 
     expect(result.status).toBe("CHARGE_FAILED");
     expect(stripe.paymentIntents.create).not.toHaveBeenCalled();
