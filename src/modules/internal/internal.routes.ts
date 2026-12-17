@@ -30,6 +30,7 @@ import { registerCoreEventHandlers } from "../events/core-event-handlers";
 import { notificationDeliveryService } from "../notifications/notification-delivery.service";
 import { supplierOffersService } from "../community-buy/supplier-offers.service";
 import { firstSaleCampaignService } from "../growth/first-sale-campaign.service";
+import { stripeIdentityService } from "../verification/stripe-identity.service";
 import { recordVendorTrialEndingEvents } from "../automation/vendor-trial-ending";
 
 export const internalRouter = Router();
@@ -436,6 +437,7 @@ function makeJobHandler(name: string, run: () => Promise<Record<string, unknown>
 
 const jobs: [string, string, () => Promise<Record<string, unknown>>][] = [
   ["verification-proof-cleanup", "verification proof cleanup", runVerificationProofCleanup],
+  ["vendor-identity-sync", "settle vendor identity checks from Stripe", () => stripeIdentityService.syncPendingVendors()],
   ["event-outbox", "transactional event outbox", runEventOutboxSweep],
   ["notification-deliveries", "notification push deliveries", runNotificationDeliverySweep],
   ["run-scheduled-communications", "scheduled communications run", runScheduledCommunications],
