@@ -4,6 +4,7 @@ import { env } from "../../config/env";
 import { logger } from "../../lib/logger";
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
+import { resolveMarketCode } from "../../shared/currency";
 import { AppError } from "../../shared/errors/app-error";
 import { supplierAccountService } from "./supplier-account.service";
 
@@ -38,7 +39,7 @@ export const supplierStripeConnectService = {
   async onboard(userId: string): Promise<{ onboardingUrl: string }> {
     const account = await prisma.supplierAccount.findUnique({
       where: { userId },
-      include: { user: { select: { name: true, email: true } } },
+      include: { user: { select: { name: true, email: true, country: true } } },
     });
     if (!account) {
       throw new AppError("Supplier account required", 403);
@@ -49,6 +50,8 @@ export const supplierStripeConnectService = {
     if (!stripeAccountId) {
       const created = await stripe.accounts.create({
         type: "express",
+        // Left out, Stripe uses the platform's own country, permanently.
+        country: resolveMarketCode(account.user.country) ?? undefined,
         email: account.user.email,
         metadata: { supplierAccountId: account.id, userId },
         capabilities: { card_payments: { requested: true }, transfers: { requested: true } },

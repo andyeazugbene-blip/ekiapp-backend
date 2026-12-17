@@ -24,6 +24,7 @@ import {
   getPublicHomePage,
   getPublicSellPage,
   getPublicInvitePage,
+  getIdentityReturnPage,
   getStripeConnectReturnPage,
   getPublicPrivacyPage,
   getPublicTermsPage,
@@ -194,6 +195,13 @@ app.get("/invite/:code", (req, res, next) => {
 // supplier onboarding) — see getStripeConnectReturnPage's doc comment.
 app.get("/vendor/stripe-connect", (req, res, next) => {
   Promise.resolve(getStripeConnectReturnPage(req, res)).catch(next);
+});
+app.get("/organiser/stripe-connect", (req, res, next) => {
+  Promise.resolve(getStripeConnectReturnPage(req, res)).catch(next);
+});
+// Stripe Identity return_url (vendor identity check).
+app.get("/verification-callback", (req, res, next) => {
+  Promise.resolve(getIdentityReturnPage(req, res)).catch(next);
 });
 app.get("/supplier/stripe-connect", (req, res, next) => {
   Promise.resolve(getStripeConnectReturnPage(req, res)).catch(next);

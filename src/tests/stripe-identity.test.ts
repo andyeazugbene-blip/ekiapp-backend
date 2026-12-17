@@ -63,7 +63,7 @@ describe("stripeIdentityService.createVerificationSession", () => {
     expect(result).toEqual({ url: "https://verify.stripe.com/vs_1", sessionId: "vs_1" });
     expect(m.vendor.update).toHaveBeenCalledWith({
       where: { id: "vendor-1" },
-      data: { stripeVerificationSessionId: "vs_1", verificationStatus: "PENDING", verificationFailureReason: null },
+      data: { stripeVerificationSessionId: "vs_1", verificationStatus: "PENDING", stripeIdentityStatus: null, verificationFailureReason: null },
     });
   });
 });
@@ -182,7 +182,7 @@ describe("stripeIdentityService.getVerificationStatus", () => {
     const row = { verificationStatus: "VERIFIED", stripeVerificationSessionId: "vs_1", verifiedAt: new Date(), verificationFailureReason: null };
     m.vendor.findUnique.mockResolvedValue(row);
     const result = await stripeIdentityService.getVerificationStatus("user-1");
-    expect(result).toEqual(row);
+    expect(result).toEqual({ ...row, step: "verified" });
   });
 });
 

@@ -1,5 +1,6 @@
 import { eventsService, EVENT_NAMES } from "../events/events.service";
 import { VendorVerificationStatus } from "@prisma/client";
+import type Stripe from "stripe";
 
 import { env } from "../../config/env";
 import { logger } from "../../lib/logger";
@@ -11,11 +12,105 @@ import { communicationService } from "../communications/communication.service";
 import { vendorActivationService } from "../vendors/vendor-activation.service";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
 
+const IDENTITY_SELECT = {
+  id: true,
+  verificationStatus: true,
+  stripeVerificationSessionId: true,
+  stripeIdentityStatus: true,
+} as const;
+
+/** What the vendor app shows for the identity step. */
+export type VendorIdentityStep = "not_started" | "in_progress" | "processing" | "needs_input" | "verified";
+
+type IdentitySessionLike = {
+  id: string;
+  status: string;
+  last_error?: { code?: string | null; reason?: string | null } | null;
+  metadata?: Record<string, string> | null;
+};
+
+type IdentityRow = {
+  id: string;
+  verificationStatus: VendorVerificationStatus;
+  stripeVerificationSessionId: string | null;
+  stripeIdentityStatus: string | null;
+};
+
+export function deriveIdentityStep(vendor: Omit<IdentityRow, "id">): VendorIdentityStep {
+  if (vendor.verificationStatus === VendorVerificationStatus.VERIFIED) return "verified";
+  if (vendor.verificationStatus === VendorVerificationStatus.REJECTED) return "needs_input";
+  if (!vendor.stripeVerificationSessionId) return "not_started";
+  if (vendor.stripeIdentityStatus === "processing") return "processing";
+  if (vendor.stripeIdentityStatus === "canceled" || vendor.stripeIdentityStatus === "redacted") return "not_started";
+  return "in_progress";
+}
+
 export const stripeIdentityService = {
+  /**
+   * Ask Stripe for the vendor's current session and apply the result. The
+   * webhook is the normal route; this recovers a vendor whose event was never
+   * delivered (endpoint not subscribed, wrong secret, outage), who would
+   * otherwise stay "pending" forever after completing the check.
+   */
+  async syncVendorFromStripe(vendor: IdentityRow): Promise<{ session: Stripe.Identity.VerificationSession | null }> {
+    if (!vendor.stripeVerificationSessionId || vendor.verificationStatus === VendorVerificationStatus.VERIFIED) {
+      return { session: null };
+    }
+    const session = await stripe.identity.verificationSessions.retrieve(vendor.stripeVerificationSessionId);
+    if (session.metadata?.vendorId !== vendor.id) {
+      logger.warn("Stripe Identity session does not belong to this vendor", { vendorId: vendor.id, sessionId: session.id });
+      return { session: null };
+    }
+    // A session nobody has submitted yet is also "requires_input"; only
+    // last_error tells an unfinished check from a failed one.
+    const unsubmitted = session.status === "requires_input" && !session.last_error;
+    if (!unsubmitted && session.status !== vendor.stripeIdentityStatus) {
+      await this.handleVerificationCompleted(session, "stripe_identity_sync");
+    }
+    return { session };
+  },
+
+  /** Admin "Refresh from Stripe". Reports a failed read instead of hiding it. */
+  async refreshFromStripeForAdmin(vendorId: string): Promise<{ error?: string }> {
+    const vendor = await prisma.vendor.findUnique({ where: { id: vendorId }, select: IDENTITY_SELECT });
+    if (!vendor) return {};
+    try {
+      await this.syncVendorFromStripe(vendor);
+      return {};
+    } catch (error) {
+      logger.error("Admin Stripe Identity refresh failed", { vendorId, error: String(error) });
+      return { error: "Could not reach Stripe. Showing the last stored state." };
+    }
+  },
+
+  /** Daily: settle every vendor still waiting on a Stripe Identity session. */
+  async syncPendingVendors(limit = 100): Promise<{ checked: number; failed: number }> {
+    const vendors = await prisma.vendor.findMany({
+      where: {
+        verificationStatus: VendorVerificationStatus.PENDING,
+        stripeVerificationSessionId: { not: null },
+        OR: [{ stripeIdentityStatus: null }, { stripeIdentityStatus: { notIn: ["canceled", "redacted"] } }],
+      },
+      select: IDENTITY_SELECT,
+      orderBy: { updatedAt: "desc" },
+      take: limit,
+    });
+    let failed = 0;
+    for (const vendor of vendors) {
+      try {
+        await this.syncVendorFromStripe(vendor);
+      } catch (error) {
+        failed++;
+        logger.warn("Stripe Identity sync failed", { vendorId: vendor.id, error: String(error) });
+      }
+    }
+    return { checked: vendors.length, failed };
+  },
+
   async createVerificationSession(userId: string): Promise<{ url: string; sessionId: string }> {
     const vendor = await prisma.vendor.findUnique({
       where: { userId },
-      select: { id: true, verificationStatus: true, storeName: true, user: { select: { email: true } } },
+      select: { ...IDENTITY_SELECT, storeName: true, user: { select: { email: true } } },
     });
 
     if (!vendor) {
@@ -24,6 +119,23 @@ export const stripeIdentityService = {
     // Starting a new session writes PENDING below, which would un-verify them.
     if (vendor.verificationStatus === VendorVerificationStatus.VERIFIED) {
       throw new AppError("Your account is already verified", 409, undefined, "ALREADY_VERIFIED");
+    }
+
+    // Settle the previous session first: the vendor may already have passed, or
+    // Stripe may still be checking, and a new session would discard that.
+    const previous = await this.syncVendorFromStripe(vendor).catch((error) => {
+      logger.warn("Could not read the previous Stripe Identity session", { vendorId: vendor.id, error: String(error) });
+      return { session: null };
+    });
+    if (previous.session?.status === "verified") {
+      throw new AppError("Your account is already verified", 409, undefined, "ALREADY_VERIFIED");
+    }
+    if (previous.session?.status === "processing") {
+      throw new AppError("Stripe is still checking your documents. This usually takes a few minutes.", 409, undefined, "VERIFICATION_PROCESSING");
+    }
+    // Opened but never submitted: carry on with the same one.
+    if (previous.session?.status === "requires_input" && !previous.session.last_error && previous.session.url) {
+      return { url: previous.session.url, sessionId: previous.session.id };
     }
 
     const session = await stripe.identity.verificationSessions.create({
@@ -39,6 +151,13 @@ export const stripeIdentityService = {
         },
       },
       return_url: `${env.frontendUrl}/verification-callback`,
+    }).catch((error: unknown) => {
+      logger.error("Stripe Identity session create failed", {
+        vendorId: vendor.id,
+        errorMessage: error instanceof Error ? error.message : String(error),
+      });
+      // 424, not 5xx: the app replaces every 5xx message with a generic one.
+      throw new AppError("We couldn't start the identity check with Stripe. Please try again, or contact Eki support.", 424, undefined, "STRIPE_IDENTITY_UNAVAILABLE");
     });
 
     if (!session.url) {
@@ -50,6 +169,7 @@ export const stripeIdentityService = {
       data: {
         stripeVerificationSessionId: session.id,
         verificationStatus: "PENDING",
+        stripeIdentityStatus: null,
         verificationFailureReason: null,
       },
     });
@@ -62,12 +182,10 @@ export const stripeIdentityService = {
     return { url: session.url, sessionId: session.id };
   },
 
-  async handleVerificationCompleted(session: {
-    id: string;
-    status: string;
-    last_error?: { code?: string; reason?: string } | null;
-    metadata?: Record<string, string> | null;
-  }): Promise<void> {
+  async handleVerificationCompleted(
+    session: IdentitySessionLike,
+    source: "stripe_identity_webhook" | "stripe_identity_sync" = "stripe_identity_webhook",
+  ): Promise<void> {
     const vendorId = session.metadata?.vendorId;
 
     if (!vendorId) {
@@ -77,7 +195,7 @@ export const stripeIdentityService = {
 
     const vendor = await prisma.vendor.findUnique({
       where: { id: vendorId },
-      select: { id: true, verificationStatus: true, stripeVerificationSessionId: true },
+      select: IDENTITY_SELECT,
     });
 
     if (!vendor) {
@@ -86,6 +204,14 @@ export const stripeIdentityService = {
     }
 
     if (session.status === "verified") {
+      // Webhook and sync can both report the same pass; apply it once.
+      if (
+        vendor.verificationStatus === VendorVerificationStatus.VERIFIED &&
+        vendor.stripeVerificationSessionId === session.id &&
+        vendor.stripeIdentityStatus === "verified"
+      ) {
+        return;
+      }
       const updatedVendor = await prisma.$transaction(async (tx) => {
         const updated = await tx.vendor.update({
           where: { id: vendorId },
@@ -101,7 +227,7 @@ export const stripeIdentityService = {
         });
         await eventsService.enqueueTransactional(tx, {
           name: EVENT_NAMES.verification_completed, actorType: "stripe", entityType: "Vendor", entityId: vendorId,
-          source: "stripe_identity_webhook", payload: { vendorId, sessionId: session.id },
+          source, payload: { vendorId, sessionId: session.id },
         }, { dedupeKey: `verification-approved:${session.id}`, schemaVersion: 1 });
         return updated;
       });
@@ -113,7 +239,7 @@ export const stripeIdentityService = {
         action: "VENDOR_VERIFIED",
         entityType: "Vendor",
         entityId: vendorId,
-        metadata: { sessionId: session.id },
+        metadata: { sessionId: session.id, source },
       }).catch((err) => logger.warn("Verification audit write failed", { vendorId, error: String(err) }));
 
       if (process.env.R08_VERIFICATION_APPROVED_ENABLED !== "true") communicationService.send({
@@ -164,7 +290,7 @@ export const stripeIdentityService = {
         });
         await eventsService.enqueueTransactional(tx, {
           name: EVENT_NAMES.verification_requires_input, actorType: "stripe", entityType: "Vendor", entityId: vendorId,
-          source: "stripe_identity_webhook", payload: { vendorId, sessionId: session.id },
+          source, payload: { vendorId, sessionId: session.id },
         }, { dedupeKey: `verification-requires-input:${session.id}`, schemaVersion: 1 });
         return updated;
       });
@@ -180,7 +306,7 @@ export const stripeIdentityService = {
         entityType: "Vendor",
         entityId: vendorId,
         reason,
-        metadata: { sessionId: session.id },
+        metadata: { sessionId: session.id, source },
       }).catch((err) => logger.warn("Verification-failure audit write failed", { vendorId, error: String(err) }));
 
       void dispatchNotificationsAfterCommit();
@@ -198,7 +324,9 @@ export const stripeIdentityService = {
     if (session.status === "processing" || session.status === "canceled" || session.status === "redacted") {
       // Non-terminal / housekeeping states: record Stripe's status for the
       // admin readiness view without changing the Eki verification outcome
-      // (a redacted session must not un-verify a vendor).
+      // (a redacted session must not un-verify a vendor). An older session's
+      // event must not replace the one the vendor is on now.
+      if (vendor.stripeVerificationSessionId && vendor.stripeVerificationSessionId !== session.id) return;
       await prisma.vendor.update({
         where: { id: vendorId },
         data: { stripeVerificationSessionId: session.id, stripeIdentityStatus: session.status, stripeIdentityUpdatedAt: new Date() },
@@ -218,21 +346,33 @@ export const stripeIdentityService = {
     stripeVerificationSessionId: string | null;
     verifiedAt: Date | null;
     verificationFailureReason: string | null;
+    step: VendorIdentityStep;
   }> {
-    const vendor = await prisma.vendor.findUnique({
-      where: { userId },
-      select: {
-        verificationStatus: true,
-        stripeVerificationSessionId: true,
-        verifiedAt: true,
-        verificationFailureReason: true,
-      },
-    });
+    const load = () =>
+      prisma.vendor.findUnique({
+        where: { userId },
+        select: { ...IDENTITY_SELECT, verifiedAt: true, verificationFailureReason: true },
+      });
+    let vendor = await load();
 
     if (!vendor) {
       throw new AppError("Vendor profile required", 403);
     }
 
-    return vendor;
+    try {
+      const { session } = await this.syncVendorFromStripe(vendor);
+      if (session) vendor = (await load()) ?? vendor;
+    } catch (error) {
+      // Stripe being unreachable must not break the screen; show what we hold.
+      logger.warn("Stripe Identity status read failed", { vendorId: vendor.id, error: String(error) });
+    }
+
+    return {
+      verificationStatus: vendor.verificationStatus,
+      stripeVerificationSessionId: vendor.stripeVerificationSessionId,
+      verifiedAt: vendor.verifiedAt,
+      verificationFailureReason: vendor.verificationFailureReason,
+      step: deriveIdentityStep(vendor),
+    };
   },
 };

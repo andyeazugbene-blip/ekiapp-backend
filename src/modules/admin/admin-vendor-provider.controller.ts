@@ -6,6 +6,7 @@ import { AppError } from "../../shared/errors/app-error";
 import { recordAudit } from "../../shared/utils/audit";
 import { notificationsService } from "../notifications/notifications.service";
 import { stripeConnectService } from "../vendors/stripe-connect.service";
+import { stripeIdentityService } from "../verification/stripe-identity.service";
 import { deriveVendorProviderReadiness, VENDOR_PROVIDER_SELECT } from "../vendors/vendor-provider-readiness";
 
 const REMINDER_COOLDOWN_MS = 24 * 60 * 60 * 1000;
@@ -44,8 +45,11 @@ export async function getVendorStripeStatus(request: Request, response: Response
   const vendorId = String(request.params.id);
   let refreshWarning: string | undefined;
   if (request.query.refresh === "true") {
-    const result = await stripeConnectService.refreshFromStripeForAdmin(vendorId);
-    refreshWarning = result.error;
+    const [connect, identity] = await Promise.all([
+      stripeConnectService.refreshFromStripeForAdmin(vendorId),
+      stripeIdentityService.refreshFromStripeForAdmin(vendorId),
+    ]);
+    refreshWarning = connect.error ?? identity.error;
   }
   const data = await loadReadiness(vendorId);
   response.json({ ...data, refreshWarning });
@@ -72,12 +76,13 @@ export async function sendVendorStripeReminder(request: Request, response: Respo
 
   const vendor = await prisma.vendor.findUniqueOrThrow({ where: { id: vendorId }, select: { userId: true } });
   const waitingOnVendor = data.pendingOn === "VENDOR" || data.stage === "REQUIREMENTS_DUE" || data.stage === "NOT_STARTED";
+  // One screen in the app shows both Stripe steps: identity check, then payout account.
   await notificationsService.enqueue({
     userId: vendor.userId,
     type: NotificationType.ADMIN_BROADCAST,
     title: waitingOnVendor ? "Finish your payout and verification setup" : "Your verification is being reviewed",
     body: waitingOnVendor
-      ? "Open Eki > Payouts to continue Stripe verification so you can start receiving orders and payouts."
+      ? "Open your seller dashboard, then Settings > Verification and payouts, to finish your Stripe setup."
       : "Stripe is still reviewing your details. We'll tell you as soon as it's done.",
     data: { type: "stripe_onboarding_reminder", vendorId },
   });

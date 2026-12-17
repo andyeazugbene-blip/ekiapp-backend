@@ -2112,10 +2112,13 @@ const vendorAgreementPage: PageDefinition = {
  * status check (now self-refreshing, see getMySupplierProfile /
  * vendors.controller getStripeConnectStatus) is authoritative.
  */
-function renderStripeConnectReturnLayout(kind: "refresh" | "success"): string {
-  const title = kind === "success" ? "Stripe details submitted" : "Let's finish setting up Stripe";
+function renderStripeConnectReturnLayout(kind: "refresh" | "success" | "identity", appLink = "ekiapp://"): string {
+  const title =
+    kind === "identity" ? "Thanks, that's done" : kind === "success" ? "Stripe details submitted" : "Let's finish setting up Stripe";
   const body =
-    kind === "success"
+    kind === "identity"
+      ? "Return to the Eki app to see the result of your identity check. Stripe usually finishes within a few minutes. If you closed the check before finishing, you can carry on from the app."
+      : kind === "success"
       ? "Thanks — your details were submitted to Stripe. Return to the Eki app to see your current status; some checks can take a few minutes."
       : "Your previous Stripe setup link expired before you finished. Open the Eki app and tap “Set up payouts” again to pick up where you left off.";
   return `<!doctype html>
@@ -2139,12 +2142,12 @@ function renderStripeConnectReturnLayout(kind: "refresh" | "success"): string {
     <div class="logo">E</div>
     <h1>${escape(title)}</h1>
     <p>${escape(body)}</p>
-    <a href="ekiapp://">Open the Eki app</a>
+    <a href="${escape(appLink)}">Open the Eki app</a>
   </div>
   <script>
     // Best-effort automatic return; the button above is the reliable path
     // on browsers that block a scripted redirect without a tap.
-    try { window.location.href = "ekiapp://"; } catch (e) {}
+    try { window.location.href = ${JSON.stringify(appLink)}; } catch (e) {}
   </script>
 </body>
 </html>`;
@@ -2741,7 +2744,17 @@ export async function getPublicInvitePage(request: Request, response: Response):
 export async function getStripeConnectReturnPage(request: Request, response: Response): Promise<void> {
   response.setHeader("Content-Type", "text/html; charset=utf-8");
   response.setHeader("Cache-Control", "no-store");
-  response.status(200).send(renderStripeConnectReturnLayout(request.query.refresh === "true" ? "refresh" : "success"));
+  response.status(200).send(renderStripeConnectReturnLayout(
+    request.query.refresh === "true" ? "refresh" : "success",
+    // Open the vendor on the screen that shows the result, not the home page.
+    request.path === "/vendor/stripe-connect" ? "ekiapp://payout-account" : undefined,
+  ));
+}
+
+export async function getIdentityReturnPage(_request: Request, response: Response): Promise<void> {
+  response.setHeader("Content-Type", "text/html; charset=utf-8");
+  response.setHeader("Cache-Control", "no-store");
+  response.status(200).send(renderStripeConnectReturnLayout("identity", "ekiapp://pending"));
 }
 
 export async function getPublicVendorSubscriptionPage(request: Request, response: Response): Promise<void> {

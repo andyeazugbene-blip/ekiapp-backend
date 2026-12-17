@@ -2,7 +2,9 @@ import { env } from "../../config/env";
 import { logger } from "../../lib/logger";
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
+import { resolveMarketCode } from "../../shared/currency";
 import { AppError } from "../../shared/errors/app-error";
+import { requirementCategory } from "./vendor-provider-readiness";
 
 // Stripe rejects a livemode accountLinks.create() whose refresh_url/return_url
 // aren't HTTPS ("Livemode requests must always be redirected via HTTPS") —
@@ -59,6 +61,16 @@ export function deriveVendorConnectFields(account: ConnectAccountLike) {
   };
 }
 
+/** Stripe's own message goes to the log; the vendor gets something they can act on. */
+function payoutSetupFailed(vendorId: string, error: unknown): never {
+  logger.error("Stripe payout setup failed", {
+    vendorId,
+    errorMessage: error instanceof Error ? error.message : String(error),
+  });
+  // 424, not 5xx: the app replaces every 5xx message with a generic one.
+  throw new AppError("We couldn't open Stripe's payout setup. Please try again, or contact Eki support.", 424, undefined, "STRIPE_ONBOARDING_UNAVAILABLE");
+}
+
 export const stripeConnectService = {
   /**
    * Create a Stripe Express account for the vendor and return an onboarding link.
@@ -72,12 +84,20 @@ export const stripeConnectService = {
       throw new AppError("Vendor profile required", 403);
     }
 
-    let accountId = vendor.stripeAccountId;
+    // A disconnected account can't be reopened, so the vendor starts a new one.
+    let accountId = vendor.stripeAccountStatus === "deauthorized" ? null : vendor.stripeAccountId;
 
     // Create Stripe Express account if not exists
     if (!accountId) {
+      // Without a country Stripe uses the platform's own, and it can't be
+      // changed later: a UK store would be asked for Italian business details.
+      const country = resolveMarketCode(vendor.country);
+      if (!country) {
+        throw new AppError("Add your store's country in your store profile, then set up payouts.", 400, undefined, "VENDOR_COUNTRY_REQUIRED");
+      }
       const account = await stripe.accounts.create({
         type: "express",
+        country,
         email: vendor.contactEmail ?? vendor.user.email,
         metadata: {
           vendorId: vendor.id,
@@ -90,7 +110,7 @@ export const stripeConnectService = {
         business_profile: {
           name: vendor.storeName,
         },
-      });
+      }).catch((error: unknown) => payoutSetupFailed(vendor.id, error));
 
       accountId = account.id;
 
@@ -99,6 +119,8 @@ export const stripeConnectService = {
         data: {
           stripeAccountId: accountId,
           stripeAccountStatus: "onboarding",
+          stripeChargesEnabled: false,
+          stripePayoutsEnabled: false,
         },
       });
     }
@@ -109,7 +131,7 @@ export const stripeConnectService = {
       refresh_url: `${FRONTEND_URL}/vendor/stripe-connect?refresh=true`,
       return_url: `${FRONTEND_URL}/vendor/stripe-connect?success=true`,
       type: "account_onboarding",
-    });
+    }).catch((error: unknown) => payoutSetupFailed(vendor.id, error));
 
     return { onboardingUrl: accountLink.url };
   },
@@ -148,6 +170,8 @@ export const stripeConnectService = {
     payoutsEnabled: boolean;
     chargesEnabled: boolean;
     onboardedAt: Date | null;
+    /** Plain-language groups of what Stripe still needs; never the values. */
+    requirements: string[];
   }> {
     const vendor = await prisma.vendor.findUnique({
       where: { userId },
@@ -158,11 +182,15 @@ export const stripeConnectService = {
         stripePayoutsEnabled: true,
         stripeChargesEnabled: true,
         stripeOnboardedAt: true,
+        stripeRequirementsCurrentlyDue: true,
+        stripeRequirementsPastDue: true,
       },
     });
     if (!vendor) {
       throw new AppError("Vendor profile required", 403);
     }
+    const categories = (pastDue: string[], currentlyDue: string[]) =>
+      Array.from(new Set([...pastDue, ...currentlyDue].map(requirementCategory)));
 
     // If we have an account, sync status from Stripe
     if (vendor.stripeAccountId) {
@@ -183,6 +211,7 @@ export const stripeConnectService = {
           payoutsEnabled: fields.stripePayoutsEnabled,
           chargesEnabled: fields.stripeChargesEnabled,
           onboardedAt,
+          requirements: categories(fields.stripeRequirementsPastDue, fields.stripeRequirementsCurrentlyDue),
         };
       } catch (error) {
         logger.error("Stripe account retrieve failed", {
@@ -199,6 +228,7 @@ export const stripeConnectService = {
       payoutsEnabled: vendor.stripePayoutsEnabled,
       chargesEnabled: vendor.stripeChargesEnabled,
       onboardedAt: vendor.stripeOnboardedAt,
+      requirements: categories(vendor.stripeRequirementsPastDue ?? [], vendor.stripeRequirementsCurrentlyDue ?? []),
     };
   },
 

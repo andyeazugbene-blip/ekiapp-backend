@@ -4,6 +4,7 @@ import { env } from "../../config/env";
 import { logger } from "../../lib/logger";
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
+import { resolveMarketCode } from "../../shared/currency";
 import { AppError } from "../../shared/errors/app-error";
 
 // Stripe rejects a livemode accountLinks.create() whose refresh_url/return_url
@@ -68,6 +69,8 @@ export const organiserStripeConnectService = {
     if (!stripeAccountId) {
       const created = await stripe.accounts.create({
         type: "express",
+        // Left out, Stripe uses the platform's own country, permanently.
+        country: resolveMarketCode(profile.country) ?? undefined,
         email: profile.user.email,
         metadata: { organiserProfileId: profile.id, userId },
         capabilities: { card_payments: { requested: true }, transfers: { requested: true } },
