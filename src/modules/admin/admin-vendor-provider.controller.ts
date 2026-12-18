@@ -75,7 +75,7 @@ export async function sendVendorStripeReminder(request: Request, response: Respo
   }
 
   const vendor = await prisma.vendor.findUniqueOrThrow({ where: { id: vendorId }, select: { userId: true } });
-  const waitingOnVendor = data.pendingOn === "VENDOR" || data.stage === "REQUIREMENTS_DUE" || data.stage === "NOT_STARTED";
+  const waitingOnVendor = data.pendingOn !== "PROVIDER";
   // One screen in the app shows both Stripe steps: identity check, then payout account.
   await notificationsService.enqueue({
     userId: vendor.userId,

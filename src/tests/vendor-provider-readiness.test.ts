@@ -84,6 +84,16 @@ describe("deriveVendorProviderReadiness", () => {
     expect(r.stage).toBe("REQUIREMENTS_DUE");
   });
 
+  it("an account the vendor opened but hasn't filled in waits on the vendor, not on Stripe", () => {
+    const r = deriveVendorProviderReadiness({
+      ...base, verificationStatus: "VERIFIED", stripeVerificationSessionId: "vs_1", stripeIdentityStatus: "verified",
+      stripeAccountId: "acct_1", stripeAccountStatus: "onboarding", stripeDisabledReason: "requirements.past_due",
+      stripeRequirementsCurrentlyDue: ["external_account"], stripeRequirementsPastDue: ["external_account"],
+    });
+    expect(r.stage).toBe("REQUIREMENTS_DUE");
+    expect(r.pendingOn).toBe("VENDOR");
+  });
+
   it("deauthorized accounts are restricted", () => {
     const r = deriveVendorProviderReadiness({ ...base, stripeAccountId: "acct_1", stripeAccountStatus: "deauthorized" });
     expect(r.stage).toBe("RESTRICTED");
