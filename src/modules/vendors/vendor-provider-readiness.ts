@@ -158,8 +158,11 @@ export function deriveVendorProviderReadiness(
   const requirementsDue = hasAccount && (currentlyDue.length > 0 || pastDue.length > 0);
   // A lost capability with outstanding requirements is "requirements due"
   // (the vendor can fix it), not an unexplained Stripe restriction.
+  // The same goes for "requirements.past_due", which Stripe sets on every new
+  // account from the moment it is opened until the vendor fills it in.
   const restricted = hasAccount && (
-    isRestrictingReason(v.stripeDisabledReason) ||
+    (isRestrictingReason(v.stripeDisabledReason) &&
+      !(v.stripeDisabledReason === "requirements.past_due" && requirementsDue)) ||
     (capabilityLost && !requirementsDue) ||
     v.stripeAccountStatus === "deauthorized"
   );
