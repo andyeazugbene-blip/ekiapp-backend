@@ -1,3 +1,4 @@
+import { guestOrderLinkService } from "../orders/guest-order-link.service";
 import { eventsService, EVENT_NAMES } from "../events/events.service";
 import crypto from "crypto";
 
@@ -506,6 +507,12 @@ export const authService = {
         data: { usedAt: new Date() },
       }),
     ]);
+
+    // The link went to the account's email and every old session is now signed
+    // out, so whoever is left owns the address.
+    await guestOrderLinkService.markEmailProven(resetToken.userId).catch((error: unknown) => {
+      logger.warn("Could not link web orders after a password reset", { userId: resetToken.userId, error: String(error) });
+    });
 
     return { message: "Password reset successfully." };
   },

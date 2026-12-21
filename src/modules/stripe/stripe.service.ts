@@ -1,3 +1,4 @@
+import { orderTrackUrl } from "../public-stores/order-track-link";
 import { eventsService, EVENT_NAMES } from "../events/events.service";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
 import { NotificationType, OrderStatus, PaymentStatus, Prisma, SubscriptionPlan, SubscriptionStatus } from "@prisma/client";
@@ -1583,8 +1584,9 @@ class StripeWebhookService {
         try {
           const orderForEmail = await prisma.order.findUnique({
             where: { id: order.id },
-            select: { orderNumber: true, totalAmount: true, currency: true, _count: { select: { items: true } } },
+            select: { orderNumber: true, totalAmount: true, currency: true, checkout: { select: { metadata: true } }, _count: { select: { items: true } } },
           });
+          const placedOnWeb = (orderForEmail?.checkout?.metadata as { source?: unknown } | null | undefined)?.source === "public_store";
 
           if (orderForEmail) {
             const template = emailTemplates.paymentConfirmation({
@@ -1596,6 +1598,7 @@ class StripeWebhookService {
               itemCount: orderForEmail._count.items,
               storeName: vendorInfo.storeName ?? "Eki Store",
               storeSupportEmail: vendorInfo.contactEmail ?? undefined,
+              trackUrl: placedOnWeb ? orderTrackUrl(order.id) : undefined,
             });
             await enqueueEmail({
               to: buyer.email,

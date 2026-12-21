@@ -89,6 +89,7 @@ export const ordersService = {
     const items = await prisma.order.findMany({
       where: {
         buyerId,
+        guestLinkPending: false,
         ...(query.status ? { status: query.status } : { status: { notIn: ["PENDING", "FAILED"] } }),
       },
       include: orderInclude,

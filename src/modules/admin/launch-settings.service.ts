@@ -231,6 +231,36 @@ export const LAUNCH_SETTINGS = {
     unit: "minutes",
     source: "Engineering default",
   },
+  STORE_FOLLOW: {
+    group: "Web store",
+    label: "Follow this seller",
+    help: "Shows the Follow button on web stores and in the app. Turning it off hides the button and keeps every follow already saved.",
+    default: 1,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    source: "Home Cook handbook, 19 Dec 2026: follow a seller from web and app",
+  },
+  SELLER_EMAIL_PERMISSION: {
+    group: "Web store",
+    label: "Seller email box at web checkout",
+    help: "Shows an unticked box asking to get emails from that seller. Turning it off stops new permissions and stops sellers' offers being emailed.",
+    default: 1,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    source: "Home Cook handbook, 19 Dec 2026: seller-specific, unticked permission",
+  },
+  WEB_APP_PROMPTS: {
+    group: "Web store",
+    label: "Get the app prompts",
+    help: "Shows a small bar on web stores and a card after payment. Neither stops anyone buying on the web.",
+    default: 1,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    source: "Home Cook handbook, 19 Dec 2026: AD01 and AD02, without the discount",
+  },
 } as const satisfies Record<string, SettingDefinition>;
 
 export type LaunchSettingKey = keyof typeof LAUNCH_SETTINGS;

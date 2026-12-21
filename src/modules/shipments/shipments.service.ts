@@ -238,7 +238,7 @@ export const shipmentsService = {
     // Buyer can view shipment for their own order
     const order = await prisma.order.findUnique({
       where: { id: orderId },
-      select: { buyerId: true, items: { select: { vendorId: true } } },
+      select: { buyerId: true, guestLinkPending: true, items: { select: { vendorId: true } } },
     });
     if (!order) {
       throw new AppError("Order not found", 404);
@@ -250,7 +250,7 @@ export const shipmentsService = {
       select: { id: true },
     });
     const isVendor = vendor && order.items.some((item) => item.vendorId === vendor.id);
-    const isBuyer = order.buyerId === userId;
+    const isBuyer = order.buyerId === userId && !order.guestLinkPending;
 
     if (!isBuyer && !isVendor) {
       throw new AppError("Forbidden", 403);

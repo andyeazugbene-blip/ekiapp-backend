@@ -39,6 +39,8 @@ vi.mock("../lib/prisma", () => ({
         product: { updateMany: m.productUpdateMany },
         vendor: { update: m.vendorUpdate },
         user: { update: m.userUpdate },
+        vendorFollow: { deleteMany: vi.fn() },
+        sellerPermission: { deleteMany: vi.fn() },
       }),
   },
 }));

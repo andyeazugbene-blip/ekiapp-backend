@@ -69,6 +69,13 @@ export const publicInterestRateLimiter = createRateLimiter({
   message: { error: "Too many requests. Please try again later." },
 });
 
+/** Requests that send or check an emailed code, away from the sign-in limit. */
+export const emailCodeRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: process.env.NODE_ENV === "test" ? 100_000 : 20,
+  message: { error: "Too many attempts. Please try again later." },
+});
+
 export const paymentsRateLimiter = createRateLimiter({
   windowMs: 60 * 1000,
   max: 20,

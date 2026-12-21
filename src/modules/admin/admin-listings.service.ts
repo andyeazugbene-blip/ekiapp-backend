@@ -1048,6 +1048,8 @@ export const adminListingsService = {
         });
       }
 
+      await tx.vendorFollow.deleteMany({ where: { userId } });
+      await tx.sellerPermission.deleteMany({ where: { userId } });
       const anonymized = await tx.user.update({
         where: { id: userId },
         data: {

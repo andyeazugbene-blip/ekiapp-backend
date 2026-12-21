@@ -1,3 +1,4 @@
+import { sendSellerOfferEmail } from "../communications/seller-offer-email";
 import { logger } from "../../lib/logger";
 import { resolveOfferAudience, type OfferAudience } from "../vendors/vendor-offer-audience.service";
 import { prisma } from "../../lib/prisma";
@@ -304,7 +305,7 @@ export const messagesService = {
     const message = input.message.trim();
     if (!message) throw new AppError("Write a message before sending an offer.", 400);
 
-    const vendor = await prisma.vendor.findUnique({ where: { userId }, select: { id: true } });
+    const vendor = await prisma.vendor.findUnique({ where: { userId }, select: { id: true, storeName: true, storeSlug: true } });
     if (!vendor) throw new AppError("Vendor profile required", 403);
 
     const buyerIds = input.buyerIds ? [...new Set(input.buyerIds)] : undefined;
@@ -317,14 +318,19 @@ export const messagesService = {
     // Older app builds sent buyerIds that were never this store's buyers; count them too.
     const notBuyers = buyerIds && !input.audience ? buyerIds.length - resolved.segmentTotal : 0;
 
-    if (resolved.recipients.length > MAX_OFFER_RECIPIENTS) {
+    const emailRecipients = resolved.emailRecipients ?? [];
+    if (resolved.eligible > MAX_OFFER_RECIPIENTS) {
       throw new AppError(`An offer can reach up to ${MAX_OFFER_RECIPIENTS} buyers at a time.`, 400);
     }
 
     const repeatCutoff = new Date(Date.now() - OFFER_REPEAT_WINDOW_MS);
-    let sent = 0;
-    let alreadySent = 0;
-    let failed = notBuyers;
+    // Counted by buyer, so someone reached both ways is one.
+    const outcomes = new Map<string, "sent" | "alreadySent" | "failed">();
+    const record = (buyerId: string, outcome: "sent" | "alreadySent" | "failed") => {
+      const rank = { failed: 0, alreadySent: 1, sent: 2 };
+      const current = outcomes.get(buyerId);
+      if (!current || rank[outcome] > rank[current]) outcomes.set(buyerId, outcome);
+    };
     for (const { buyerId, orderId } of resolved.recipients) {
       try {
         const conversation = await this.createConversation(userId, { participantId: buyerId, orderId });
@@ -333,16 +339,26 @@ export const messagesService = {
           select: { id: true },
         });
         if (repeat) {
-          alreadySent += 1;
+          record(buyerId, "alreadySent");
           continue;
         }
         await this.sendMessage(userId, conversation.id, { text: message });
-        sent += 1;
+        record(buyerId, "sent");
       } catch (error) {
-        failed += 1;
+        record(buyerId, "failed");
         logger.warn("Vendor offer not delivered to a buyer", { vendorId: vendor.id, buyerId, error: String(error) });
       }
     }
+    const EMAILS_AT_ONCE = 5;
+    for (let start = 0; start < emailRecipients.length; start += EMAILS_AT_ONCE) {
+      await Promise.all(emailRecipients.slice(start, start + EMAILS_AT_ONCE).map(async (recipient) => {
+        record(recipient.buyerId, await sendSellerOfferEmail(vendor, recipient, message, repeatCutoff));
+      }));
+    }
+    const count = (outcome: "sent" | "alreadySent" | "failed") => [...outcomes.values()].filter((value) => value === outcome).length;
+    const sent = count("sent");
+    const alreadySent = count("alreadySent");
+    const failed = notBuyers + count("failed");
 
     const breakdown = {
       audience: resolved.audience,
@@ -368,7 +384,7 @@ export const messagesService = {
   async previewVendorOfferAudience(userId: string, input: { audience: OfferAudience; buyerId?: string; productId?: string }) {
     const vendor = await prisma.vendor.findUnique({ where: { userId }, select: { id: true } });
     if (!vendor) throw new AppError("Vendor profile required", 403);
-    const { recipients: _recipients, ...breakdown } = await resolveOfferAudience(vendor.id, input.audience, input);
+    const { recipients: _recipients, emailRecipients: _emailRecipients, ...breakdown } = await resolveOfferAudience(vendor.id, input.audience, input);
     return breakdown;
   },
 

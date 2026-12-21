@@ -245,4 +245,14 @@ describe("OTP Service — verifyOtp", () => {
       data: { emailVerifiedAt: expect.any(Date) },
     });
   });
+
+  it.each(["guest_order_lookup", "store_follow"])("a code entered by a website visitor (%s) never marks an account as verified", async (purpose) => {
+    const code = "654321";
+    otpFindFirst.mockResolvedValue({ id: "otp-1", email: "user@test.com", codeHash: hashCode(code), purpose, expiresAt: new Date(Date.now() + 600000), consumedAt: null, attempts: 0 });
+    otpUpdate.mockResolvedValue({});
+
+    await expect(otpService.verifyOtp("user@test.com", code, purpose)).resolves.toBe(true);
+
+    expect(userUpdateMany).not.toHaveBeenCalled();
+  });
 });

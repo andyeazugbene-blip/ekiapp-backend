@@ -11,6 +11,7 @@ const { recordAuditMock } = vi.hoisted(() => ({ recordAuditMock: vi.fn().mockRes
 vi.mock("../lib/prisma", () => ({
   prisma: {
     user: { updateMany: vi.fn() },
+    sellerPermission: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
     vendor: { findUnique: vi.fn() },
     auditLog: { create: vi.fn().mockResolvedValue({}) },
     event: { findMany: vi.fn(), groupBy: vi.fn(), create: vi.fn().mockResolvedValue({}), count: vi.fn().mockResolvedValue(0) },
@@ -77,6 +78,7 @@ describe("message_opted_out", () => {
     const r = res();
     await handleUnsubscribe({ query: { token: signUnsubscribeToken("user-9") }, body: {} } as any, r);
     expect(r.statusCode).toBe(200);
+    expect(m.sellerPermission.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: "user-9", status: "GRANTED" } }));
     expect(emit).toHaveBeenCalledTimes(1);
     expect(emit.mock.calls[0][0]).toMatchObject({ name: "message_opted_out", entityType: "User", entityId: "user-9", actorId: "user-9", source: "unsubscribe_link" });
   });

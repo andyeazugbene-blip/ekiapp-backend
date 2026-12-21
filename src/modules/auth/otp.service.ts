@@ -9,8 +9,14 @@ import { AppError } from "../../shared/errors/app-error";
 
 const OTP_EXPIRY_MINUTES = 10;
 const MAX_ATTEMPTS = 5;
-const VALID_PURPOSES = ["vendor_onboarding_email", "buyer_signup_email", "guest_order_lookup"] as const;
+const VALID_PURPOSES = ["vendor_onboarding_email", "buyer_signup_email", "guest_order_lookup", "guest_order_link", "store_follow"] as const;
 type OtpPurpose = (typeof VALID_PURPOSES)[number];
+/**
+ * Entered on the public website by someone who isn't signed in. They prove who
+ * is asking, not that whoever holds the account's password owns the email, so
+ * they must not mark the account as verified.
+ */
+const VISITOR_PURPOSES: readonly OtpPurpose[] = ["guest_order_lookup", "store_follow"];
 
 /**
  * Generate a cryptographically random 6-digit numeric OTP.
@@ -135,6 +141,8 @@ export const otpService = {
       where: { id: otp.id },
       data: { consumedAt: new Date() },
     });
+
+    if (VISITOR_PURPOSES.includes(purpose)) return true;
 
     // Update user's emailVerifiedAt
     await prisma.user.updateMany({

@@ -18,6 +18,8 @@ export interface PublicStore {
   totalProducts: number;
   deliveryCountries: string[];
   createdAt: Date;
+  /** Set only for demo stores, which stay out of search engines. */
+  isTest?: true;
 }
 
 /**
@@ -176,6 +178,8 @@ export interface PublicStoreTrackedOrder {
   contact: PublicStoreTrackedOrderContact;
   status: PublicStoreTrackedOrderStatus;
   source: "backend";
+  /** Private tracking page. Only given to someone who has proved the order is theirs. */
+  trackUrl?: string;
   backendOrderId: string;
   backendOrderIds: string[];
 }

@@ -69,6 +69,18 @@ export const emailTemplates = {
     };
   },
 
+  sellerOffer(params: { storeName: string; storeUrl: string; message: string; unsubscribeUrl: string }): { subject: string; html: string } {
+    return {
+      subject: `An offer from ${params.storeName.replace(/[\r\n]+/g, " ")}`,
+      html: baseLayout(`
+        <h2 style="color: #111827; margin: 0 0 16px;">An offer from ${escapeHtml(params.storeName)}</h2>
+        <p style="color: #374151; white-space: pre-wrap;">${escapeHtml(params.message)}</p>
+        <a href="${escapeHtml(params.storeUrl)}" style="display: inline-block; background: #2D6654; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; margin: 16px 0;">Visit the store</a>
+        <p style="font-size: 12px; color: #6b7280;">You ticked a box at checkout to get emails from ${escapeHtml(params.storeName)}. <a href="${escapeHtml(params.unsubscribeUrl)}" style="color: #6b7280;">Unsubscribe from this store</a></p>
+      `),
+    };
+  },
+
   passwordReset(params: { name: string; resetUrl: string }): { subject: string; html: string } {
     return {
       subject: "Reset your password",
@@ -113,6 +125,8 @@ export const emailTemplates = {
     itemCount: number;
     storeName: string;
     storeSupportEmail?: string;
+    /** Private tracking page, for orders placed on the website. */
+    trackUrl?: string;
   }): { subject: string; html: string } {
     return {
       subject: `🧾 Payment received — ${params.orderNumber}`,
@@ -127,7 +141,9 @@ export const emailTemplates = {
             <tr><td style="padding: 6px 0; border-top: 1px solid #e5e7eb; color: #6b7280;">Amount paid</td><td style="padding: 6px 0; border-top: 1px solid #e5e7eb; text-align: right; font-weight: 700; font-size: 18px; color: #059669;">${formatAmount(params.totalAmount, params.currency)}</td></tr>
           </table>
         </div>
-        <p style="color: #6b7280; font-size: 14px;">The vendor will prepare your order and notify you when it ships. You can track your order status in the app.</p>
+        <p style="color: #6b7280; font-size: 14px;">The vendor will prepare your order and notify you when it ships.${params.trackUrl ? "" : " You can track your order status in the app."}</p>
+        ${params.trackUrl ? `<a href="${params.trackUrl}" style="display: inline-block; background: #2D6654; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; margin: 8px 0 16px;">Track my order</a>
+        <p style="color: #6b7280; font-size: 13px;">This link is private. Anyone who has it can see this order.</p>` : ""}
         ${params.storeSupportEmail ? `<p style="color: #6b7280; font-size: 14px;">For questions about this order, contact <a href="mailto:${params.storeSupportEmail}" style="color: #2D6654;">${params.storeSupportEmail}</a>.</p>` : ""}
       `),
     };

@@ -69,6 +69,8 @@ beforeEach(() => {
       user: { update: vi.fn().mockResolvedValue({}) },
       notification: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       pushToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      vendorFollow: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      sellerPermission: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
     };
     return cb(tx);
   });
@@ -129,6 +131,8 @@ describe("deleteAccount — real, non-cosmetic deletion", () => {
         product: { updateMany: vi.fn() },
         user: { update: vi.fn().mockResolvedValue({}) },
         notification: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        vendorFollow: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        sellerPermission: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
         pushToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       };
       return cb(tx);
@@ -158,6 +162,8 @@ describe("deleteAccount — real, non-cosmetic deletion", () => {
         product: { updateMany: productUpdateMany },
         user: { update: vi.fn().mockResolvedValue({}) },
         notification: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        vendorFollow: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        sellerPermission: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
         pushToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       };
       return cb(tx);
@@ -182,6 +188,8 @@ describe("deleteAccount — real, non-cosmetic deletion", () => {
         product: { updateMany: vi.fn() },
         user: { update: vi.fn().mockResolvedValue({}) },
         notification: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        vendorFollow: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        sellerPermission: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
         pushToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       };
       return cb(tx);
@@ -203,6 +211,8 @@ describe("deleteAccount — real, non-cosmetic deletion", () => {
         product: { updateMany: vi.fn() },
         user: { update: userUpdate },
         notification: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        vendorFollow: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        sellerPermission: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
         pushToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       };
       return cb(tx);

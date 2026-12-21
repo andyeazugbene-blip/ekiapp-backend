@@ -13,6 +13,8 @@ const m = vi.hoisted(() => ({
   orderFindMany: vi.fn(),
   orderItemFindMany: vi.fn(),
   userFindMany: vi.fn(),
+  permissionFindMany: vi.fn(),
+  settingFindUnique: vi.fn(),
 }));
 
 vi.mock("../lib/prisma", () => ({
@@ -21,8 +23,11 @@ vi.mock("../lib/prisma", () => ({
     order: { findMany: m.orderFindMany },
     orderItem: { findMany: m.orderItemFindMany },
     user: { findMany: m.userFindMany },
+    sellerPermission: { findMany: m.permissionFindMany },
   },
 }));
+
+vi.mock("../modules/admin/launch-settings.service", () => ({ launchSettingsService: { isOn: (key: string) => m.settingFindUnique(key) } }));
 
 import { isInactiveBuyer, resolveOfferAudience } from "../modules/vendors/vendor-offer-audience.service";
 
@@ -34,12 +39,14 @@ function order(id: string, buyerId: string, daysAgo: number, totalAmount: number
 }
 
 function consenting(id: string, extra: Record<string, unknown> = {}) {
-  return { id, isTest: false, isSuspended: false, anonymisedAt: null, marketingConsentAt: new Date("2026-01-01"), ...extra };
+  return { id, email: `${id}@example.com`, isTest: false, isSuspended: false, anonymisedAt: null, marketingConsentAt: new Date("2026-01-01"), ...extra };
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   m.vendorFindUnique.mockResolvedValue({ isTest: false });
+  m.permissionFindMany.mockResolvedValue([]);
+  m.settingFindUnique.mockResolvedValue(true);
 });
 
 describe("resolveOfferAudience", () => {
@@ -103,6 +110,56 @@ describe("resolveOfferAudience", () => {
     expect(result.segmentTotal).toBe(1);
     expect(result.eligible).toBe(0);
     expect(result.excluded).toEqual({ no_marketing_consent: 1 });
+  });
+
+  describe("a buyer's answer for this one store", () => {
+    const permission = (userId: string, status: string, orderId: string | null = "paid-order") => ({ id: `perm-${userId}`, userId, status, orderId });
+    function buyers(rows: ReturnType<typeof consenting>[], paidOrderIds: string[] = ["paid-order"]) {
+      const orders = rows.map((row) => order(`o-${row.id}`, row.id, 5, 500));
+      // The permission check asks for its own orders by id; everything else is the store's order history.
+      m.orderFindMany.mockImplementation(({ where }: { where: { id?: { in: string[] } } }) =>
+        Promise.resolve(where.id ? paidOrderIds.map((id) => ({ id })) : orders));
+      m.userFindMany.mockResolvedValue(rows);
+    }
+
+    it("a ticked box reaches the buyer by email only, never by in-app message", async () => {
+      buyers([consenting("b1", { marketingConsentAt: null })]);
+      m.permissionFindMany.mockResolvedValue([permission("b1", "GRANTED")]);
+      const result = await resolveOfferAudience("vendor-1", "all_buyers", {}, NOW);
+      expect(result).toMatchObject({ eligible: 1, recipients: [], excluded: {} });
+      expect(result.emailRecipients).toEqual([{ buyerId: "b1", email: "b1@example.com", permissionId: "perm-b1" }]);
+    });
+
+    it("a buyer reachable both ways counts once", async () => {
+      buyers([consenting("b1")]);
+      m.permissionFindMany.mockResolvedValue([permission("b1", "GRANTED")]);
+      const result = await resolveOfferAudience("vendor-1", "all_buyers", {}, NOW);
+      expect(result.eligible).toBe(1);
+      expect(result.recipients).toHaveLength(1);
+      expect(result.emailRecipients).toHaveLength(1);
+    });
+
+    it("unsubscribing from the store stops its offers even with Eki marketing on", async () => {
+      buyers([consenting("b1")]);
+      m.permissionFindMany.mockResolvedValue([permission("b1", "WITHDRAWN")]);
+      const result = await resolveOfferAudience("vendor-1", "all_buyers", {}, NOW);
+      expect(result).toMatchObject({ eligible: 0, recipients: [], emailRecipients: [], excluded: { no_marketing_consent: 1 } });
+    });
+
+    it("a box ticked on an order that was never paid counts for nothing", async () => {
+      buyers([consenting("b1", { marketingConsentAt: null })], []);
+      m.permissionFindMany.mockResolvedValue([permission("b1", "GRANTED", "unpaid-order")]);
+      const result = await resolveOfferAudience("vendor-1", "all_buyers", {}, NOW);
+      expect(result).toMatchObject({ eligible: 0, emailRecipients: [] });
+    });
+
+    it("the Admin switch stops the emails", async () => {
+      buyers([consenting("b1", { marketingConsentAt: null })]);
+      m.permissionFindMany.mockResolvedValue([permission("b1", "GRANTED")]);
+      m.settingFindUnique.mockResolvedValue(false);
+      const result = await resolveOfferAudience("vendor-1", "all_buyers", {}, NOW);
+      expect(result).toMatchObject({ eligible: 0, emailRecipients: [] });
+    });
   });
 
   it("only counts paid orders, the same statuses Buyer Insights counts", async () => {

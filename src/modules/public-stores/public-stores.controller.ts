@@ -3,6 +3,7 @@ import type { Request, Response } from "express";
 import { AppError } from "../../shared/errors/app-error";
 import type { PublicStoreEventType, TrackPublicStoreEventInput } from "./public-stores.types";
 import { publicStoresService } from "./public-stores.service";
+import { followsService } from "../follows/follows.service";
 
 const MAX_LIMIT = 50;
 const DEFAULT_LIMIT = 20;
@@ -108,6 +109,10 @@ function parseLookupVerification(body: unknown): { email: string; code: string }
   };
 }
 
+function parseAttemptKey(value: unknown): string | undefined {
+  return typeof value === "string" && /^[A-Za-z0-9-]{20,64}$/.test(value) ? value : undefined;
+}
+
 function parseCheckoutBody(body: unknown) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     throw new AppError("Invalid request body", 400);
@@ -151,6 +156,10 @@ function parseCheckoutBody(body: unknown) {
     postcode: requireText("postcode"),
     country: requireText("country"),
     promoCode: typeof raw.promoCode === "string" && raw.promoCode.trim() ? raw.promoCode.trim().toUpperCase() : undefined,
+    // Older pages and app builds send no key and check out as before.
+    attemptKey: parseAttemptKey(raw.attemptKey),
+    previousAttemptKey: parseAttemptKey(raw.previousAttemptKey),
+    sellerEmailOptIn: raw.sellerEmailOptIn === true,
     items,
   };
 }
@@ -237,4 +246,19 @@ export async function createPublicStoreCheckoutSession(request: Request, respons
   const input = parseCheckoutBody(request.body);
   const result = await publicStoresService.createGuestCheckoutSession(slug, input);
   response.status(201).json(result);
+}
+
+export async function requestWebStoreFollow(request: Request, response: Response): Promise<void> {
+  await followsService.requestWebCode(parseSlug(request), parseLookupEmail(request.body));
+  response.status(200).json({ message: "We sent a 6-digit code to your email." });
+}
+
+export async function confirmWebStoreFollow(request: Request, response: Response): Promise<void> {
+  const { email, code } = parseLookupVerification(request.body);
+  response.status(200).json(await followsService.confirmWebCode(parseSlug(request), email, code));
+}
+
+export async function removeWebStoreFollow(request: Request, response: Response): Promise<void> {
+  const token = typeof request.body?.token === "string" ? request.body.token : "";
+  response.status(200).json(await followsService.unfollowByToken(token));
 }

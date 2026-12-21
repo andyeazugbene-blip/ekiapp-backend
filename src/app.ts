@@ -1,5 +1,7 @@
 import cors from "cors";
 import express from "express";
+import { getAppRedirect } from "./modules/public-stores/app-links";
+import { getRobotsTxt, getSitemap } from "./modules/public-stores/public-seo";
 import helmet from "helmet";
 import path from "path";
 import { bootstrapAdmin } from "./modules/admin/admin-bootstrap";
@@ -44,7 +46,8 @@ import {
   getPublicStoreDirectoryPage,
   getPublicStorePage,
   getPublicStoreProductPage,
-  getPublicStoreTrackedOrderPage,
+  getPrivateTrackPage,
+  redirectToFindOrder,
 } from "./modules/public-stores/public-stores.page";
 import { apiRouter } from "./routes";
 import { getReceiptPage } from "./modules/public-site/receipts-page";
@@ -234,11 +237,19 @@ app.get("/store/:slug/cart", (req, res, next) => {
 app.get("/store/:slug/confirmed", (req, res, next) => {
   Promise.resolve(getPublicStoreConfirmedPage(req, res)).catch(next);
 });
-app.get("/store/:slug/order/:orderNumber", (req, res, next) => {
-  Promise.resolve(getPublicStoreTrackedOrderPage(req, res)).catch(next);
+app.get("/store/:slug/order/:orderNumber", (req, res) => {
+  redirectToFindOrder(req, res);
 });
-app.get("/store/:slug/track/:orderNumber", (req, res, next) => {
-  Promise.resolve(getPublicStoreTrackedOrderPage(req, res)).catch(next);
+app.get("/store/:slug/track/:orderNumber", (req, res) => {
+  redirectToFindOrder(req, res);
+});
+app.get("/track/:token", (req, res, next) => {
+  Promise.resolve(getPrivateTrackPage(req, res)).catch(next);
+});
+app.get("/get-app", getAppRedirect);
+app.get("/robots.txt", getRobotsTxt);
+app.get("/sitemap.xml", (req, res, next) => {
+  Promise.resolve(getSitemap(req, res)).catch(next);
 });
 app.get("/store/:slug", (req, res, next) => {
   Promise.resolve(getPublicStorePage(req, res)).catch(next);

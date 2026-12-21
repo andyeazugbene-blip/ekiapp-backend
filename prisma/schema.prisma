@@ -292,6 +292,9 @@ model User {
   demandRequests           DemandRequest[]
   campaignInterests        CampaignInterest[]
   marketAvailabilityRequests MarketAvailabilityRequest[]
+  vendorFollows              VendorFollow[]
+  sellerPermissions          SellerPermission[]
+
   @@index([role, createdAt])
   @@index([createdAt])
   @@index([isSuspended])
@@ -393,6 +396,8 @@ model Vendor {
   marketAssignments               VendorMarketAssignment[]
   createdAt                       DateTime                  @default(now())
   updatedAt                       DateTime                  @updatedAt
+  followers                       VendorFollow[]
+  sellerPermissions               SellerPermission[]
 
   @@index([verificationStatus, createdAt])
   @@index([createdAt])
@@ -643,6 +648,9 @@ model Order {
   renewal               Renewal?
   createdAt             DateTime             @default(now())
   updatedAt             DateTime             @updatedAt
+  /// A web order placed with the email of an account that has not proved the email is theirs.
+  /// The account cannot see or act on it until its owner enters an emailed code.
+  guestLinkPending      Boolean              @default(false)
 
   @@index([checkoutId])
   @@index([buyerId, status])
@@ -672,6 +680,9 @@ model Checkout {
   orders                Order[]
   createdAt             DateTime      @default(now())
   updatedAt             DateTime      @updatedAt
+  /// One key per "Pay" attempt on the web store, so a repeat finds this checkout.
+  attemptKey            String?       @unique
+  stripeSessionId       String?
 
   @@index([buyerId])
   @@index([status])
@@ -4853,4 +4864,41 @@ model DemoRecord {
 
   @@unique([environmentId, key])
   @@index([environmentId, model])
+}
+
+/// A buyer following a store. Not a marketing permission.
+model VendorFollow {
+  id        String   @id @default(cuid())
+  vendorId  String
+  userId    String
+  source    String // app | web
+  vendor    Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([vendorId, userId])
+  @@index([userId, createdAt])
+}
+
+/// Permission for one store to send marketing on one channel. Separate from
+/// User.marketingConsentAt, which covers Eki itself.
+model SellerPermission {
+  id             String    @id @default(cuid())
+  vendorId       String
+  userId         String
+  channel        String    @default("EMAIL")
+  status         String // GRANTED | WITHDRAWN
+  wording        String // the exact text the buyer ticked
+  wordingVersion String
+  source         String // web_checkout
+  orderId        String? // counts only once this order is paid
+  grantedAt      DateTime
+  withdrawnAt    DateTime?
+  vendor         Vendor    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([vendorId, userId, channel])
+  @@index([userId])
 }

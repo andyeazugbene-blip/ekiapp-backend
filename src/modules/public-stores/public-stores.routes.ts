@@ -1,13 +1,17 @@
 import { Router } from "express";
 
 import { optionalAuthenticate } from "../../middlewares/authenticate";
+import { emailCodeRateLimiter } from "../../middlewares/rate-limit";
 import { asyncHandler } from "../../shared/utils/async-handler";
 import {
+  confirmWebStoreFollow,
   createPublicStoreCheckoutSession,
   getPublicStorePromo,
   getPublicStore,
   requestGlobalPublicStoreOrderLookup,
+  removeWebStoreFollow,
   requestPublicStoreOrderLookup,
+  requestWebStoreFollow,
   trackPublicStoreEvent,
   listPublicStoreProducts,
   verifyPublicStoreOrderLookup,
@@ -22,6 +26,9 @@ export const publicStoresRouter = Router();
 
 publicStoresRouter.post("/order-lookup/request", asyncHandler(requestGlobalPublicStoreOrderLookup));
 publicStoresRouter.post("/order-lookup/verify", asyncHandler(verifyGlobalPublicStoreOrderLookup));
+publicStoresRouter.post("/follow/remove", asyncHandler(removeWebStoreFollow));
+publicStoresRouter.post("/:slug/follow/request", emailCodeRateLimiter, asyncHandler(requestWebStoreFollow));
+publicStoresRouter.post("/:slug/follow/confirm", emailCodeRateLimiter, asyncHandler(confirmWebStoreFollow));
 publicStoresRouter.get("/:slug", asyncHandler(getPublicStore));
 publicStoresRouter.get("/:slug/products", asyncHandler(listPublicStoreProducts));
 publicStoresRouter.get("/:slug/promo/:code", asyncHandler(getPublicStorePromo));

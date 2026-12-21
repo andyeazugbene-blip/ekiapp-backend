@@ -23,9 +23,9 @@ function safeBuyerDisplayName(name: string): string {
 
 export const reviewsService = {
   async createReview(buyerId: string, input: CreateReviewInput): Promise<Review> {
-    const order = await prisma.order.findUnique({ where: { id: input.orderId }, select: { id: true, buyerId: true, status: true, vendorId: true } });
+    const order = await prisma.order.findUnique({ where: { id: input.orderId }, select: { id: true, buyerId: true, guestLinkPending: true, status: true, vendorId: true } });
     if (!order) throw new AppError("Order not found", 404);
-    if (order.buyerId !== buyerId) throw new AppError("Forbidden", 403);
+    if (order.buyerId !== buyerId || order.guestLinkPending) throw new AppError("Forbidden", 403);
     const reviewable = new Set(["PAID","CONFIRMED","PROCESSING","DISPATCHED","IN_TRANSIT","DELIVERED","COMPLETED","PAYMENT_SECURED","VENDOR_CONFIRMED","AUTO_RELEASED"]);
     if (!reviewable.has(order.status)) throw new AppError("Order not yet reviewable", 400);
     if (order.vendorId && order.vendorId !== input.vendorId) throw new AppError("Vendor mismatch", 400);

@@ -2,7 +2,6 @@ import crypto from "crypto";
 import { PROMO_HOLD_MINUTES, releaseUnusedRedemption } from "../promos/promos.service";
 
 import { eventsService, EVENT_NAMES } from "../events/events.service";
-import bcrypt from "bcryptjs";
 import { Prisma } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
@@ -15,6 +14,11 @@ import { otpService } from "../auth/otp.service";
 import { resolveVendorCommission } from "../subscriptions/subscription-plan-utils";
 import { buildVendorShareUrl } from "../vendors/vendors.service";
 import { vendorMilestoneNotificationsService } from "../vendors/vendor-milestone-notifications.service";
+import { sellerPermissionService } from "../communications/seller-permission.service";
+import { failPendingOrderAndReleaseStock } from "../orders/pending-order-stock.service";
+import { launchSettingsService } from "../admin/launch-settings.service";
+import { createGuestAccount } from "./guest-account";
+import { orderTrackPath, orderTrackUrl } from "./order-track-link";
 import { enqueueProductStockDepleted } from "../products/product-stock-events";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
 import { recordNotificationTaskCompletion } from "../notifications/notification-outcomes";
@@ -32,8 +36,6 @@ import type {
   PublicStoreTrackedOrderStatus,
   TrackPublicStoreEventInput,
 } from "./public-stores.types";
-
-const BCRYPT_ROUNDS = 12;
 
 const SOURCE_KEYS: PublicStoreSourceKey[] = ["instagram", "whatsapp", "sms", "direct", "tiktok", "more", "unknown"];
 const TRACKABLE_ORDER_STATUSES = ["PAID", "PAYMENT_SECURED", "CONFIRMED", "VENDOR_CONFIRMED", "PROCESSING", "DISPATCHED", "IN_TRANSIT", "DELIVERED", "COMPLETED"] as const;
@@ -77,6 +79,12 @@ interface PublicStoreCheckoutInput {
   country: string;
   promoCode?: string;
   items: PublicStoreCheckoutItemInput[];
+  /** One key per "Pay" attempt, made by the browser. Repeating it never makes a second order. */
+  attemptKey?: string;
+  /** The buyer ticked the box to get emails from this store. */
+  sellerEmailOptIn?: boolean;
+  /** The attempt this one replaces, because the buyer went back and changed something. */
+  previousAttemptKey?: string;
 }
 
 function normalizeStoreSlugKey(value: string): string {
@@ -577,6 +585,10 @@ async function getPublicPromoForVendor(vendorId: string, code: string): Promise<
   };
 }
 
+function withTrackLinks(orders: PublicStoreTrackedOrder[]): PublicStoreTrackedOrder[] {
+  return orders.map((order) => ({ ...order, trackUrl: orderTrackUrl(order.id) }));
+}
+
 async function findPublicProductForVendor(vendorId: string, productId: string): Promise<PublicProduct> {
   const product = await prisma.product.findFirst({
     where: {
@@ -645,62 +657,107 @@ async function ensureGuestBuyer(input: PublicStoreCheckoutInput) {
   const phone = normalizeText(input.phone);
   const name = `${normalizeText(input.firstName)} ${normalizeText(input.lastName)}`.trim() || email.split("@")[0] || "Guest buyer";
 
-  const existing = await prisma.user.findUnique({
-    where: { email },
-    select: {
-      id: true,
-      email: true,
-      name: true,
-      phone: true,
-      country: true,
-      role: true,
-    },
+  // Whoever is at the checkout hasn't proved this email is theirs, so nothing
+  // on an existing account is read back or changed. If that account hasn't
+  // proved it either, the order waits until its owner does.
+  const findExisting = async () => {
+    const existing = await prisma.user.findUnique({ where: { email }, select: { id: true, emailVerifiedAt: true } });
+    return existing && { id: existing.id, email, guestLinkPending: existing.emailVerifiedAt === null };
+  };
+  const existing = await findExisting();
+  if (existing) return existing;
+
+  const created = await createGuestAccount({ email, name, phone, country: normalizeText(input.country) });
+  if (created) return { ...created, guestLinkPending: false };
+  const taken = await findExisting();
+  if (!taken) throw new AppError("Could not start checkout. Please try again.", 409);
+  return taken;
+}
+
+/** How long a request that lost a double tap waits for the winner's payment page. */
+const ATTEMPT_WAIT_MS = 6_000;
+const ATTEMPT_POLL_MS = 400;
+/** An attempt with no payment page after this long was cut off, not slow. */
+const ATTEMPT_STUCK_MS = 60_000;
+
+type CheckoutSessionResult = { checkoutUrl: string; orderNumber: string; checkoutId: string };
+
+function attemptClosed(): AppError {
+  return new AppError("That payment page has expired. Please try again.", 409, undefined, "CHECKOUT_ATTEMPT_CLOSED");
+}
+
+async function releaseUnpaidCheckout(checkoutId: string): Promise<void> {
+  const orders = await prisma.order.findMany({
+    where: { checkoutId, status: "PENDING" },
+    select: { id: true, items: { select: { productId: true, quantity: true } }, payment: { select: { id: true } } },
+  });
+  for (const order of orders) {
+    if (!order.payment) continue;
+    const paymentId = order.payment.id;
+    await prisma.$transaction((tx) => failPendingOrderAndReleaseStock(tx, { orderId: order.id, paymentId, items: order.items }));
+  }
+}
+
+/** Closes a payment page the buyer walked away from, so only the new one can be paid. */
+async function closeCheckoutAttempt(attemptKey: string, vendorId: string): Promise<void> {
+  const checkout = await prisma.checkout.findUnique({
+    where: { attemptKey },
+    select: { id: true, status: true, stripeSessionId: true, orders: { select: { vendorId: true } } },
+  });
+  if (!checkout?.stripeSessionId || checkout.status !== "PENDING" || checkout.orders[0]?.vendorId !== vendorId) return;
+  try {
+    // Stripe refuses once the page has been paid, and then the order must stay.
+    await stripe.checkout.sessions.expire(checkout.stripeSessionId);
+    await releaseUnpaidCheckout(checkout.id);
+  } catch (error) {
+    logger.warn("Earlier checkout attempt left as it is", { checkoutId: checkout.id, errorMessage: String(error) });
+  }
+}
+
+/**
+ * The payment page an earlier request with this key already made, or null if
+ * the key is new. Two orders can't come from one attempt: the key is unique
+ * in the database, and this is what every repeat gets instead.
+ */
+async function resumeCheckoutAttempt(attemptKey: string, vendorId: string, publicBaseUrl: string, storeSlug: string): Promise<CheckoutSessionResult | null> {
+  const read = () => prisma.checkout.findUnique({
+    where: { attemptKey },
+    select: { id: true, stripeSessionId: true, createdAt: true, orders: { select: { orderNumber: true, vendorId: true, status: true } } },
   });
 
-  if (existing) {
-    if (!existing.phone && phone) {
-      const phoneConflict = await prisma.user.findFirst({
-        where: { phone, NOT: { id: existing.id } },
-        select: { id: true },
-      });
+  let checkout = await read();
+  if (!checkout) return null;
+  if (checkout.orders[0]?.vendorId !== vendorId) throw attemptClosed();
 
-      if (!phoneConflict) {
-        await prisma.user.update({
-          where: { id: existing.id },
-          data: {
-            phone,
-            country: existing.country ?? normalizeText(input.country),
-            name: existing.name || name,
-          },
-        });
-      }
+  const deadline = Date.now() + ATTEMPT_WAIT_MS;
+  while (!checkout.stripeSessionId && checkout.orders[0]?.status === "PENDING" && Date.now() < deadline) {
+    if (Date.now() - checkout.createdAt.getTime() > ATTEMPT_STUCK_MS) {
+      await releaseUnpaidCheckout(checkout.id);
+      throw attemptClosed();
     }
-
-    return { id: existing.id, email };
+    await new Promise((resolve) => setTimeout(resolve, ATTEMPT_POLL_MS));
+    checkout = await read();
+    if (!checkout) throw attemptClosed();
   }
 
-  const password = crypto.randomBytes(24).toString("hex");
-  const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-  const phoneConflict = phone
-    ? await prisma.user.findFirst({
-        where: { phone },
-        select: { id: true },
-      })
-    : null;
+  const order = checkout.orders[0];
+  if (!checkout.stripeSessionId) {
+    if (order?.status !== "PENDING") throw attemptClosed();
+    throw new AppError("Your payment page is still opening. Please wait a moment and try again.", 409, undefined, "CHECKOUT_IN_PROGRESS");
+  }
 
-  const created = await prisma.user.create({
-    data: {
-      email,
-      name,
-      password: passwordHash,
-      phone: phoneConflict ? null : phone || null,
-      country: normalizeText(input.country) || null,
-      role: "BUYER",
-    },
-    select: { id: true, email: true },
-  });
-
-  return created;
+  const session = await stripe.checkout.sessions.retrieve(checkout.stripeSessionId);
+  if (session.status === "complete") {
+    // Already paid: show the order rather than a second payment page.
+    return { checkoutUrl: `${publicBaseUrl}/store/${storeSlug}/confirmed?session_id=${encodeURIComponent(session.id)}`, orderNumber: order.orderNumber, checkoutId: checkout.id };
+  }
+  if (session.status === "open" && session.url && order.status === "PENDING") {
+    return { checkoutUrl: session.url, orderNumber: order.orderNumber, checkoutId: checkout.id };
+  }
+  // The order was let go while its payment page stayed open. Close the page
+  // too, so the old and the new one can't both be paid.
+  if (session.status === "open") await stripe.checkout.sessions.expire(session.id).catch(() => undefined);
+  throw attemptClosed();
 }
 
 export const publicStoresService = {
@@ -817,6 +874,7 @@ export const publicStoresService = {
       totalProducts,
       deliveryCountries,
       createdAt: vendor.createdAt,
+      ...(vendorRecord.isTest ? { isTest: true as const } : {}),
     };
   },
 
@@ -882,6 +940,12 @@ export const publicStoresService = {
   ): Promise<{ checkoutUrl: string; orderNumber: string; checkoutId: string }> {
     const vendor = await findVendorBySlug(slug);
     if (vendor.isTest) throw new AppError("This is a demo store and can't take real orders.", 403, undefined, "TEST_ACCOUNT_ISOLATION");
+    const publicBaseUrl = process.env.FRONTEND_URL ?? "https://www.culinarytales.app";
+    if (input.attemptKey) {
+      const earlier = await resumeCheckoutAttempt(input.attemptKey, vendor.id, publicBaseUrl, vendor.storeSlug);
+      if (earlier) return earlier;
+      if (input.previousAttemptKey) await closeCheckoutAttempt(input.previousAttemptKey, vendor.id);
+    }
     const itemsInput = input.items
       .map((item) => ({
         productId: normalizeText(item.productId),
@@ -1053,7 +1117,9 @@ export const publicStoresService = {
       return { ...item, checkoutAmount: Math.max(0, item.totalAmount - itemDiscount), itemDiscount };
     });
 
-    const { checkoutId, orderId, orderNumber } = await prisma.$transaction(async (tx) => {
+    const saveSellerEmailOptIn = input.sellerEmailOptIn === true && await launchSettingsService.isOn("SELLER_EMAIL_PERMISSION");
+
+    const placed = await prisma.$transaction(async (tx) => {
       for (const item of pricedItems) {
         const updated = await tx.product.updateMany({
           where: { id: item.productId, vendorId: vendor.id, isActive: true, stock: { gte: item.quantity } },
@@ -1072,6 +1138,7 @@ export const publicStoresService = {
           totalAmount,
           currency,
           status: "PENDING",
+          attemptKey: input.attemptKey ?? null,
           metadata: {
             source: "public_store",
             storeSlug: vendor.storeSlug,
@@ -1113,6 +1180,7 @@ export const publicStoresService = {
           currency,
           deliveryZoneId: baseZone.id,
           deliveryAddress,
+          guestLinkPending: buyer.guestLinkPending,
         },
         select: { id: true, orderNumber: true },
       });
@@ -1172,12 +1240,22 @@ export const publicStoresService = {
         });
       }
 
+      if (saveSellerEmailOptIn) {
+        await sellerPermissionService.grantAtCheckout(tx, { vendorId: vendor.id, userId: buyer.id, orderId: order.id, storeName: vendor.storeName });
+      }
+
       return { checkoutId: checkout.id, orderId: order.id, orderNumber: order.orderNumber };
-    }, { isolationLevel: "Serializable" });
+    }, { isolationLevel: "Serializable" }).catch(async (error: unknown) => {
+      // Two taps at once: the database let one through. The other gets its payment page.
+      const lostRace = error instanceof Prisma.PrismaClientKnownRequestError && (error.code === "P2002" || error.code === "P2034");
+      const earlier = lostRace && input.attemptKey ? await resumeCheckoutAttempt(input.attemptKey, vendor.id, publicBaseUrl, vendor.storeSlug) : null;
+      if (earlier) return earlier;
+      throw error;
+    });
+    if ("checkoutUrl" in placed) return placed;
+    const { checkoutId, orderId, orderNumber } = placed;
 
     void dispatchNotificationsAfterCommit();
-
-    const publicBaseUrl = process.env.FRONTEND_URL ?? "https://www.culinarytales.app";
 
     let session;
     try {
@@ -1238,12 +1316,18 @@ export const publicStoresService = {
               }]
             : []),
         ],
-      });
+      }, { idempotencyKey: `web-checkout-${checkoutId}` });
 
       if (!session.url) {
         throw new AppError("Could not create checkout session", 502);
       }
+      await prisma.checkout.update({ where: { id: checkoutId }, data: { stripeSessionId: session.id } });
     } catch (stripeError) {
+      // No payment page, so give the stock back now instead of holding it for 30 minutes.
+      if (session?.id) await stripe.checkout.sessions.expire(session.id).catch(() => undefined);
+      await releaseUnpaidCheckout(checkoutId).catch((error: unknown) => {
+        logger.error("Could not release a checkout with no payment page", { checkoutId, errorMessage: String(error) });
+      });
       const stripeErr = stripeError as { type?: string; code?: string; message?: string; statusCode?: number };
       logger.error("Stripe checkout session creation failed", {
         storeSlug: slug,
@@ -1272,19 +1356,25 @@ export const publicStoresService = {
     };
   },
 
-  async getStoreOrderByNumber(slug: string, orderNumber: string): Promise<PublicStoreTrackedOrder> {
-    const vendor = await findVendorBySlug(slug);
-    return findTrackedOrderByNumber(vendor, orderNumber);
+  /** For the private tracking page. The id comes from a signed link, never from the address bar. */
+  async getStoreOrderById(orderId: string): Promise<{ store: PublicStore; order: PublicStoreTrackedOrder; ended: "cancelled" | "refunded" | null }> {
+    const found = await prisma.order.findUnique({ where: { id: orderId }, select: { orderNumber: true, vendorId: true, status: true } });
+    const vendor = found?.vendorId ? await prisma.vendor.findUnique({ where: { id: found.vendorId }, select: { storeSlug: true } }) : null;
+    if (!found || !vendor) throw new AppError("Order not found", 404);
+    const [store, record] = await Promise.all([this.getStoreBySlug(vendor.storeSlug), findVendorBySlug(vendor.storeSlug)]);
+    const ended = found.status === "REFUNDED" ? "refunded" : found.status === "CANCELLED" || found.status === "FAILED" ? "cancelled" : null;
+    return { store, order: await findTrackedOrderByNumber(record, found.orderNumber), ended };
   },
 
-  async getStoreOrderByCheckoutSession(slug: string, sessionId: string): Promise<PublicStoreTrackedOrder> {
+  async getStoreOrderByCheckoutSession(slug: string, sessionId: string): Promise<PublicStoreTrackedOrder & { paid: boolean; trackPath: string }> {
     const vendor = await findVendorBySlug(slug);
     const session = await stripe.checkout.sessions.retrieve(sessionId);
     const orderNumber = session.metadata?.orderNumber;
     if (!orderNumber) {
       throw new AppError("Order not found", 404);
     }
-    return findTrackedOrderByNumber(vendor, orderNumber);
+    const order = await findTrackedOrderByNumber(vendor, orderNumber);
+    return { ...order, paid: session.payment_status === "paid", trackPath: orderTrackPath(order.id) };
   },
 
   async recordEvent(slug: string, input: TrackPublicStoreEventInput, viewerId?: string): Promise<PublicStoreAnalyticsSummary> {
@@ -1529,12 +1619,12 @@ export const publicStoresService = {
     const normalizedEmail = email.trim().toLowerCase();
 
     await otpService.verifyOtp(normalizedEmail, code, "guest_order_lookup");
-    return listPublicStoreOrdersForContact(vendor, normalizedEmail);
+    return withTrackLinks(await listPublicStoreOrdersForContact(vendor, normalizedEmail));
   },
 
   async verifyGuestOrderLookupByEmail(email: string, code: string): Promise<PublicStoreTrackedOrder[]> {
     const normalizedEmail = normalizeEmail(email);
     await otpService.verifyOtp(normalizedEmail, code, "guest_order_lookup");
-    return listPublicStoreOrdersForEmail(normalizedEmail);
+    return withTrackLinks(await listPublicStoreOrdersForEmail(normalizedEmail));
   },
 };

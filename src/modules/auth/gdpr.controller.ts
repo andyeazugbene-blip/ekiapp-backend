@@ -24,7 +24,12 @@ export async function dataExport(request: Request, response: Response): Promise<
       role: true,
       referralCode: true,
       createdAt: true,
+      vendorFollows: { select: { createdAt: true, vendor: { select: { storeName: true } } }, orderBy: { createdAt: "desc" } },
+      sellerPermissions: {
+        select: { channel: true, status: true, wording: true, grantedAt: true, withdrawnAt: true, vendor: { select: { storeName: true } } },
+      },
       orders: {
+        where: { guestLinkPending: false },
         select: { id: true, orderNumber: true, status: true, totalAmount: true, currency: true, createdAt: true },
         orderBy: { createdAt: "desc" },
       },
@@ -52,6 +57,8 @@ export async function dataExport(request: Request, response: Response): Promise<
     },
     orders: user.orders,
     notifications: user.notifications,
+    followedStores: user.vendorFollows,
+    sellerMarketingPermissions: user.sellerPermissions,
   });
 }
 
@@ -172,6 +179,8 @@ export async function deleteAccount(request: Request, response: Response): Promi
 
     // Delete non-financial personal data
     await tx.notification.deleteMany({ where: { userId } });
+    await tx.vendorFollow.deleteMany({ where: { userId } });
+    await tx.sellerPermission.deleteMany({ where: { userId } });
     await tx.pushToken.deleteMany({ where: { userId } });
   });
 
