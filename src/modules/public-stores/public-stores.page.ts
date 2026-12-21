@@ -1,6 +1,9 @@
 import type { Request, Response } from "express";
 
 import { APP_STORE_URL, PLAY_STORE_URL } from "./app-links";
+import type { PublicMenu } from "../home-cook/meal-basket.service";
+import { renderMealBody } from "./meal-page";
+import { MENU_STYLES, mealPath, renderMealBasketScript, renderMenuSection, renderSectionTabs, type MenuMeal } from "./menu-widgets";
 import { readOrderTrackToken } from "./order-track-link";
 import { loadWebStoreFeatures, renderAppBar, renderFollow, renderSellerPermission, WIDGET_STYLES, type WebStoreFeatures } from "./page-widgets";
 import { NO_INDEX, productHead, publicOrigin, scriptJson, storeHead } from "./public-seo";
@@ -9,6 +12,7 @@ import type { PublicProduct, PublicStore, PublicStoreTrackedOrder } from "./publ
 import { getExchangeRates } from "../../shared/exchange-rates";
 
 const PAGE_PRODUCTS_LIMIT = 48;
+const MENU_CACHE = "public, max-age=0, s-maxage=20";
 
 function escape(value: unknown): string {
   if (value === null || value === undefined) return "";
@@ -62,14 +66,20 @@ function productImage(product: PublicProduct): string {
   return `<div class="placeholder-pill">${escape(productCode(product.title))}</div>`;
 }
 
-function statusSteps(status: PublicStoreTrackedOrder["status"]) {
-  const steps = [
+function statusSteps({ status, handover }: PublicStoreTrackedOrder) {
+  const steps = handover ? [
+    { key: "placed", label: "Order placed", helper: "The kitchen has your order" },
+    { key: "accepted", label: "Kitchen confirmed", helper: `Planned for ${handover.when}` },
+    { key: "preparing", label: "Cooking", helper: "Your food is being made" },
+    { key: "dispatched", label: handover.kind === "COLLECTION" ? "Ready for you" : "On its way", helper: handover.when },
+    { key: "delivered", label: handover.kind === "COLLECTION" ? "Collected" : "Delivered", helper: "Enjoy your meal" },
+  ] : [
     { key: "placed", label: "Order placed", helper: "Order received" },
     { key: "accepted", label: "Vendor confirmed", helper: "Order approved" },
     { key: "preparing", label: "Preparing your order", helper: "In progress..." },
     { key: "dispatched", label: "Dispatched", helper: "Pending" },
     { key: "delivered", label: "Delivered", helper: "Pending" },
-  ] as const;
+  ];
 
   const order = ["placed", "accepted", "preparing", "dispatched", "delivered"];
   const activeIndex = Math.max(order.indexOf(status), 0);
@@ -750,7 +760,7 @@ function renderTopbar(right: string): string {
   <div class="topbar">
     <div class="topbar-inner">
       <a class="brand" href="/">eki.</a>
-      <div class="mini-copy">+ Auto-synced from Eki app</div>
+      <div class="mini-copy">Pay securely, no app needed</div>
       <div style="display:flex;align-items:center;gap:8px">${renderCurrencySelector()}${right}</div>
     </div>
   </div>`;
@@ -767,9 +777,9 @@ function renderStoreHeader(store: PublicStore, features: WebStoreFeatures): stri
         <div class="store-card">
           ${avatar}
           <div class="store-meta">
-            <h1>${escape(store.storeName)} <span class="badge">Verified Vendor</span></h1>
-            <p class="sub">${escape([store.city, store.country].filter(Boolean).join(", ") || "Birmingham, UK")} · ${escape(`${store.rating ?? 4.9}`)} ★</p>
-            <p class="copy">${escape(store.description || "Authentic African foodstuff delivered to your door. Order securely without sending DMs.")}</p>
+            <h1>${escape(store.storeName)}${store.verificationStatus === "VERIFIED" ? ` <span class="badge">Verified Vendor</span>` : ""}</h1>
+            <p class="sub">${escape([[store.city, store.country].filter(Boolean).join(", "), store.rating === null ? "" : `${store.rating} ★ (${store.reviewCount} ${store.reviewCount === 1 ? "review" : "reviews"})`].filter(Boolean).join(" · "))}</p>
+            <p class="copy">${escape(store.description || `Order from ${store.storeName} and pay securely.`)}</p>
             ${renderFollow(store, features)}
           </div>
         </div>
@@ -782,7 +792,10 @@ function renderStoreHeader(store: PublicStore, features: WebStoreFeatures): stri
     </div>`;
 }
 
-function renderStorePage(store: PublicStore, products: PublicProduct[], features: WebStoreFeatures): string {
+function renderStorePage(store: PublicStore, products: PublicProduct[], features: WebStoreFeatures, menu: PublicMenu | null): string {
+  const both = menu !== null && products.length > 0;
+  const newest = (dates: Date[]) => Math.max(0, ...dates.map((date) => date.getTime()));
+  const newestFirst = menu && newest(menu.meals.map((meal) => meal.createdAt)) >= newest(products.map((product) => product.createdAt)) ? "meals" : "foodstuffs";
   const productsHtml = products.map((product) => {
     const productHref = `/store/${encodeURIComponent(store.storeSlug)}/product/${encodeURIComponent(product.id)}`;
     const stock = product.stock > 0 ? `${product.stock} in stock` : "No stock";
@@ -805,29 +818,34 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
       </li>`;
   }).join("");
 
-  return `${baseStyles(`${store.storeName} | Eki`, store.description || store.storeName, storeHead(store, products) + WIDGET_STYLES)}
+  return `${baseStyles(`${store.storeName} | Eki`, store.description || store.storeName, storeHead(store, products) + WIDGET_STYLES + (menu ? MENU_STYLES : ""))}
   <div class="shell">
     ${renderAppBar(store, features)}
     ${renderTopbar(`<a class="top-btn" id="top-cart-button" href="/store/${encodeURIComponent(store.storeSlug)}/cart">View Cart (0)</a>`)}
     ${renderStoreHeader(store, features)}
     <div class="container">
+      ${both ? renderSectionTabs(store, newestFirst) : ""}
+      ${menu ? renderMenuSection(store, menu) : ""}
+      ${menu && !both ? "" : `<section id="foodstuffs">
       <input class="store-search" id="store-product-search" type="search" placeholder="Search products..." autocomplete="off" />
       <div class="section-head">
         <h2>All Products</h2>
-        <span class="muted">${products.length} items</span>
+        <span class="muted">${products.length} ${products.length === 1 ? "item" : "items"}</span>
       </div>
       <ul class="products">${productsHtml}</ul>
+      </section>`}
     </div>
     <div class="sticky-cart" id="sticky-cart">
       <div class="sticky-cart-inner">
         <div class="sticky-copy">
           <small id="cart-copy">0 items in cart</small>
-          <strong id="cart-total">${escape(formatPrice(0, products[0]?.currency ?? "EUR"))}</strong>
+          <strong id="cart-total">${escape(formatPrice(0, menu?.currency ?? products[0]?.currency ?? "EUR"))}</strong>
         </div>
         <a class="cart-btn" id="bottom-cart-button" href="/store/${encodeURIComponent(store.storeSlug)}/cart">View Cart →</a>
       </div>
     </div>
   </div>
+  ${renderMealBasketScript(store, menu)}
   <script>
     (function(){
       var storeSlug = ${scriptJson(store.storeSlug)};
@@ -863,7 +881,9 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
           var product = products.find(function(entry){ return entry.id === item.productId; });
           return sum + (product ? product.priceInCents * Number(item.quantity || 0) : 0);
         }, 0);
-        var currency = (products[0] && products[0].currency) || 'EUR';
+        var meals = window.ekiMeals;
+        if(meals){ count += meals.count(); total += meals.total(); }
+        var currency = (meals && meals.data.currency) || (products[0] && products[0].currency) || 'EUR';
         var topBtn = document.getElementById('top-cart-button');
         var bottomBtn = document.getElementById('bottom-cart-button');
         var copy = document.getElementById('cart-copy');
@@ -944,9 +964,24 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
           })
           .catch(function(){});
       }
+      window.addEventListener('eki:meals', updateCartUi);
+      window.addEventListener('pageshow', updateCartUi);
       updateCartUi();
     })();
   </script>
+</body>
+</html>`;
+}
+
+/** One meal, with its choices, dates and allergens. */
+function renderMealPage(store: PublicStore, menu: PublicMenu, meal: MenuMeal, features: WebStoreFeatures): string {
+  const shared = { ...meal, priceInCents: meal.fromPriceInCents, currency: menu.currency, category: null, stock: meal.soldOut || menu.paused ? 0 : 1 };
+  return `${baseStyles(`${meal.title} | ${store.storeName}`, meal.description || meal.title, productHead(store, shared, `${publicOrigin()}${mealPath(store.storeSlug, meal.id)}`) + WIDGET_STYLES + MENU_STYLES)}
+  <div class="shell">
+    ${renderAppBar(store, features)}
+    ${renderTopbar(`<a class="top-btn" id="meal-cart-button" href="/store/${encodeURIComponent(store.storeSlug)}/cart">View Cart</a>`)}
+    ${renderMealBody(store, menu, meal)}
+  </div>
 </body>
 </html>`;
 }
@@ -966,7 +1001,7 @@ function renderStoreDirectoryPage(stores: PublicStore[]): string {
               <h3>${escape(store.storeName)}</h3>
               <span class="store-card-location">${escape([store.city, store.country].filter(Boolean).join(", ") || "United Kingdom")}</span>
             </div>
-            <span class="store-card-count">${escape(store.totalProducts)} items</span>
+            <span class="store-card-count">${escape(store.totalProducts)} ${store.totalProducts === 1 ? "item" : "items"}</span>
           </div>
           <p class="store-card-desc">${escape(store.description || "Browse products, add to cart and checkout securely.")}</p>
           <span class="store-card-cta">Visit store →</span>
@@ -1310,7 +1345,7 @@ function renderProductPage(store: PublicStore, product: PublicProduct, features:
           <h1>${escape(product.title)}</h1>
           <div class="lead-row">
             <span>${escape(formatWeight(product.weightGrams))}</span>
-            <span>Ships from ${escape(store.city || store.country || "Birmingham")}</span>
+            ${store.city || store.country ? `<span>Ships from ${escape(store.city || store.country)}</span>` : ""}
             <span>Delivery 2-4 days</span>
           </div>
           <p class="product-price" id="detail-price" style="font-size:34px;margin-top:12px" data-base-price="${product.priceInCents}" data-currency="${escape(product.currency)}">${escape(formatPrice(product.priceInCents, product.currency))}</p>
@@ -1410,7 +1445,7 @@ function renderProductPage(store: PublicStore, product: PublicProduct, features:
 </html>`;
 }
 
-function renderCartPage(store: PublicStore, products: PublicProduct[]): string {
+function renderCartPage(store: PublicStore, products: PublicProduct[], menu: PublicMenu | null): string {
   const serializedProducts = JSON.stringify(products.map((product) => ({
     id: product.id,
     title: product.title,
@@ -1421,18 +1456,21 @@ function renderCartPage(store: PublicStore, products: PublicProduct[]): string {
     stock: product.stock,
   })));
 
-  return `${baseStyles(`Your cart | ${store.storeName}`, `Cart review for ${store.storeName}`, NO_INDEX)}
+  return `${baseStyles(`Your cart | ${store.storeName}`, `Cart review for ${store.storeName}`, NO_INDEX + (menu ? MENU_STYLES : ""))}
   <div class="shell">
     ${renderTopbar(`<span class="top-btn" style="min-width:100px">🛒 Cart</span>`)}
-    <div class="page-card" style="padding:0;border:0;background:transparent">
+    <div class="page-card" style="padding:0 10px;border:0;background:transparent">
       <div style="padding:24px 0 8px">
         <a href="/store/${encodeURIComponent(store.storeSlug)}" style="display:inline-flex;align-items:center;gap:6px;color:#6b7280;font-size:12px;font-weight:600;text-decoration:none">← Back to store</a>
         <h1 style="margin:12px 0 4px;font-size:24px;font-weight:800;letter-spacing:-.03em">Your cart</h1>
         <p style="margin:0;color:#6b7280;font-size:13px">Review items before checking out.</p>
       </div>
       <div style="display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:20px;align-items:start;padding-bottom:48px" class="cart-layout">
-        <div id="cart-items-list" style="display:flex;flex-direction:column;gap:10px">
-          <div style="text-align:center;padding:48px 0;color:#6b7280;font-size:13px" id="cart-empty-msg">Your cart is empty. Browse products and add them to your cart.</div>
+        <div>
+          <div id="cart-meals"></div>
+          <div id="cart-items-list" style="display:flex;flex-direction:column;gap:10px">
+            <div style="text-align:center;padding:48px 0;color:#6b7280;font-size:13px" id="cart-empty-msg">Your cart is empty. Browse products and add them to your cart.</div>
+          </div>
         </div>
         <aside style="position:sticky;top:72px">
           <div style="border:1px solid #dbe7dd;border-radius:12px;background:#fff;padding:20px">
@@ -1449,8 +1487,10 @@ function renderCartPage(store: PublicStore, products: PublicProduct[]): string {
       </div>
     </div>
   </div>
+  ${renderMealBasketScript(store, menu)}
   <script>
     (function(){
+      var meals = window.ekiMeals;
       var storeSlug = ${scriptJson(store.storeSlug)};
       var cartKey = 'eki_public_store_cart_' + storeSlug;
       var products = JSON.parse(${scriptJson(serializedProducts)});
@@ -1467,22 +1507,28 @@ function renderCartPage(store: PublicStore, products: PublicProduct[]): string {
       function renderCart(){
         var cart = readCart();
         var list = document.getElementById('cart-items-list');
-        var empty = document.getElementById('cart-empty-msg');
         var subtotalEl = document.getElementById('cart-subtotal');
         var totalEl = document.getElementById('cart-total');
         var checkoutBtn = document.getElementById('cart-checkout-btn');
         var summaryItems = document.getElementById('cart-summary-items');
 
+        var mealCount = meals ? meals.count() : 0;
+        var mealTotal = meals ? meals.total() : 0;
+        if(checkoutBtn) checkoutBtn.style.display = cart.length || mealCount ? 'flex' : 'none';
+        if(!cart.length && mealCount){
+          list.innerHTML = '';
+          if(summaryItems) summaryItems.innerHTML = '';
+          if(subtotalEl) subtotalEl.textContent = meals.money(mealTotal);
+          if(totalEl) totalEl.textContent = meals.money(mealTotal);
+          return;
+        }
         if(!cart.length){
-          empty.style.display = 'block';
           list.innerHTML = '<div style="text-align:center;padding:48px 0;color:#6b7280;font-size:13px" id="cart-empty-msg">Your cart is empty. Browse products and add them to your cart.</div>';
           if(subtotalEl) subtotalEl.textContent = fmt(0, 'EUR');
           if(totalEl) totalEl.textContent = fmt(0, 'EUR');
           if(summaryItems) summaryItems.innerHTML = '';
           return;
         }
-        empty.style.display = 'none';
-
         var subtotal = 0;
         var currency = (products[0] && products[0].currency) || 'EUR';
         var itemsHtml = '';
@@ -1531,8 +1577,8 @@ function renderCartPage(store: PublicStore, products: PublicProduct[]): string {
 
         list.innerHTML = itemsHtml;
         if(summaryItems) summaryItems.innerHTML = summaryHtml;
-        if(subtotalEl) subtotalEl.textContent = fmt(subtotal, currency);
-        if(totalEl) totalEl.textContent = fmt(subtotal, currency);
+        if(subtotalEl) subtotalEl.textContent = fmt(subtotal + mealTotal, currency);
+        if(totalEl) totalEl.textContent = fmt(subtotal + mealTotal, currency);
 
         var checkoutHref = '/store/'+encodeURIComponent(storeSlug)+'/checkout';
         if(promoCode) checkoutHref += '?promo='+encodeURIComponent(promoCode);
@@ -1570,6 +1616,7 @@ function renderCartPage(store: PublicStore, products: PublicProduct[]): string {
         }
       });
 
+      if(meals){ meals.mount(document.getElementById('cart-meals')); window.addEventListener('eki:meals', renderCart); }
       renderCart();
     })();
   </script>
@@ -1583,7 +1630,7 @@ function renderCartPage(store: PublicStore, products: PublicProduct[]): string {
 </html>`;
 }
 
-function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cancelled: boolean, promoCodeRaw: string | undefined, features: WebStoreFeatures): string {
+function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cancelled: boolean, promoCodeRaw: string | undefined, features: WebStoreFeatures, menu: PublicMenu | null): string {
   const serializedProducts = JSON.stringify(products.map((product) => ({
     id: product.id,
     title: product.title,
@@ -1593,7 +1640,7 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
     weightLabel: formatWeight(product.weightGrams),
   })));
 
-  return `${baseStyles(`Complete your order | ${store.storeName}`, store.description || store.storeName, NO_INDEX + WIDGET_STYLES)}
+  return `${baseStyles(`Complete your order | ${store.storeName}`, store.description || store.storeName, NO_INDEX + WIDGET_STYLES + (menu ? MENU_STYLES : ""))}
   <div class="shell">
     ${renderTopbar(`<span class="top-btn" style="min-width:140px">🔒 Secure Checkout</span>`)}
     <div class="page-card">
@@ -1612,7 +1659,7 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
                 <label class="field field-full"><span>Email</span><input name="email" type="email" autocomplete="email" required /></label>
               </div>
             </div>
-            <div class="form-card">
+            <div class="form-card" id="address-card">
               <p class="section-label">Delivery address</p>
               <div class="grid-2">
                 <label class="field field-full"><span>Street address</span><input name="streetAddress" autocomplete="street-address" required /></label>
@@ -1621,7 +1668,7 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
                 <label class="field field-full"><span>Country</span><input name="country" value="${escape(store.deliveryCountries[0] || store.country || "United Kingdom")}" required /></label>
               </div>
             </div>
-            <div class="form-card">
+            <div class="form-card" id="promo-card">
               <p class="section-label">Promo code</p>
               <div style="display:flex;gap:8px;">
                 <input id="promo-input" type="text" placeholder="Enter code" value="${escape(promoCodeRaw || "")}" style="flex:1;min-height:40px;border:1px solid #dbe7dd;border-radius:6px;padding:0 12px;font-size:13px;outline:none" />
@@ -1633,13 +1680,16 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
             <div class="form-card">
               <p class="section-label">Payment</p>
               <div class="payment-box">💳 Credit / Debit Card <span class="muted">Visa, Mastercard, Amex</span></div>
+              <p class="say" id="checkout-say" role="alert"></p>
               <button class="summary-pay" type="submit" id="checkout-submit">Pay Securely</button>
+              <p class="foot-note">By paying you accept the <a href="/terms" style="text-decoration:underline">terms</a> and <a href="/refund-policy" style="text-decoration:underline">refund policy</a>.</p>
               <p class="foot-note">Secure checkout powered by Eki</p>
             </div>
           </form>
         </div>
         <aside class="summary">
           <h3>Order Summary</h3>
+          <div id="checkout-meals"></div>
           <div id="checkout-items"></div>
           <div class="summary-line" id="summary-discount-row" style="display:none"><span id="summary-discount-label">Coupon</span><span id="summary-discount">-</span></div>
           <div class="summary-line"><span>Subtotal</span><span id="summary-subtotal">—</span></div>
@@ -1649,8 +1699,11 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
       </div>
     </div>
   </div>
+  ${renderMealBasketScript(store, menu)}
   <script>
     (function(){
+      var meals = window.ekiMeals;
+      var quote = null, quoteRun = 0;
       var storeSlug = ${scriptJson(store.storeSlug)};
       var cartKey = 'eki_public_store_cart_' + storeSlug;
       var attemptStore = 'eki_checkout_attempt_' + storeSlug;
@@ -1670,11 +1723,51 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
         try { return new Intl.NumberFormat('en-GB', { style:'currency', currency:String(currency || 'EUR').toUpperCase() }).format(amount / 100); }
         catch (_error) { return (amount / 100).toFixed(2) + ' ' + String(currency || 'EUR').toUpperCase(); }
       }
+      function mealLines(){ return meals ? meals.lines() : []; }
+      function delivers(){ return mealLines().some(function(line){ return line.fulfilment === 'LOCAL_DELIVERY'; }); }
+      function show(text){
+        var box = document.getElementById('checkout-say');
+        box.textContent = text || '';
+        box.classList.toggle('is-error', Boolean(text));
+        if(text) box.scrollIntoView({ block:'center', behavior:'smooth' });
+      }
+      /** Someone collecting a meal has no address to give, and coupons are for foodstuffs. */
+      function fitForm(hasProducts){
+        var needsAddress = hasProducts || delivers() || !mealLines().length;
+        var card = document.getElementById('address-card');
+        card.style.display = needsAddress ? '' : 'none';
+        card.querySelectorAll('input').forEach(function(input){ input.disabled = !needsAddress; });
+        document.getElementById('promo-card').style.display = hasProducts || !mealLines().length ? '' : 'none';
+      }
+      /** The server's price for the meals, with the delivery fee for this postcode. */
+      function askQuote(){
+        var lines = mealLines(), run = ++quoteRun;
+        quote = null;
+        if(!lines.length){ renderSummary(); return; }
+        var postcode = String(form.elements.postcode.value || '').trim();
+        if(delivers() && !postcode){ renderSummary(); return; }
+        fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/menu/quote', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ meals:lines, postcode:postcode }) })
+          .then(function(response){ return response.json().then(function(data){ if(run !== quoteRun) return; if(!response.ok) throw new Error(data.message); quote = data; show(''); renderSummary(); }); })
+          .catch(function(error){ if(run !== quoteRun) return; renderSummary(); show(error && error.message && !/fetch|JSON/i.test(error.message) ? error.message : "We couldn't check your meals. Try again."); });
+      }
       function renderSummary(){
         var cart = readCart();
         var subtotal = 0;
         var discount = 0;
         var currency = (products[0] && products[0].currency) || 'EUR';
+        var mealTotal = quote ? quote.groups.reduce(function(sum, group){ return sum + group.subtotalInCents; }, 0) : meals ? meals.total() : 0;
+        var mealDelivery = quote ? quote.groups.reduce(function(sum, group){ return sum + group.deliveryFeeInCents; }, 0) : 0;
+        fitForm(cart.length > 0);
+        if(!cart.length && mealLines().length){
+          if(itemsWrap) itemsWrap.innerHTML = '';
+          document.getElementById('summary-discount-row').style.display = 'none';
+          document.getElementById('summary-subtotal').textContent = meals.money(mealTotal);
+          document.getElementById('summary-delivery').textContent = !delivers() ? 'Free, you collect' : quote ? (mealDelivery ? meals.money(mealDelivery) : 'Free') : 'Add your address';
+          document.getElementById('summary-total').textContent = meals.money(mealTotal + mealDelivery);
+          setPayLabel(quote ? 'Pay ' + meals.money(mealTotal + mealDelivery) : 'Pay Securely');
+          return;
+        }
+        setPayLabel('Pay Securely');
         if(!cart.length){
           if(itemsWrap) itemsWrap.innerHTML = '<div class="empty-state">Your cart is empty. Go back to the store to add products.</div>';
           document.getElementById('summary-subtotal').textContent = formatPrice(0, currency);
@@ -1705,9 +1798,9 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
         var discountValue = document.getElementById('summary-discount');
         if(discountLabel) discountLabel.textContent = 'Coupon ' + promoCode;
         if(discountValue) discountValue.textContent = '-' + formatPrice(discount, currency);
-        document.getElementById('summary-subtotal').textContent = formatPrice(subtotal, currency);
+        document.getElementById('summary-subtotal').textContent = formatPrice(subtotal + mealTotal, currency);
         document.getElementById('summary-delivery').textContent = 'Calculated at payment';
-        document.getElementById('summary-total').textContent = formatPrice(Math.max(0, subtotal - discount), currency);
+        document.getElementById('summary-total').textContent = formatPrice(Math.max(0, subtotal - discount) + mealTotal + mealDelivery, currency);
       }
       if(promoCode){
         fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/promo/' + encodeURIComponent(promoCode))
@@ -1719,8 +1812,9 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
       form?.addEventListener('submit', function(event){
         event.preventDefault();
         var cart = readCart();
-        if(!cart.length){
-          alert('Your cart is empty.');
+        show('');
+        if(!cart.length && !mealLines().length){
+          show('Your cart is empty.');
           return;
         }
         var submit = document.getElementById('checkout-submit');
@@ -1740,20 +1834,27 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
           sellerEmailOptIn: formData.get('sellerEmailOptIn') === 'yes',
           items: cart
         };
+        if(mealLines().length) payload.meals = mealLines();
         startPayment(payload, true).then(function(url){
           // Stays disabled while the payment page opens, so a second tap does nothing.
           window.location.href = url;
         }).catch(function(error){
           setPaying(false);
-          alert(error && error.message ? error.message : 'Could not start payment.');
+          show(error && error.message ? error.message : 'Could not start payment.');
         });
       });
       window.addEventListener('pageshow', function(event){ if(event.persisted) setPaying(false); });
+      var payLabel = 'Pay Securely';
+      function setPayLabel(label){
+        payLabel = label;
+        var submit = document.getElementById('checkout-submit');
+        if(submit && !submit.disabled) submit.textContent = label;
+      }
       function setPaying(on){
         var submit = document.getElementById('checkout-submit');
         if(!submit) return;
         submit.disabled = on;
-        submit.textContent = on ? 'Opening secure payment…' : 'Pay Securely';
+        submit.textContent = on ? 'Opening secure payment…' : payLabel;
       }
       // ─── One key per attempt ─────────────────────────────────────────────
       // The same order details always send the same key, so tapping Pay again,
@@ -1831,6 +1932,13 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
       }
       document.getElementById('apply-promo')?.addEventListener('click', applyPromo);
       document.getElementById('promo-input')?.addEventListener('keydown', function(evt){ if(evt.key === 'Enter'){ evt.preventDefault(); applyPromo(); } });
+      if(meals){
+        try { if(!form.elements.postcode.value) form.elements.postcode.value = localStorage.getItem('eki_postcode') || ''; } catch (_error) {}
+        meals.mount(document.getElementById('checkout-meals'), true);
+        window.addEventListener('eki:meals', askQuote);
+        form.elements.postcode.addEventListener('change', askQuote);
+        askQuote();
+      }
       renderSummary();
     })();
   </script>
@@ -1838,16 +1946,34 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
 </html>`;
 }
 
-function renderConfirmationPage(store: PublicStore, order: PublicStoreTrackedOrder & { trackPath: string }, features: WebStoreFeatures): string {
-  return `${baseStyles(`Order confirmed | ${store.storeName}`, `Order ${order.orderNumber} confirmed.`, NO_INDEX + WIDGET_STYLES)}
+/** What happens next for each order. A basket for two cooking days makes two orders. */
+function renderPlacedOrder(order: PublicStoreTrackedOrder & { trackPath: string }): string {
+  return `<div class="placed">
+      <span class="order-chip">${escape(order.orderNumber)}</span>
+      ${renderHandover(order)}
+      <a class="find-link" style="display:flex;align-items:center;justify-content:center;max-width:340px;min-height:48px;margin:18px auto 0" href="${escape(order.trackPath)}">Track my order</a>
+    </div>`;
+}
+
+function renderHandover(order: PublicStoreTrackedOrder): string {
+  const { handover } = order;
+  if (!handover) return "";
+  return `<div style="max-width:420px;margin:14px auto 0;padding:16px;border-radius:12px;background:#e4f2e8;color:#134f3b;text-align:left;font-size:14px;line-height:1.5">
+        <strong style="display:block;font-size:15px">${escape(handover.label)}: ${escape(handover.when)}</strong>
+        ${handover.address ? `<span style="display:block">${escape(handover.address)}</span>` : ""}
+        ${handover.note ? `<span style="display:block">${escape(handover.note)}</span>` : ""}
+      </div>`;
+}
+
+function renderConfirmationPage(store: PublicStore, orders: (PublicStoreTrackedOrder & { trackPath: string })[], features: WebStoreFeatures): string {
+  return `${baseStyles(`Order confirmed | ${store.storeName}`, `Order ${orders[0].orderNumber} confirmed.`, NO_INDEX + WIDGET_STYLES)}
   <div class="shell">
     ${renderTopbar(`<span class="top-btn" style="min-width:120px">Order confirmed</span>`)}
     <div class="confirm-shell">
       <div class="confirm-badge">✓</div>
-      <h1>Order confirmed</h1>
-      <p class="confirm-sub">${escape(store.storeName)} received your order. We'll email your receipt.</p>
-      <span class="order-chip">${escape(order.orderNumber)}</span>
-      <a class="find-link" style="display:flex;align-items:center;justify-content:center;max-width:340px;min-height:48px;margin:18px auto 0" href="${escape(order.trackPath)}">Track my order</a>
+      <h1>${orders.length > 1 ? "Orders confirmed" : "Order confirmed"}</h1>
+      <p class="confirm-sub">${escape(store.storeName)} received your ${orders.length > 1 ? `${orders.length} orders, one for each time you get food` : "order"}. We'll email your receipt.</p>
+      ${orders.map(renderPlacedOrder).join(`<hr style="max-width:340px;margin:28px auto;border:0;border-top:1px solid #dbe7dd" />`)}
       ${features.appPrompts ? `<div class="confirm-card">
         <h2>Get live updates in the Eki app</h2>
         <p class="confirm-sub" style="color:rgba(255,255,255,.82)">The app is optional. You can always track this order here on the web.</p>
@@ -1864,6 +1990,7 @@ function renderConfirmationPage(store: PublicStore, order: PublicStoreTrackedOrd
     // This order is paid, so the next one starts fresh.
     try {
       localStorage.removeItem('eki_public_store_cart_' + ${scriptJson(store.storeSlug)});
+      localStorage.removeItem('eki_public_store_meals_' + ${scriptJson(store.storeSlug)});
       localStorage.removeItem('eki_checkout_attempt_' + ${scriptJson(store.storeSlug)});
     } catch (_error) {}
   </script>
@@ -1886,7 +2013,7 @@ function renderUnpaidPage(store: PublicStore): string {
 }
 
 function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder, ended: "cancelled" | "refunded" | null, features: WebStoreFeatures): string {
-  const steps = statusSteps(order.status).map((step) => `
+  const steps = statusSteps(order).map((step) => `
     <div class="step${step.complete ? " complete" : ""}${step.active ? " active" : ""}">
       <div class="step-dot">${step.complete ? "✓" : ""}</div>
       <div>
@@ -1964,12 +2091,13 @@ function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder, end
           ${ended ? "" : `<p class="section-label">Order Status</p>
           <div class="timeline-simple">${steps}</div>`}
 
-          <p class="section-label">Your Order</p>
+          ${ended ? "" : renderHandover(order)}
+          <p class="section-label"${order.handover ? ` style="margin-top:24px"` : ""}>Your Order</p>
           <div class="order-summary-box">
             <h3>Items</h3>
             ${summaryItems}
             <div class="summary-line"><span>Subtotal</span><span>${escape(formatMoney(order.subtotal, order.currency))}</span></div>
-            <div class="summary-line"><span>Delivery</span><span>${order.delivery === 0 ? "Free" : escape(formatMoney(order.delivery, order.currency))}</span></div>
+            <div class="summary-line"><span>Delivery</span><span>${order.handover?.kind === "COLLECTION" ? "You collect" : order.delivery === 0 ? "Free" : escape(formatMoney(order.delivery, order.currency))}</span></div>
             <div class="summary-line total"><span>Total</span><span>${escape(formatMoney(order.total, order.currency))}</span></div>
           </div>
 
@@ -2060,14 +2188,36 @@ export async function getPublicStorePage(request: Request, response: Response): 
   }
 
   try {
-    const [store, productsResult, rates] = await Promise.all([
+    const [store, productsResult, rates, menu] = await Promise.all([
       publicStoresService.getStoreBySlug(slug),
       publicStoresService.listStoreProducts(slug, { limit: PAGE_PRODUCTS_LIMIT }),
       getExchangeRates(),
+      publicStoresService.getMenu(slug),
     ]);
-    const page = renderStorePage(store, productsResult.items, await loadWebStoreFeatures(store));
-    const storeCurrency = productsResult.items[0]?.currency ?? "GBP";
+    // Dates fill up quickly, so a page with a menu is kept for less time.
+    if (menu) response.setHeader("Cache-Control", MENU_CACHE);
+    const page = renderStorePage(store, productsResult.items, await loadWebStoreFeatures(store), menu);
+    const storeCurrency = productsResult.items[0]?.currency ?? menu?.currency ?? "GBP";
     response.status(200).send(page.replace("</body>", renderRatesInit(rates, storeCurrency) + "</body>"));
+  } catch (error) {
+    const status = (error as { statusCode?: number }).statusCode ?? 500;
+    response.status(status === 404 ? 404 : 500).send(status === 404 ? renderNotFound(slug) : renderError());
+  }
+}
+
+export async function getPublicStoreMealPage(request: Request, response: Response): Promise<void> {
+  const slug = parseSlug(request);
+  response.setHeader("Content-Type", "text/html; charset=utf-8");
+  response.setHeader("Cache-Control", MENU_CACHE);
+  try {
+    const [store, menu, rates] = await Promise.all([publicStoresService.getStoreBySlug(slug), publicStoresService.getMenu(slug), getExchangeRates()]);
+    const meal = menu?.meals.find((entry) => entry.id === String(request.params.mealId ?? ""));
+    if (!menu || !meal) {
+      response.status(404).send(renderNotFound(slug));
+      return;
+    }
+    const page = renderMealPage(store, menu, meal, await loadWebStoreFeatures(store));
+    response.status(200).send(page.replace("</body>", renderRatesInit(rates, menu.currency) + "</body>"));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode ?? 500;
     response.status(status === 404 ? 404 : 500).send(status === 404 ? renderNotFound(slug) : renderError());
@@ -2112,11 +2262,12 @@ export async function getPublicStoreCartPage(request: Request, response: Respons
   response.setHeader("Cache-Control", "no-store");
 
   try {
-    const [store, productsResult] = await Promise.all([
+    const [store, productsResult, menu] = await Promise.all([
       publicStoresService.getStoreBySlug(slug),
       publicStoresService.listStoreProducts(slug, { limit: PAGE_PRODUCTS_LIMIT }),
+      publicStoresService.getMenu(slug),
     ]);
-    const page = renderCartPage(store, productsResult.items);
+    const page = renderCartPage(store, productsResult.items, menu);
     response.status(200).send(page);
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode ?? 500;
@@ -2130,14 +2281,15 @@ export async function getPublicStoreCheckoutPage(request: Request, response: Res
   response.setHeader("Cache-Control", "no-store");
 
   try {
-    const [store, productsResult, rates] = await Promise.all([
+    const [store, productsResult, rates, menu] = await Promise.all([
       publicStoresService.getStoreBySlug(slug),
       publicStoresService.listStoreProducts(slug, { limit: PAGE_PRODUCTS_LIMIT }),
       getExchangeRates(),
+      publicStoresService.getMenu(slug),
     ]);
     const promoParam = typeof request.query.promo === "string" ? request.query.promo : undefined;
-    const page = renderCheckoutPage(store, productsResult.items, request.query.cancelled === "true", promoParam, await loadWebStoreFeatures(store));
-    const storeCurrency = productsResult.items[0]?.currency ?? "GBP";
+    const page = renderCheckoutPage(store, productsResult.items, request.query.cancelled === "true", promoParam, await loadWebStoreFeatures(store), menu);
+    const storeCurrency = productsResult.items[0]?.currency ?? menu?.currency ?? "GBP";
     response.status(200).send(page.replace("</body>", renderRatesInit(rates, storeCurrency) + "</body>"));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode ?? 500;
@@ -2157,13 +2309,13 @@ export async function getPublicStoreConfirmedPage(request: Request, response: Re
   }
 
   try {
-    const [store, order, rates] = await Promise.all([
+    const [store, { paid, orders }, rates] = await Promise.all([
       publicStoresService.getStoreBySlug(slug),
-      publicStoresService.getStoreOrderByCheckoutSession(slug, sessionId),
+      publicStoresService.getStoreOrdersByCheckoutSession(slug, sessionId),
       getExchangeRates(),
     ]);
-    const page = order.paid ? renderConfirmationPage(store, order, await loadWebStoreFeatures(store)) : renderUnpaidPage(store);
-    response.status(200).send(page.replace("</body>", renderRatesInit(rates, order.currency) + "</body>"));
+    const page = paid ? renderConfirmationPage(store, orders, await loadWebStoreFeatures(store)) : renderUnpaidPage(store);
+    response.status(200).send(page.replace("</body>", renderRatesInit(rates, orders[0].currency) + "</body>"));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode ?? 500;
     response.status(status === 404 ? 404 : 500).send(status === 404 ? renderNotFound(slug) : renderError());

@@ -14,7 +14,9 @@ export interface PublicStore {
   city: string | null;
   country: string | null;
   verificationStatus: "PENDING" | "VERIFIED" | "REJECTED";
+  /** Average of approved reviews, or null while there are none. */
   rating: number | null;
+  reviewCount: number;
   totalProducts: number;
   deliveryCountries: string[];
   createdAt: Date;

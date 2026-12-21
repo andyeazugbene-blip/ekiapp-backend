@@ -143,7 +143,11 @@ export async function priceMealBasket(kitchen: Kitchen, lines: MealLineInput[], 
     const covering = areas.filter((area) => area.postcodes.some((code) => coversPostcode(code, postcode, profile.countryCode)));
     if (covering.length === 0) throw gone(`This kitchen doesn't deliver to ${postcode.toUpperCase()}.`, "DELIVERY_AREA_NOT_COVERED");
     const area = covering.find((entry) => group.subtotalInCents >= entry.minOrderInCents);
-    if (!area) throw new AppError("Add a little more to reach the smallest order for delivery.", 409, { minOrderInCents: Math.min(...covering.map((entry) => entry.minOrderInCents)) }, "DELIVERY_MINIMUM");
+    if (!area) {
+      const minOrderInCents = Math.min(...covering.map((entry) => entry.minOrderInCents));
+      const money = (cents: number) => new Intl.NumberFormat(place.rules.dateLocale, { style: "currency", currency: vendor.currency.toUpperCase() }).format(cents / 100);
+      throw new AppError(`Add ${money(minOrderInCents - group.subtotalInCents)} more for delivery. The smallest order is ${money(minOrderInCents)}.`, 409, { minOrderInCents }, "DELIVERY_MINIMUM");
+    }
     group.deliveryFeeInCents = area.feeInCents;
   }
   await assertRoom(prisma, kitchen, result, now);
@@ -272,6 +276,7 @@ export async function publicMenu(kitchen: Kitchen, now = new Date()) {
       const choices = readChoices(row);
       return {
         id: row.productId,
+        createdAt: row.createdAt,
         title: row.product.title,
         description: row.product.description,
         images: row.product.images,

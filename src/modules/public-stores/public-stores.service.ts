@@ -776,6 +776,12 @@ async function resumeCheckoutAttempt(attemptKey: string, vendorId: string, publi
   throw attemptClosed();
 }
 
+/** Only approved reviews count, and a store without any shows no rating. */
+function reviewSummary(row: { _avg: { rating: number | null }; _count: number } | undefined): Pick<PublicStore, "rating" | "reviewCount"> {
+  const average = row?._avg.rating ?? null;
+  return { rating: average === null ? null : Math.round(average * 10) / 10, reviewCount: row?._count ?? 0 };
+}
+
 export const publicStoresService = {
   async listPublicStores(limit = 48): Promise<PublicStore[]> {
     // Demo stores stay off the public directory.
@@ -800,6 +806,7 @@ export const publicStoresService = {
       },
     });
 
+    const reviews = new Map((await prisma.review.groupBy({ by: ["vendorId"], where: { status: "APPROVED", vendorId: { in: vendors.map((vendor) => vendor.id) } }, _avg: { rating: true }, _count: true })).map((row) => [row.vendorId, row]));
     const stores = await Promise.all(
       vendors.map(async (vendor) => {
         const [totalProducts, deliveryZones] = await Promise.all([
@@ -824,7 +831,7 @@ export const publicStoresService = {
           city: vendor.city,
           country: vendor.country,
           verificationStatus: vendor.verificationStatus,
-          rating: null,
+          ...reviewSummary(reviews.get(vendor.id)),
           totalProducts,
           deliveryCountries: deliveryZones
             .map((zone) => zone.country)
@@ -860,7 +867,8 @@ export const publicStoresService = {
       throw new AppError("Store not found", 404);
     }
 
-    const [totalProducts, deliveryZones] = await Promise.all([
+    const [reviews, totalProducts, deliveryZones] = await Promise.all([
+      prisma.review.aggregate({ where: { vendorId: vendor.id, status: "APPROVED" }, _avg: { rating: true }, _count: true }),
       prisma.product.count({
         where: { vendorId: vendor.id, isActive: true },
       }),
@@ -886,7 +894,7 @@ export const publicStoresService = {
       city: vendor.city,
       country: vendor.country,
       verificationStatus: vendor.verificationStatus,
-      rating: null,
+      ...reviewSummary(reviews),
       totalProducts,
       deliveryCountries,
       createdAt: vendor.createdAt,
@@ -1450,15 +1458,19 @@ export const publicStoresService = {
     return { store, order: await findTrackedOrderByNumber(record, found.orderNumber), ended };
   },
 
-  async getStoreOrderByCheckoutSession(slug: string, sessionId: string): Promise<PublicStoreTrackedOrder & { paid: boolean; trackPath: string }> {
+  /** Every order paid for on one payment page. A basket with two cooking days makes two orders. */
+  async getStoreOrdersByCheckoutSession(slug: string, sessionId: string): Promise<{ paid: boolean; orders: (PublicStoreTrackedOrder & { trackPath: string })[] }> {
     const vendor = await findVendorBySlug(slug);
     const session = await stripe.checkout.sessions.retrieve(sessionId);
     const orderNumber = session.metadata?.orderNumber;
     if (!orderNumber) {
       throw new AppError("Order not found", 404);
     }
-    const order = await findTrackedOrderByNumber(vendor, orderNumber);
-    return { ...order, paid: session.payment_status === "paid", trackPath: orderTrackPath(order.id) };
+    const first = await findTrackedOrderByNumber(vendor, orderNumber);
+    const row = await prisma.order.findUnique({ where: { id: first.id }, select: { checkoutId: true } });
+    const rest = row?.checkoutId ? await prisma.order.findMany({ where: { checkoutId: row.checkoutId, vendorId: vendor.id, id: { not: first.id } }, select: { orderNumber: true }, orderBy: [{ fulfilOn: "asc" }, { fulfilFrom: "asc" }] }) : [];
+    const orders = [first, ...await Promise.all(rest.map((order) => findTrackedOrderByNumber(vendor, order.orderNumber)))];
+    return { paid: session.payment_status === "paid", orders: orders.map((order) => ({ ...order, trackPath: orderTrackPath(order.id) })) };
   },
 
   async recordEvent(slug: string, input: TrackPublicStoreEventInput, viewerId?: string): Promise<PublicStoreAnalyticsSummary> {

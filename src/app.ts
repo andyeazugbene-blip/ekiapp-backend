@@ -44,6 +44,7 @@ import {
   getPublicStoreCartPage,
   getPublicStoreConfirmedPage,
   getPublicStoreDirectoryPage,
+  getPublicStoreMealPage,
   getPublicStorePage,
   getPublicStoreProductPage,
   getPrivateTrackPage,
@@ -227,6 +228,9 @@ app.get("/store", (req, res, next) => {
 });
 app.get("/store/:slug/product/:productId", (req, res, next) => {
   Promise.resolve(getPublicStoreProductPage(req, res)).catch(next);
+});
+app.get("/store/:slug/meal/:mealId", (req, res, next) => {
+  Promise.resolve(getPublicStoreMealPage(req, res)).catch(next);
 });
 app.get("/store/:slug/checkout", (req, res, next) => {
   Promise.resolve(getPublicStoreCheckoutPage(req, res)).catch(next);

@@ -14,6 +14,9 @@ vi.mock("../lib/prisma", () => {
       deliveryZone: {
         findMany: vi.fn(),
       },
+      review: {
+        aggregate: vi.fn(async () => ({ _avg: { rating: null }, _count: 0 })),
+      },
     },
   };
 });
@@ -66,6 +69,7 @@ describe("publicStoresService.getStoreBySlug", () => {
       country: "IT",
       verificationStatus: "VERIFIED",
       rating: null,
+      reviewCount: 0,
       totalProducts: 7,
       deliveryCountries: ["IT", "FR"],
       createdAt: new Date("2026-05-01T00:00:00Z"),

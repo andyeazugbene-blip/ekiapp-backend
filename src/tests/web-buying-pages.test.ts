@@ -16,7 +16,7 @@ import { signId } from "../shared/utils/signed-id";
 
 const store = {
   vendorId: "v1", storeName: "Mama <Chi>", storeSlug: "mama-chi", shareUrl: "https://culinarytales.app/store/mama-chi", description: "Garri & \"egusi\"",
-  avatar: null, coverImage: "https://cdn.example/cover.jpg", city: "Leeds", country: "GB", verificationStatus: "PENDING", rating: null,
+  avatar: null, coverImage: "https://cdn.example/cover.jpg", city: "Leeds", country: "GB", verificationStatus: "PENDING", rating: null, reviewCount: 0,
   totalProducts: 1, deliveryCountries: ["GB"], createdAt: new Date("2026-05-01"),
 } as never;
 const product = {
@@ -37,6 +37,7 @@ beforeEach(() => {
   vi.spyOn(publicStoresService, "getStoreBySlug").mockResolvedValue(store);
   vi.spyOn(publicStoresService, "listStoreProducts").mockResolvedValue({ items: [product], nextCursor: null } as never);
   vi.spyOn(publicStoresService, "getStoreProductById").mockResolvedValue(product);
+  vi.spyOn(publicStoresService, "getMenu").mockResolvedValue(null);
   vi.spyOn(publicStoresService, "recordEvent").mockResolvedValue(undefined as never);
 });
 
@@ -112,14 +113,14 @@ describe("order tracking", () => {
 
 describe("after payment", () => {
   it("a paid order gets its private tracking link", async () => {
-    vi.spyOn(publicStoresService, "getStoreOrderByCheckoutSession").mockResolvedValue({ ...(order as object), paid: true, trackPath: orderTrackPath("order-1") } as never);
+    vi.spyOn(publicStoresService, "getStoreOrdersByCheckoutSession").mockResolvedValue({ paid: true, orders: [{ ...(order as object), trackPath: orderTrackPath("order-1") }] } as never);
     const { text } = await request(app).get("/store/mama-chi/confirmed?session_id=cs_1").expect(200);
     expect(text).toContain(orderTrackPath("order-1"));
     expect(text).not.toMatch(/\$5/);
   });
 
   it("an unpaid one is never called confirmed", async () => {
-    vi.spyOn(publicStoresService, "getStoreOrderByCheckoutSession").mockResolvedValue({ ...(order as object), paid: false, trackPath: "/track/x" } as never);
+    vi.spyOn(publicStoresService, "getStoreOrdersByCheckoutSession").mockResolvedValue({ paid: false, orders: [{ ...(order as object), trackPath: "/track/x" }] } as never);
     const { text } = await request(app).get("/store/mama-chi/confirmed?session_id=cs_1").expect(200);
     expect(text).not.toContain("Order confirmed");
     expect(text).not.toContain("/track/x");
@@ -135,6 +136,7 @@ describe("files for search engines and app links", () => {
 
   it("the sitemap leaves out demo and suspended stores", async () => {
     const find = vi.spyOn(prisma.product, "findMany").mockResolvedValue([] as never);
+    vi.spyOn(prisma.meal, "findMany").mockResolvedValue([] as never);
     await request(app).get("/sitemap.xml").expect(200).expect("content-type", /xml/);
     expect(find.mock.calls[0][0]).toMatchObject({ where: { isActive: true, vendor: { isTest: false, isSuspended: false } } });
   });
