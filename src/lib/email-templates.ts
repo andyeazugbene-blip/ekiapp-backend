@@ -70,6 +70,19 @@ export const emailTemplates = {
   },
 
   /** Something changed on a buyer's order. Everything here can hold a seller's own words, so all of it is escaped. */
+  /** A plain note to a seller about their own store, with no link to follow. */
+  sellerNotice(params: { title: string; body: string; storeName: string }): { subject: string; html: string } {
+    return {
+      subject: params.title.replace(/[\r\n]+/g, " "),
+      html: baseLayout(`
+        <h2 style="color: #111827; margin: 0 0 16px;">${escapeHtml(params.title)}</h2>
+        <p style="color: #374151; white-space: pre-wrap;">${escapeHtml(params.body)}</p>
+        <p style="color: #374151;">Open the Eki app and go to Membership to see the details.</p>
+        <p style="font-size: 12px; color: #6b7280;">About your store ${escapeHtml(params.storeName)} on Eki.</p>
+      `),
+    };
+  },
+
   orderUpdate(params: { title: string; body: string; orderNumber: string; storeName: string; url: string; button: string; what?: "Order" | "Booking" }): { subject: string; html: string } {
     return {
       subject: `${params.title} (${params.orderNumber})`.replace(/[\r\n]+/g, " "),

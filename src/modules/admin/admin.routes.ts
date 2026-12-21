@@ -118,6 +118,7 @@ import { campaignOperationsService } from "../community-buy/campaign-operations.
 import { firstSaleCampaignService } from "../growth/first-sale-campaign.service";
 import { vendorReferralsService } from "../growth/vendor-referrals.service";
 import { requireAuditReason } from "../../shared/utils/audit";
+import { membershipTrialService } from "../subscriptions/membership-trial.service";
 import {
   createDeliveryZone,
   deleteDeliveryZone,
@@ -367,6 +368,13 @@ adminRouter.get("/analytics/overview", asyncHandler(requireAdminPermission("anal
 adminRouter.get("/analytics/growth", asyncHandler(requireAdminPermission("analytics.read")), asyncHandler(getAnalyticsGrowth));
 adminRouter.get("/analytics/buyers", asyncHandler(requireAdminPermission("analytics.read")), asyncHandler(getAnalyticsBuyers));
 adminRouter.get("/analytics/vendors", asyncHandler(requireAdminPermission("analytics.read")), asyncHandler(getAnalyticsVendors));
+adminRouter.get("/vendors/:id/membership", asyncHandler(requireAdminPermission("subscriptions.read")), asyncHandler(async (request, response) => {
+  response.json(await membershipTrialService.adminView(String(request.params.id)));
+}));
+adminRouter.post("/vendors/:id/membership/trial", asyncHandler(requireAdminPermission("subscriptions.mutate")), asyncHandler(require2fa), asyncHandler(async (request, response) => {
+  const adminId = requireAdminUserId(request);
+  response.json(await membershipTrialService.adminExtend(String(request.params.id), request.body?.days, requireAuditReason(request.body?.reason), adminId, request));
+}));
 adminRouter.get("/growth/referral-credits", asyncHandler(requireAdminPermission("subscriptions.read")), asyncHandler(async (_request, response) => {
   response.json(await vendorReferralsService.listForAdmin());
 }));

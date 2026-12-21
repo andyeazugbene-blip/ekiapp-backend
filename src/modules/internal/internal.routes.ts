@@ -4,6 +4,7 @@ import { kitchenChangesService } from "../home-cook/kitchen-changes.service";
 import { bookingsService } from "../home-cook/bookings.service";
 import { decideCookingDays } from "../home-cook/cooking-day-minimum";
 import { experiencesService } from "../home-cook/experiences.service";
+import { membershipTrialService } from "../subscriptions/membership-trial.service";
 import { Router, type Request, type Response } from "express";
 
 import { logger } from "../../lib/logger";
@@ -455,6 +456,7 @@ const jobs: [string, string, () => Promise<Record<string, unknown>>][] = [
   ["home-cook-changes", "Home Cook: unanswered new dates and unfinished refunds", () => kitchenChangesService.sweep()],
   ["home-cook-bookings", "Home Cook: requests running out, balance reminders, booking refunds", () => bookingsService.sweep()],
   ["home-cook-events", "Home Cook: event minimums and finished events", () => experiencesService.sweep()],
+  ["membership-trials", "Membership: card-free trial reminders and trial end", () => membershipTrialService.sweep()],
   ["home-cook-handover", "Home Cook: pay handed-over orders", () => handoverService.settle()],
   ["escrow-sweep", "escrow timeout/auto-release sweep", runEscrowSweep],
   ["escrow-balance-check", "escrow balance check", runEscrowBalanceCheck],

@@ -4,6 +4,7 @@ import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
 import { decideCookingDays } from "./cooking-day-minimum";
 import { localDay } from "./home-cook-eligibility";
+import { membershipTrialService } from "../subscriptions/membership-trial.service";
 import { requireKitchen } from "./home-cook-setup.service";
 import { asList, asObject, clockText, dayText, oneOf, optionalText, optionalWholeNumber, requiredText, type Input } from "./input";
 import { dateToDay, dayToDate, emptyUse, left, momentOf, parseWindows } from "./kitchen-calendar";
@@ -150,7 +151,9 @@ export const cookingDaysService = {
     if (status === "DRAFT" && (await prisma.order.count({ where: { cookingDayId: id } })) > 0) {
       throw new AppError("People have ordered for this day. Stop new orders instead.", 409, undefined, "COOKING_DAY_HAS_ORDERS");
     }
-    await prisma.cookingDay.update({ where: { id }, data: { status, ...(status === "OPEN" && !day.publishedAt ? { publishedAt: new Date() } : {}) } });
+    // A first publish without a membership or trial uses one of the free monthly cooking days.
+    const freeDrop = status === "OPEN" && !day.publishedAt ? await membershipTrialService.claimCookingDrop(vendor.id) : false;
+    await prisma.cookingDay.update({ where: { id }, data: { status, ...(status === "OPEN" && !day.publishedAt ? { publishedAt: new Date(), freeDrop } : {}) } });
     return this.get(userId, id);
   },
 

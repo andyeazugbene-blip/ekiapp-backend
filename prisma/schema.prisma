@@ -401,6 +401,7 @@ model Vendor {
   sellerPermissions               SellerPermission[]
   sellingCategories               VendorSellingCategory[]
   homeCookProfile                 HomeCookProfile?
+  membershipTrial                 MembershipTrial?
   kitchenSchedule                 KitchenSchedule?
   kitchenDeliveryAreas            KitchenDeliveryArea[]
   kitchenDateRules                KitchenDateRule[]
@@ -545,6 +546,9 @@ model Product {
   adminUnpublishedAt        DateTime?
   adminUnpublishedReason    String?
   adminUnpublishedById      String?
+  // Set when a free trial ended and this listing went over the free allowance.
+  // Only these come back with "Restore", never ones the seller paused.
+  membershipPausedAt        DateTime?
   vendor                    Vendor                     @relation(fields: [vendorId], references: [id], onDelete: Restrict)
   orderItems                OrderItem[]
   inventoryCounts           ProductInventoryCount[]
@@ -5018,6 +5022,29 @@ model VendorSellingCategory {
 }
 
 // Where and how a cook works. The address is private: it never goes into a public response.
+/// The card-free membership trial. One per business, ever.
+model MembershipTrial {
+  id            String    @id @default(cuid())
+  vendorId      String    @unique
+  startedAt     DateTime
+  endsAt        DateTime
+  /// SELF when the seller started it, ADMIN when Eki gave or extended it.
+  source        String    @default("SELF")
+  extendedDays  Int       @default(0)
+  /// Listings the seller chose to keep live when the trial ends.
+  keepIds       String[]  @default([])
+  keepChosenAt  DateTime?
+  reminder7At   DateTime?
+  reminder1At   DateTime?
+  endedAt       DateTime?
+  pausedCount   Int       @default(0)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  vendor        Vendor    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@index([endedAt, endsAt])
+}
+
 model HomeCookProfile {
   id                  String           @id @default(cuid())
   vendorId            String           @unique
@@ -5221,6 +5248,8 @@ model CookingDay {
   collection  Boolean          @default(true)
   delivery    Boolean          @default(false)
   publishedAt DateTime?
+  /// Published while the seller had no membership or trial; counts toward the free monthly cooking days.
+  freeDrop    Boolean          @default(false)
   // Cooks only if this many portions are paid by orderBy; otherwise everyone gets their money back.
   minPortions Int?
   decidedAt   DateTime?
