@@ -1,7 +1,7 @@
 import { Router } from "express";
 
 import { optionalAuthenticate } from "../../middlewares/authenticate";
-import { emailCodeRateLimiter } from "../../middlewares/rate-limit";
+import { emailCodeRateLimiter, paymentsRateLimiter } from "../../middlewares/rate-limit";
 import { asyncHandler } from "../../shared/utils/async-handler";
 import {
   confirmWebStoreFollow,
@@ -18,7 +18,14 @@ import {
   quotePublicMeals,
   verifyPublicStoreOrderLookup,
   verifyGlobalPublicStoreOrderLookup,
+  postOrderAction,
 } from "./public-stores.controller";
+import { postPay } from "./pay-page";
+
+/** Private links: whoever holds the signed token may act on that one order or payment. Mounted at /api/public. */
+export const privateLinksRouter = Router();
+privateLinksRouter.post("/orders/:token/actions", paymentsRateLimiter, asyncHandler(postOrderAction));
+privateLinksRouter.post("/pay/:token", paymentsRateLimiter, optionalAuthenticate, asyncHandler(postPay));
 
 /**
  * Public storefront router — no authentication required.

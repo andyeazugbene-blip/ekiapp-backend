@@ -1585,7 +1585,7 @@ class StripeWebhookService {
         try {
           const orderForEmail = await prisma.order.findUnique({
             where: { id: order.id },
-            select: { orderNumber: true, totalAmount: true, currency: true, vendorId: true, status: true, fulfilment: true, fulfilOn: true, fulfilFrom: true, fulfilTo: true, deliveryAddress: true, checkout: { select: { metadata: true } }, _count: { select: { items: true } } },
+            select: { orderNumber: true, totalAmount: true, currency: true, vendorId: true, status: true, fulfilment: true, fulfilOn: true, fulfilFrom: true, fulfilTo: true, id: true, buyerArrivedAt: true, missedAt: true, earningsDueAt: true, deliveryAddress: true, checkout: { select: { metadata: true } }, _count: { select: { items: true } } },
           });
           const placedOnWeb = (orderForEmail?.checkout?.metadata as { source?: unknown } | null | undefined)?.source === "public_store";
 

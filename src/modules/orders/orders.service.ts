@@ -10,7 +10,9 @@ import { releaseVendorEarnings } from "../../shared/utils/wallet-release";
 import { notificationsService } from "../notifications/notifications.service";
 import { communicationService } from "../communications/communication.service";
 import { executeOrderRefund } from "../admin/admin-refunds.controller";
-import { handoverOf } from "../home-cook/meal-handover";
+import { buyerHandoverOf, handoverOf } from "../home-cook/meal-handover";
+import { handoverService } from "../home-cook/handover.service";
+import { openChangeFor } from "../home-cook/kitchen-changes.service";
 import type { ListBuyerOrdersQuery, ListVendorOrdersQuery } from "./orders.types";
 import { VENDOR_STATUS_TRANSITIONS, BUYER_STATUS_TRANSITIONS } from "./orders.types";
 
@@ -121,7 +123,7 @@ export const ordersService = {
       throw new AppError("Forbidden", 403);
     }
 
-    return Object.assign(order, { handover: await handoverOf(order) });
+    return Object.assign(order, { handover: await buyerHandoverOf(order), dateChange: await openChangeFor(order) });
   },
 
   async listVendorOrders(
@@ -251,6 +253,15 @@ export const ordersService = {
         `Cannot transition from ${order.status} to ${newStatus}`,
         400,
       );
+    }
+
+    // Food changes hands in person: the buyer's code closes the order, and only then is the cook paid.
+    if (order.fulfilment && newStatus === "DISPATCHED") {
+      await handoverService.markReady(userId, orderId);
+      return prisma.order.findUniqueOrThrow({ where: { id: orderId }, include: orderInclude });
+    }
+    if (order.fulfilment && ["IN_TRANSIT", "DELIVERED", "COMPLETED"].includes(newStatus)) {
+      throw new AppError("Enter the buyer's code to finish this order. Update the app if you don't see where.", 409, undefined, "CODE_NEEDED");
     }
 
     let updated: Order;

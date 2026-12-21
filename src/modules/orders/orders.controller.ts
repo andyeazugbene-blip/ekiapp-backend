@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 
 import { AppError } from "../../shared/errors/app-error";
+import { buyerOrderAction } from "../home-cook/buyer-order-actions";
 import { ordersService } from "./orders.service";
 import {
   validateListBuyerOrdersQuery,
@@ -62,6 +63,12 @@ export async function updateVendorOrderStatus(request: Request, response: Respon
 export async function completeBuyerOrder(request: Request, response: Response): Promise<void> {
   const order = await ordersService.completeBuyerOrder(requireUserId(request), requireIdParam(request));
   response.status(200).json({ order });
+}
+
+export async function postBuyerOrderAction(request: Request, response: Response): Promise<void> {
+  const id = requireIdParam(request);
+  await ordersService.getBuyerOrder(requireUserId(request), id);
+  response.status(200).json(await buyerOrderAction(id, (request.body ?? {}) as Record<string, unknown>));
 }
 
 export async function cancelBuyerOrder(request: Request, response: Response): Promise<void> {

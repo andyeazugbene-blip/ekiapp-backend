@@ -1,6 +1,7 @@
 import type { OrderStatus, Prisma } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
+import type { PricedMealLine } from "./meal-basket.service";
 import { asDateRule, readWindows } from "./kitchen-schedule-rows";
 import { dateToDay, dayToDate, emptyUse, type DateRule, type DayUse, type ScheduleInput } from "./kitchen-calendar";
 
@@ -8,6 +9,15 @@ type Client = Prisma.TransactionClient | typeof prisma;
 
 /** An order in any other state holds its place, including one still being paid. */
 export const RELEASED: OrderStatus[] = ["CANCELLED", "FAILED", "REFUNDED"];
+
+/**
+ * Orders the cook added that still hold a place. An unanswered payment link
+ * lets go when it expires; once it is opened, the Eki order holds the place.
+ */
+export function openManual(now: Date): Prisma.KitchenManualOrderWhereInput {
+  return { cancelledAt: null, OR: [{ payment: { not: "LINK" } }, { orderId: null, linkExpiresAt: { gt: now } }] };
+}
+export const readLines = (value: Prisma.JsonValue): PricedMealLine[] => value as unknown as PricedMealLine[];
 
 /**
  * What is already taken on each day, counted from the orders themselves. A
@@ -19,8 +29,13 @@ export async function loadUse(client: Client, vendorId: string, from: string, to
     where: { vendorId, fulfilOn: { gte: dayToDate(from), lte: dayToDate(to) }, status: { notIn: RELEASED } },
     select: { fulfilOn: true, fulfilFrom: true, cookingDayId: true, items: { select: { productId: true, portions: true } } },
   });
+  const manual = await client.kitchenManualOrder.findMany({
+    where: { vendorId, date: { gte: dayToDate(from), lte: dayToDate(to) }, ...openManual(new Date()) },
+    select: { date: true, fromTime: true, cookingDayId: true, lines: true },
+  });
   const byDay = new Map<string, DayUse>();
-  for (const order of orders) {
+  const taken = [...orders, ...manual.map((row) => ({ fulfilOn: row.date, fulfilFrom: row.fromTime, cookingDayId: row.cookingDayId, items: readLines(row.lines) }))];
+  for (const order of taken) {
     if (!order.fulfilOn) continue;
     const day = dateToDay(order.fulfilOn);
     const use = byDay.get(day) ?? emptyUse();

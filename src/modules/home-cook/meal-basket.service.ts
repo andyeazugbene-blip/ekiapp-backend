@@ -1,4 +1,4 @@
-import type { HomeCookMethod, OrderFulfilment, Prisma } from "@prisma/client";
+import type { HomeCookMethod, Meal, OrderFulfilment, Prisma } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
@@ -70,6 +70,31 @@ export interface MealGroup {
   deliveryFeeInCents: number;
 }
 
+type PricedMeal = Pick<Meal, "productId" | "sizes" | "groups" | "allergens" | "mayContain" | "ingredients" | "prepacked" | "storage" | "useBy" | "version"> & { product: { title: string } };
+
+export function priceMealLine(meal: PricedMeal, method: HomeCookMethod, allergenList: string, line: Pick<MealLineInput, "sizeId" | "optionIds" | "quantity" | "note">): PricedMealLine {
+  const { title } = meal.product;
+  const priced = priceSelection(title, readChoices(meal), line);
+  const allergens = [...new Set([...meal.allergens, ...priced.optionAllergens])];
+  const stock = method === "READY_MADE";
+  return {
+    productId: meal.productId,
+    title,
+    quantity: line.quantity,
+    unitInCents: priced.unitInCents,
+    totalInCents: priced.unitInCents * line.quantity,
+    portions: stock ? 0 : priced.portions * line.quantity,
+    stock,
+    note: line.note,
+    snapshot: {
+      method, size: priced.size, choices: priced.choices, allergens,
+      mayContain: meal.mayContain.filter((entry) => !allergens.includes(entry)),
+      allergenList, ingredients: meal.ingredients, prepacked: meal.prepacked,
+      storage: meal.storage, useBy: meal.useBy ? dateToDay(meal.useBy) : null, version: meal.version,
+    },
+  };
+}
+
 const gone = (message: string, code = "MEAL_UNAVAILABLE") => new AppError(message, 409, undefined, code);
 const niceDay = (day: string, locale: string) => new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(dayToDate(day));
 
@@ -102,25 +127,7 @@ export async function priceMealBasket(kitchen: Kitchen, lines: MealLineInput[], 
     if (!window) throw gone(`Choose another time for ${title}.`, "MEAL_TIME_UNAVAILABLE");
     if (line.date < today) throw gone(`Choose a new date for ${title}.`, "MEAL_TIME_UNAVAILABLE");
 
-    const choices = readChoices(meal);
-    const priced = priceSelection(title, choices, line);
-    const allergens = [...new Set([...meal.allergens, ...priced.optionAllergens])];
-    const priceLine: PricedMealLine = {
-      productId: meal.productId,
-      title,
-      quantity: line.quantity,
-      unitInCents: priced.unitInCents,
-      totalInCents: priced.unitInCents * line.quantity,
-      portions: method === "READY_MADE" ? 0 : priced.portions * line.quantity,
-      stock: method === "READY_MADE",
-      note: line.note,
-      snapshot: {
-        method, size: priced.size, choices: priced.choices, allergens,
-        mayContain: meal.mayContain.filter((entry) => !allergens.includes(entry)),
-        allergenList: place.rules.allergenList, ingredients: meal.ingredients, prepacked: meal.prepacked,
-        storage: meal.storage, useBy: meal.useBy ? dateToDay(meal.useBy) : null, version: meal.version,
-      },
-    };
+    const priceLine = priceMealLine(meal, method, place.rules.allergenList, line);
     const key = [day?.id ?? "", line.date, line.from, line.fulfilment].join("|");
     const group: MealGroup = groups.get(key) ?? { key, method, cookingDayId: day?.id ?? null, cookingDayName: day?.name ?? null, date: line.date, from: window.from, to: window.to, fulfilment: line.fulfilment, lines: [], subtotalInCents: 0, deliveryFeeInCents: 0 };
     // Ready-made food picked up with cooked-to-order food follows the cooking.
@@ -211,7 +218,11 @@ export async function assertRoom(client: Client, kitchen: Kitchen, groups: MealG
 /** Inside the saving transaction: check room once more and take ready-made stock. */
 export async function reserveMeals(tx: Prisma.TransactionClient, kitchen: Kitchen, groups: MealGroup[]): Promise<void> {
   await assertRoom(tx, kitchen, groups);
-  for (const line of groups.flatMap((group) => group.lines)) {
+  await takeReadyMade(tx, groups.flatMap((group) => group.lines));
+}
+
+export async function takeReadyMade(tx: Prisma.TransactionClient, lines: PricedMealLine[]): Promise<void> {
+  for (const line of lines) {
     if (!line.stock) continue;
     const taken = await tx.product.updateMany({ where: { id: line.productId, stock: { gte: line.quantity } }, data: { stock: { decrement: line.quantity }, stockVersion: { increment: 1 } } });
     if (taken.count !== 1) throw gone(`There isn't enough ${line.title} left.`, "NOT_ENOUGH_LEFT");

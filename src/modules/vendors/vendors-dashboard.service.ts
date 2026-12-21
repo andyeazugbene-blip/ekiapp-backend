@@ -292,6 +292,8 @@ export const vendorDashboardService = {
         status: { in: ["DISPATCHED", "IN_TRANSIT", "DELIVERED", "COMPLETED", "AUTO_RELEASED"] },
         payment: { status: "SUCCEEDED" },
         walletTransactions: { none: { type: "PENDING_TO_AVAILABLE" } },
+        // Food orders pay out once handed over, not when they are marked ready.
+        OR: [{ fulfilment: null }, { earningsDueAt: { lte: new Date() } }],
       },
       select: { id: true },
     });

@@ -8,9 +8,14 @@ import { AppError } from "../../shared/errors/app-error";
 import { asyncHandler } from "../../shared/utils/async-handler";
 import { requireAuditReason } from "../../shared/utils/audit";
 import { cookingDaysService } from "./cooking-days.service";
+import { foodIncidentsService } from "./food-incidents.service";
+import { handoverService } from "./handover.service";
 import { homeCookReviewService } from "./home-cook-review.service";
 import { homeCookSetupService } from "./home-cook-setup.service";
+import { kitchenChangesService } from "./kitchen-changes.service";
+import { kitchenPrepService } from "./kitchen-prep.service";
 import { kitchenScheduleService } from "./kitchen-schedule.service";
+import { manualOrdersService } from "./manual-orders.service";
 import { marketFoodRulesService } from "./market-food-rules.service";
 import { mealsService } from "./meals.service";
 
@@ -111,6 +116,52 @@ homeCookRouter.delete("/me/cooking-days/:id", asyncHandler(async (request, respo
   response.status(204).end();
 }));
 
+homeCookRouter.post("/me/orders/:id/ready", asyncHandler(async (request, response) => {
+  response.json(await handoverService.markReady(userId(request), String(request.params.id)));
+}));
+homeCookRouter.post("/me/orders/:id/hand-over", asyncHandler(async (request, response) => {
+  response.json(await handoverService.confirm(userId(request), String(request.params.id), body(request)));
+}));
+homeCookRouter.post("/me/orders/:id/missed", asyncHandler(async (request, response) => {
+  response.json(await handoverService.markMissed(userId(request), String(request.params.id)));
+}));
+
+homeCookRouter.get("/me/prep", asyncHandler(async (request, response) => {
+  response.json(await kitchenPrepService.prep(userId(request), request.query.date));
+}));
+homeCookRouter.put("/me/meals/:id/batch", asyncHandler(async (request, response) => {
+  response.json(await kitchenPrepService.saveBatch(userId(request), String(request.params.id), body(request)));
+}));
+
+homeCookRouter.get("/me/outside-orders", asyncHandler(async (request, response) => {
+  response.json(await manualOrdersService.list(userId(request)));
+}));
+homeCookRouter.post("/me/outside-orders", asyncHandler(async (request, response) => {
+  response.status(201).json(await manualOrdersService.create(userId(request), body(request)));
+}));
+homeCookRouter.get("/me/outside-orders/:id", asyncHandler(async (request, response) => {
+  response.json(await manualOrdersService.get(userId(request), String(request.params.id)));
+}));
+homeCookRouter.post("/me/outside-orders/:id/actions", asyncHandler(async (request, response) => {
+  response.json(await manualOrdersService.update(userId(request), String(request.params.id), body(request)));
+}));
+
+homeCookRouter.get("/me/changes/preview", asyncHandler(async (request, response) => {
+  response.json(await kitchenChangesService.preview(userId(request), request.query));
+}));
+homeCookRouter.get("/me/changes", asyncHandler(async (request, response) => {
+  response.json(await kitchenChangesService.list(userId(request)));
+}));
+homeCookRouter.post("/me/changes", asyncHandler(async (request, response) => {
+  response.status(201).json(await kitchenChangesService.apply(userId(request), body(request)));
+}));
+homeCookRouter.get("/me/changes/:id", asyncHandler(async (request, response) => {
+  response.json(await kitchenChangesService.get(userId(request), String(request.params.id)));
+}));
+homeCookRouter.post("/me/food-reports", asyncHandler(async (request, response) => {
+  response.status(201).json(await foodIncidentsService.report(userId(request), body(request)));
+}));
+
 /** Mounted inside the admin router, which already checks the caller is an admin. */
 export const adminHomeCookRouter = Router();
 const canRead = asyncHandler(requireAdminPermission("verification.read"));
@@ -130,6 +181,16 @@ adminHomeCookRouter.post("/kitchens/:vendorId/checks/:key", canReview, asyncHand
 }));
 adminHomeCookRouter.post("/kitchens/:vendorId/decision", canReview, asyncHandler(async (request, response) => {
   response.json(await homeCookReviewService.decide(String(request.params.vendorId), body(request), userId(request), request));
+}));
+
+adminHomeCookRouter.get("/food-reports", canRead, asyncHandler(async (request, response) => {
+  response.json(await foodIncidentsService.adminList(request.query));
+}));
+adminHomeCookRouter.get("/food-reports/:id", canRead, asyncHandler(async (request, response) => {
+  response.json(await foodIncidentsService.adminDetail(String(request.params.id)));
+}));
+adminHomeCookRouter.post("/food-reports/:id/actions", canReview, asyncHandler(async (request, response) => {
+  response.json(await foodIncidentsService.adminAct(String(request.params.id), body(request), userId(request), request));
 }));
 
 adminHomeCookRouter.get("/food-rules", canReadRules, asyncHandler(async (_request, response) => {

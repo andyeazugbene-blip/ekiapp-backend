@@ -14,6 +14,12 @@ export function signId(purpose: string, id: string): string {
   return `${Buffer.from(id, "utf8").toString("base64url")}.${signature(purpose, id)}`;
 }
 
+/** A short number made from a record's id. It is the same every time, so nothing has to be stored or sent twice. */
+export function shortCode(purpose: string, id: string): string {
+  const digest = crypto.createHmac("sha256", env.jwtSecret).update(`${purpose}:${id}`).digest();
+  return String(digest.readUInt32BE(0) % 10_000).padStart(4, "0");
+}
+
 export function readSignedId(purpose: string, token: string): string | null {
   const [idPart, sig, extra] = (token ?? "").split(".");
   if (!idPart || !sig || extra !== undefined) return null;

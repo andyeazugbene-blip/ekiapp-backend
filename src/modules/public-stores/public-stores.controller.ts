@@ -1,5 +1,7 @@
 import type { Request, Response } from "express";
 
+import { buyerOrderAction } from "../home-cook/buyer-order-actions";
+import { readOrderTrackToken } from "./order-track-link";
 import { AppError } from "../../shared/errors/app-error";
 import type { PublicStoreEventType, TrackPublicStoreEventInput } from "./public-stores.types";
 import { parseMealLines } from "../home-cook/meal-basket.service";
@@ -276,4 +278,10 @@ export async function confirmWebStoreFollow(request: Request, response: Response
 export async function removeWebStoreFollow(request: Request, response: Response): Promise<void> {
   const token = typeof request.body?.token === "string" ? request.body.token : "";
   response.status(200).json(await followsService.unfollowByToken(token));
+}
+
+export async function postOrderAction(request: Request, response: Response): Promise<void> {
+  const orderId = readOrderTrackToken(String(request.params.token ?? ""));
+  if (!orderId) throw new AppError("Order not found", 404);
+  response.status(200).json(await buyerOrderAction(orderId, (request.body ?? {}) as Record<string, unknown>));
 }

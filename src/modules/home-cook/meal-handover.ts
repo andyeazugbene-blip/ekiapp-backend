@@ -1,6 +1,8 @@
-import type { Order } from "@prisma/client";
+import type { Order, OrderStatus } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
+import { shortCode } from "../../shared/utils/signed-id";
+import { localDay } from "./home-cook-eligibility";
 import { RELEASED } from "./kitchen-use";
 import { dateToDay } from "./kitchen-calendar";
 import { marketFoodRulesService } from "./market-food-rules.service";
@@ -14,9 +16,27 @@ export interface Handover {
   when: string;
   address: string | null;
   note: string | null;
+  /** The cook has it ready, or is on the way with it. */
+  ready: boolean;
+  done: boolean;
+  arrivedAt: Date | null;
+  missedAt: Date | null;
+  /** When the cook is paid, once it is handed over. */
+  paidAfter: Date | null;
+}
+/** What only the buyer may see and do. */
+export interface BuyerHandover extends Handover {
+  /** Read out to the cook, who types it in. Null until paid and after the food has changed hands. */
+  code: string | null;
+  canArrive: boolean;
+  canReceive: boolean;
 }
 
-type HandoverOrder = Pick<Order, "vendorId" | "status" | "fulfilment" | "fulfilOn" | "fulfilFrom" | "fulfilTo" | "deliveryAddress">;
+export const handoverCode = (orderId: string): string => shortCode("handover", orderId);
+/** Paid, still on, and the food hasn't changed hands. */
+export const AWAITING_HANDOVER: OrderStatus[] = ["PAID", "CONFIRMED", "PROCESSING", "DISPATCHED"];
+
+type HandoverOrder = Pick<Order, "id" | "vendorId" | "status" | "fulfilment" | "fulfilOn" | "fulfilFrom" | "fulfilTo" | "deliveryAddress" | "buyerArrivedAt" | "missedAt" | "earningsDueAt">;
 
 /** When and where a meal changes hands, or null for foodstuffs. The kitchen's address is given only for an order that is paid and still on. */
 export async function handoverOf(order: HandoverOrder): Promise<Handover | null> {
@@ -36,5 +56,28 @@ export async function handoverOf(order: HandoverOrder): Promise<Handover | null>
     when: `${day}, ${order.fulfilFrom} to ${order.fulfilTo}`,
     address: collecting ? (settled ? schedule?.collectionAddress ?? null : null) : order.deliveryAddress,
     note: collecting && settled ? schedule?.collectionNote ?? null : null,
+    ready: order.status === "DISPATCHED",
+    done: order.status === "DELIVERED" || order.status === "COMPLETED",
+    arrivedAt: order.buyerArrivedAt,
+    missedAt: order.missedAt,
+    paidAfter: order.earningsDueAt,
   };
+}
+
+export async function buyerHandoverOf(order: HandoverOrder, now = new Date()): Promise<BuyerHandover | null> {
+  const handover = await handoverOf(order);
+  if (!handover) return null;
+  const waiting = AWAITING_HANDOVER.includes(order.status);
+  const today = localDay(now, await kitchenTimeZone(order.vendorId!));
+  return {
+    ...handover,
+    code: waiting ? handoverCode(order.id) : null,
+    canArrive: waiting && handover.kind === "COLLECTION" && handover.date === today,
+    canReceive: waiting && handover.date <= today,
+  };
+}
+
+export async function kitchenTimeZone(vendorId: string): Promise<string> {
+  const profile = await prisma.homeCookProfile.findUnique({ where: { vendorId }, select: { timeZone: true } });
+  return profile?.timeZone ?? "UTC";
 }

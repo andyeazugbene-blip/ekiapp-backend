@@ -15,14 +15,15 @@ import { resolveVendorCommission } from "../subscriptions/subscription-plan-util
 import { buildVendorShareUrl } from "../vendors/vendors.service";
 import { vendorMilestoneNotificationsService } from "../vendors/vendor-milestone-notifications.service";
 import { loadKitchen } from "../home-cook/home-cook-setup.service";
-import { handoverOf, type Handover } from "../home-cook/meal-handover";
+import { openChangeFor, type OpenDateChange } from "../home-cook/kitchen-changes.service";
+import { buyerHandoverOf, type BuyerHandover } from "../home-cook/meal-handover";
 import { priceMealBasket, publicMenu, type MealLineInput, type PublicMenu } from "../home-cook/meal-basket.service";
 import { costMealGroups, createMealOrders, mealLineTitle } from "../home-cook/meal-orders";
 import { sellerPermissionService } from "../communications/seller-permission.service";
-import { failPendingOrderAndReleaseStock } from "../orders/pending-order-stock.service";
 import { launchSettingsService } from "../admin/launch-settings.service";
 import { createGuestAccount } from "./guest-account";
 import { orderTrackPath, orderTrackUrl } from "./order-track-link";
+import { cancelUnpaidCheckout, releaseUnpaidCheckout } from "./unpaid-checkout";
 import { enqueueProductStockDepleted } from "../products/product-stock-events";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
 import { recordNotificationTaskCompletion } from "../notifications/notification-outcomes";
@@ -72,7 +73,7 @@ interface PublicStoreCheckoutItemInput {
   quantity: number;
 }
 
-interface PublicStoreCheckoutInput {
+export interface PublicStoreCheckoutInput {
   firstName: string;
   lastName: string;
   email: string;
@@ -386,7 +387,7 @@ function mapTrackedOrder(
     items: { productId: string; productTitle: string; quantity: number; unitAmount: number; totalAmount: number }[];
   },
   vendor: VendorStoreRecord,
-  handover: Handover | null,
+  handover: BuyerHandover | null,
 ): PublicStoreTrackedOrder {
   const name = splitName(order.buyer.name);
 
@@ -476,7 +477,7 @@ async function listTrackedOrdersForVendor(vendor: VendorStoreRecord): Promise<Pu
     orderBy: CURSOR_ORDER_BY,
   });
 
-  return Promise.all(orders.map(async (order) => mapTrackedOrder(order, vendor, await handoverOf(order))));
+  return Promise.all(orders.map(async (order) => mapTrackedOrder(order, vendor, await buyerHandoverOf(order))));
 }
 
 async function listPublicStoreOrdersForContact(vendor: VendorStoreRecord, email: string): Promise<PublicStoreTrackedOrder[]> {
@@ -511,7 +512,7 @@ async function listPublicStoreOrdersForContact(vendor: VendorStoreRecord, email:
     orderBy: CURSOR_ORDER_BY,
   });
 
-  return Promise.all(orders.map(async (order) => mapTrackedOrder(order, vendor, await handoverOf(order))));
+  return Promise.all(orders.map(async (order) => mapTrackedOrder(order, vendor, await buyerHandoverOf(order))));
 }
 
 async function listPublicStoreOrdersForEmail(email: string): Promise<PublicStoreTrackedOrder[]> {
@@ -548,7 +549,7 @@ async function listPublicStoreOrdersForEmail(email: string): Promise<PublicStore
 
   const tracked = await Promise.all(orders.map(async (order) => {
     const vendor = order.vendorId ? vendorMap.get(order.vendorId) : undefined;
-    return vendor ? [mapTrackedOrder(order, vendor, await handoverOf(order))] : [];
+    return vendor ? [mapTrackedOrder(order, vendor, await buyerHandoverOf(order))] : [];
   }));
   return tracked.flat();
 }
@@ -660,10 +661,10 @@ async function findTrackedOrderByNumber(vendor: VendorStoreRecord, orderNumber: 
     throw new AppError("Order not found", 404);
   }
 
-  return mapTrackedOrder(order, vendor, await handoverOf(order));
+  return mapTrackedOrder(order, vendor, await buyerHandoverOf(order));
 }
 
-async function ensureGuestBuyer(input: PublicStoreCheckoutInput) {
+export async function ensureGuestBuyer(input: Pick<PublicStoreCheckoutInput, "signedInUserId" | "email" | "phone" | "firstName" | "lastName" | "country">) {
   if (input.signedInUserId) {
     const user = await prisma.user.findUnique({ where: { id: input.signedInUserId }, select: { id: true, email: true } });
     if (!user) throw new AppError("Sign in again to continue", 401);
@@ -696,22 +697,10 @@ const ATTEMPT_POLL_MS = 400;
 /** An attempt with no payment page after this long was cut off, not slow. */
 const ATTEMPT_STUCK_MS = 60_000;
 
-type CheckoutSessionResult = { checkoutUrl: string; orderNumber: string; checkoutId: string };
+export type CheckoutSessionResult = { checkoutUrl: string; orderNumber: string; checkoutId: string };
 
 function attemptClosed(): AppError {
   return new AppError("That payment page has expired. Please try again.", 409, undefined, "CHECKOUT_ATTEMPT_CLOSED");
-}
-
-async function releaseUnpaidCheckout(checkoutId: string): Promise<void> {
-  const orders = await prisma.order.findMany({
-    where: { checkoutId, status: "PENDING" },
-    select: { id: true, items: { select: { productId: true, quantity: true } }, payment: { select: { id: true } } },
-  });
-  for (const order of orders) {
-    if (!order.payment) continue;
-    const paymentId = order.payment.id;
-    await prisma.$transaction((tx) => failPendingOrderAndReleaseStock(tx, { orderId: order.id, paymentId, items: order.items }));
-  }
 }
 
 /** Closes a payment page the buyer walked away from, so only the new one can be paid. */
@@ -721,13 +710,8 @@ async function closeCheckoutAttempt(attemptKey: string, vendorId: string): Promi
     select: { id: true, status: true, stripeSessionId: true, orders: { select: { vendorId: true } } },
   });
   if (!checkout?.stripeSessionId || checkout.status !== "PENDING" || checkout.orders[0]?.vendorId !== vendorId) return;
-  try {
-    // Stripe refuses once the page has been paid, and then the order must stay.
-    await stripe.checkout.sessions.expire(checkout.stripeSessionId);
-    await releaseUnpaidCheckout(checkout.id);
-  } catch (error) {
-    logger.warn("Earlier checkout attempt left as it is", { checkoutId: checkout.id, errorMessage: String(error) });
-  }
+  // Stripe refuses once the page has been paid, and then the order must stay.
+  await cancelUnpaidCheckout(checkout.id);
 }
 
 /**
@@ -735,7 +719,7 @@ async function closeCheckoutAttempt(attemptKey: string, vendorId: string): Promi
  * the key is new. Two orders can't come from one attempt: the key is unique
  * in the database, and this is what every repeat gets instead.
  */
-async function resumeCheckoutAttempt(attemptKey: string, vendorId: string, publicBaseUrl: string, storeSlug: string): Promise<CheckoutSessionResult | null> {
+export async function resumeCheckoutAttempt(attemptKey: string, vendorId: string, publicBaseUrl: string, storeSlug: string): Promise<CheckoutSessionResult | null> {
   const read = () => prisma.checkout.findUnique({
     where: { attemptKey },
     select: { id: true, stripeSessionId: true, createdAt: true, orders: { select: { orderNumber: true, vendorId: true, status: true } } },
@@ -1449,13 +1433,13 @@ export const publicStoresService = {
   },
 
   /** For the private tracking page. The id comes from a signed link, never from the address bar. */
-  async getStoreOrderById(orderId: string): Promise<{ store: PublicStore; order: PublicStoreTrackedOrder; ended: "cancelled" | "refunded" | null }> {
-    const found = await prisma.order.findUnique({ where: { id: orderId }, select: { orderNumber: true, vendorId: true, status: true } });
+  async getStoreOrderById(orderId: string): Promise<{ store: PublicStore; order: PublicStoreTrackedOrder; ended: "cancelled" | "refunded" | null; dateChange: OpenDateChange | null }> {
+    const found = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, orderNumber: true, vendorId: true, status: true, fulfilment: true } });
     const vendor = found?.vendorId ? await prisma.vendor.findUnique({ where: { id: found.vendorId }, select: { storeSlug: true } }) : null;
     if (!found || !vendor) throw new AppError("Order not found", 404);
     const [store, record] = await Promise.all([this.getStoreBySlug(vendor.storeSlug), findVendorBySlug(vendor.storeSlug)]);
     const ended = found.status === "REFUNDED" ? "refunded" : found.status === "CANCELLED" || found.status === "FAILED" ? "cancelled" : null;
-    return { store, order: await findTrackedOrderByNumber(record, found.orderNumber), ended };
+    return { store, order: await findTrackedOrderByNumber(record, found.orderNumber), ended, dateChange: ended ? null : await openChangeFor(found) };
   },
 
   /** Every order paid for on one payment page. A basket with two cooking days makes two orders. */

@@ -50,6 +50,8 @@ import {
   getPrivateTrackPage,
   redirectToFindOrder,
 } from "./modules/public-stores/public-stores.page";
+import { getKitchenSheets } from "./modules/home-cook/kitchen-sheets.page";
+import { getPayPage } from "./modules/public-stores/pay-page";
 import { apiRouter } from "./routes";
 import { getReceiptPage } from "./modules/public-site/receipts-page";
 
@@ -249,6 +251,12 @@ app.get("/store/:slug/track/:orderNumber", (req, res) => {
 });
 app.get("/track/:token", (req, res, next) => {
   Promise.resolve(getPrivateTrackPage(req, res)).catch(next);
+});
+app.get("/pay/:token", (req, res, next) => {
+  Promise.resolve(getPayPage(req, res)).catch(next);
+});
+app.get("/kitchen-sheets/:token", (req, res, next) => {
+  Promise.resolve(getKitchenSheets(req, res)).catch(next);
 });
 app.get("/get-app", getAppRedirect);
 app.get("/robots.txt", getRobotsTxt);

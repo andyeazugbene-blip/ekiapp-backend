@@ -22,7 +22,7 @@ import { paymentsRouter } from "../modules/payments/payments.routes";
 import { payoutRequestsRouter } from "../modules/payouts/payouts.routes";
 import { productsRouter } from "../modules/products/products.routes";
 import { promosRouter, bundlesRouter, flashSalesRouter } from "../modules/promos/promos.routes";
-import { publicStoresRouter } from "../modules/public-stores/public-stores.routes";
+import { privateLinksRouter, publicStoresRouter } from "../modules/public-stores/public-stores.routes";
 import {
   adminRenewalsRouter,
   adminSubscriptionsRouter,
@@ -100,6 +100,7 @@ apiRouter.use("/auth", authRouter);
 apiRouter.use("/me", gdprRouter);
 apiRouter.use("/admin", adminRouter);
 apiRouter.use("/public/stores", publicStoresRouter);
+apiRouter.use("/public", privateLinksRouter);
 apiRouter.use("/vendors", vendorsRouter);
 apiRouter.use("/products", productsRouter);
 apiRouter.use("/cart", cartRouter);

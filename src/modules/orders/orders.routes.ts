@@ -9,6 +9,7 @@ import {
   getVendorOrder,
   listBuyerOrders,
   listVendorOrders,
+  postBuyerOrderAction,
   updateDeliveryAddress,
   updateVendorOrderStatus,
 } from "./orders.controller";
@@ -34,6 +35,9 @@ ordersRouter.get("/:id", requireLinkedOrder, asyncHandler(getBuyerOrder));
 
 // Buyer: mark delivered order as completed (received)
 ordersRouter.post("/:id/complete", requireLinkedOrder, asyncHandler(completeBuyerOrder));
+
+// Buyer: "I'm outside", "I've got my food", answer a new date, report a problem (food orders)
+ordersRouter.post("/:id/buyer-actions", requireLinkedOrder, asyncHandler(postBuyerOrderAction));
 
 // Buyer: cancel own order before the vendor has confirmed it (Defect F)
 ordersRouter.post("/:id/cancel", requireLinkedOrder, asyncHandler(cancelBuyerOrder));

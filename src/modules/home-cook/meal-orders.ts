@@ -5,10 +5,10 @@ import { calculatePlatformFee as calcPlatformFee } from "../../shared/pricing";
 import { resolveVendorCommission } from "../subscriptions/subscription-plan-utils";
 import type { Kitchen } from "./home-cook-setup.service";
 import { dayToDate } from "./kitchen-calendar";
-import { reserveMeals, type MealGroup, type PricedMealLine } from "./meal-basket.service";
+import { reserveMeals, takeReadyMade, type MealGroup, type PricedMealLine } from "./meal-basket.service";
 
 /** What every screen, email and list shows, so the cook never sees a meal without its choices. */
-export function mealLineTitle(line: PricedMealLine): string {
+export function mealLineTitle(line: Pick<PricedMealLine, "title" | "snapshot">): string {
   const snapshot = line.snapshot as unknown as { size: { label: string }; choices: { label: string }[] };
   return `${line.title} (${[snapshot.size.label, ...snapshot.choices.map((choice) => choice.label)].join(", ")})`;
 }
@@ -31,10 +31,11 @@ export async function costMealGroups(vendorId: string, groups: MealGroup[]): Pro
 /** One order and payment per handover. Runs inside the checkout's saving transaction. */
 export async function createMealOrders(
   tx: Prisma.TransactionClient,
-  input: { kitchen: Kitchen; groups: CostedMealGroup[]; checkoutId: string; buyer: { id: string; guestLinkPending: boolean }; currency: string; deliveryAddress: string },
+  input: { kitchen: Kitchen; groups: CostedMealGroup[]; checkoutId: string; buyer: { id: string; guestLinkPending: boolean }; currency: string; deliveryAddress: string; placesHeld?: boolean },
 ): Promise<{ id: string; orderNumber: string }[]> {
   const { kitchen, groups, checkoutId, buyer, currency } = input;
-  await reserveMeals(tx, kitchen, groups);
+  if (input.placesHeld) await takeReadyMade(tx, groups.flatMap((group) => group.lines));
+  else await reserveMeals(tx, kitchen, groups);
   const orders: { id: string; orderNumber: string }[] = [];
   for (const group of groups) {
     const { commission } = group;

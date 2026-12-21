@@ -5,6 +5,8 @@ import type { PublicMenu } from "../home-cook/meal-basket.service";
 import { renderMealBody } from "./meal-page";
 import { MENU_STYLES, mealPath, renderMealBasketScript, renderMenuSection, renderSectionTabs, type MenuMeal } from "./menu-widgets";
 import { readOrderTrackToken } from "./order-track-link";
+import type { OpenDateChange } from "../home-cook/kitchen-changes.service";
+import { ORDER_ACTION_STYLES, renderOrderActions } from "./order-actions";
 import { loadWebStoreFeatures, renderAppBar, renderFollow, renderSellerPermission, WIDGET_STYLES, type WebStoreFeatures } from "./page-widgets";
 import { NO_INDEX, productHead, publicOrigin, scriptJson, storeHead } from "./public-seo";
 import { publicStoresService } from "./public-stores.service";
@@ -32,7 +34,7 @@ function formatPrice(priceInCents: number, currency: string): string {
   }
 }
 
-function formatMoney(value: number, currency: string): string {
+export function formatMoney(value: number, currency: string): string {
   try {
     return new Intl.NumberFormat("en-GB", { style: "currency", currency: currency.toUpperCase() }).format(value);
   } catch {
@@ -91,7 +93,7 @@ function statusSteps({ status, handover }: PublicStoreTrackedOrder) {
   }));
 }
 
-function baseStyles(title: string, description: string, extraHead = ""): string {
+export function baseStyles(title: string, description: string, extraHead = ""): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -755,7 +757,7 @@ function renderCurrencySelector(): string {
   </div>`;
 }
 
-function renderTopbar(right: string): string {
+export function renderTopbar(right: string): string {
   return `
   <div class="topbar">
     <div class="topbar-inner">
@@ -2012,7 +2014,7 @@ function renderUnpaidPage(store: PublicStore): string {
 </html>`;
 }
 
-function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder, ended: "cancelled" | "refunded" | null, features: WebStoreFeatures): string {
+function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder, ended: "cancelled" | "refunded" | null, features: WebStoreFeatures, change: OpenDateChange | null, token: string): string {
   const steps = statusSteps(order).map((step) => `
     <div class="step${step.complete ? " complete" : ""}${step.active ? " active" : ""}">
       <div class="step-dot">${step.complete ? "✓" : ""}</div>
@@ -2033,7 +2035,7 @@ function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder, end
     </div>
   `).join("");
 
-  return `${baseStyles(`Track your order | ${store.storeName}`, `Track order ${order.orderNumber}`, NO_INDEX)}
+  return `${baseStyles(`Track your order | ${store.storeName}`, `Track order ${order.orderNumber}`, NO_INDEX + (order.handover ? ORDER_ACTION_STYLES : ""))}
   <style>
     .track-wrap{max-width:800px;margin:0 auto;padding:24px 10px 48px}
     .imported-card{border-radius:20px;overflow:hidden;background:#fff;border:1px solid #dbe7dd;box-shadow:0 4px 20px rgba(0,0,0,.04)}
@@ -2091,7 +2093,7 @@ function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder, end
           ${ended ? "" : `<p class="section-label">Order Status</p>
           <div class="timeline-simple">${steps}</div>`}
 
-          ${ended ? "" : renderHandover(order)}
+          ${ended ? "" : renderHandover(order) + renderOrderActions(order.handover, change, order.items.map((item) => ({ id: item.productId, name: item.name })), token)}
           <p class="section-label"${order.handover ? ` style="margin-top:24px"` : ""}>Your Order</p>
           <div class="order-summary-box">
             <h3>Items</h3>
@@ -2335,8 +2337,8 @@ export async function getPrivateTrackPage(request: Request, response: Response):
     return;
   }
   try {
-    const { store, order, ended } = await publicStoresService.getStoreOrderById(orderId);
-    const page = renderTrackPage(store, order, ended, await loadWebStoreFeatures(store));
+    const { store, order, ended, dateChange } = await publicStoresService.getStoreOrderById(orderId);
+    const page = renderTrackPage(store, order, ended, await loadWebStoreFeatures(store), dateChange, String(request.params.token));
     response.status(200).send(page.replace("</body>", renderRatesInit(await getExchangeRates(), order.currency) + "</body>"));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode ?? 500;

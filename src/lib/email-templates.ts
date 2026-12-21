@@ -69,6 +69,19 @@ export const emailTemplates = {
     };
   },
 
+  /** Something changed on a buyer's order. Everything here can hold a seller's own words, so all of it is escaped. */
+  orderUpdate(params: { title: string; body: string; orderNumber: string; storeName: string; url: string; button: string }): { subject: string; html: string } {
+    return {
+      subject: `${params.title} (${params.orderNumber})`.replace(/[\r\n]+/g, " "),
+      html: baseLayout(`
+        <h2 style="color: #111827; margin: 0 0 16px;">${escapeHtml(params.title)}</h2>
+        <p style="color: #374151; white-space: pre-wrap;">${escapeHtml(params.body)}</p>
+        <a href="${escapeHtml(params.url)}" style="display: inline-block; background: #2D6654; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; margin: 16px 0;">${escapeHtml(params.button)}</a>
+        <p style="font-size: 12px; color: #6b7280;">Order ${escapeHtml(params.orderNumber)} from ${escapeHtml(params.storeName)}. This link is private. Anyone who has it can see this order.</p>
+      `),
+    };
+  },
+
   sellerOffer(params: { storeName: string; storeUrl: string; message: string; unsubscribeUrl: string }): { subject: string; html: string } {
     return {
       subject: `An offer from ${params.storeName.replace(/[\r\n]+/g, " ")}`,

@@ -1,4 +1,6 @@
 import { adminSuspensionService } from "../admin/admin-suspension.service";
+import { handoverService } from "../home-cook/handover.service";
+import { kitchenChangesService } from "../home-cook/kitchen-changes.service";
 import { Router, type Request, type Response } from "express";
 
 import { logger } from "../../lib/logger";
@@ -446,6 +448,8 @@ const jobs: [string, string, () => Promise<Record<string, unknown>>][] = [
   ["community-buy-sweep", "Community Buy sweep", runCommunityBuySweep],
   ["community-buy-authorisation-sweep", "Community Buy AUTHORISE_THEN_CAPTURE sweep", runCommunityBuyAuthorisationSweep],
   ["privacy-expiry-sweep", "Community Buy privacy expiry sweep", runPrivacyExpirySweep],
+  ["home-cook-changes", "Home Cook: unanswered new dates and unfinished refunds", () => kitchenChangesService.sweep()],
+  ["home-cook-handover", "Home Cook: pay handed-over orders", () => handoverService.settle()],
   ["escrow-sweep", "escrow timeout/auto-release sweep", runEscrowSweep],
   ["escrow-balance-check", "escrow balance check", runEscrowBalanceCheck],
   ["cart-cleanup", "cart cleanup", runCartCleanup],

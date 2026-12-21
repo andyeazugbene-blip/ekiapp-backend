@@ -404,6 +404,10 @@ model Vendor {
   kitchenDeliveryAreas            KitchenDeliveryArea[]
   kitchenDateRules                KitchenDateRule[]
   cookingDays                     CookingDay[]
+  kitchenManualOrders KitchenManualOrder[]
+  mealBatches MealBatch[]
+  kitchenChanges KitchenChange[]
+  foodIncidents FoodIncident[]
   meals                           Meal[]
   homeCookChecks                  HomeCookCheck[]
   marketWaitlist                  HomeCookMarketWaitlist[]
@@ -652,6 +656,14 @@ model Order {
   fulfilOn              DateTime?            @db.Date
   fulfilFrom            String?
   fulfilTo              String?
+  // Handing a meal over: tries at the buyer's code, "I'm outside", a missed collection,
+  // and the moment the cook's money may move to their balance.
+  handoverTries         Int                  @default(0)
+  handoverLockedUntil   DateTime?
+  handoverNote          String?
+  buyerArrivedAt        DateTime?
+  missedAt              DateTime?
+  earningsDueAt         DateTime?
   cookingDayId          String?
   cookingDay            CookingDay?          @relation(fields: [cookingDayId], references: [id], onDelete: SetNull)
   checkout              Checkout?            @relation(fields: [checkoutId], references: [id], onDelete: SetNull)
@@ -667,6 +679,7 @@ model Order {
   evidence              OrderEvidence[]
   walletTransactions    WalletTransaction[]
   renewal               Renewal?
+  kitchenChanges        KitchenChangeOrder[]
   createdAt             DateTime             @default(now())
   updatedAt             DateTime             @updatedAt
   /// A web order placed with the email of an account that has not proved the email is theirs.
@@ -5208,4 +5221,144 @@ model CookingDayMeal {
 
   @@id([cookingDayId, productId])
   @@index([productId])
+}
+
+enum ManualPayment {
+  PAID_OUTSIDE
+  UNPAID
+  LINK
+}
+
+/// An order the cook took outside Eki. It uses the kitchen's places and shows
+/// in preparation, and it never counts as money held by Eki.
+model KitchenManualOrder {
+  id                 String          @id @default(cuid())
+  vendorId           String
+  reference          String          @unique
+  buyerName          String
+  buyerContact       String?
+  method             HomeCookMethod
+  cookingDayId       String?
+  date               DateTime        @db.Date
+  fromTime           String
+  toTime             String
+  fulfilment         OrderFulfilment
+  deliveryAddress    String?
+  // Priced lines in the same shape a basket uses.
+  lines              Json
+  portions           Int
+  subtotalInCents    Int
+  deliveryFeeInCents Int             @default(0)
+  currency           String
+  payment            ManualPayment
+  paidHow            String?
+  notes              String?
+  // The Eki order, once the buyer opens the payment link.
+  orderId            String?         @unique
+  linkExpiresAt      DateTime?
+  doneAt             DateTime?
+  cancelledAt        DateTime?
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+  vendor             Vendor          @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@index([vendorId, date])
+}
+
+/// What the cook wrote down about one meal cooked for one day. Labels and any
+/// later food safety question start from here.
+model MealBatch {
+  id         String   @id @default(cuid())
+  vendorId   String
+  productId  String
+  date       DateTime @db.Date
+  code       String
+  madeOn     DateTime @db.Date
+  useBy      DateTime? @db.Date
+  storage    String?
+  heating    String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  vendor     Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@unique([vendorId, productId, date])
+}
+
+enum KitchenChangeKind {
+  CANCEL
+  MOVE
+}
+
+enum KitchenChangeOutcome {
+  WAITING // the buyer has not answered the new date
+  MOVED
+  REFUNDING
+  REFUNDED
+  RELEASED // it was never paid, so nothing had to go back
+  FAILED // the refund did not go through, admins look at it
+}
+
+/// "Can't cook today": one decision by the cook, and what happened to each order.
+model KitchenChange {
+  id        String               @id @default(cuid())
+  vendorId  String
+  kind      KitchenChangeKind
+  date      DateTime             @db.Date
+  reason    String
+  message   String?
+  newDate   DateTime?            @db.Date
+  newFrom   String?
+  newTo     String?
+  answerBy  DateTime?
+  createdAt DateTime             @default(now())
+  vendor    Vendor               @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  orders    KitchenChangeOrder[]
+
+  @@index([vendorId, createdAt])
+}
+
+model KitchenChangeOrder {
+  id         String               @id @default(cuid())
+  changeId   String
+  orderId    String
+  outcome    KitchenChangeOutcome
+  problem    String?
+  answeredAt DateTime?
+  createdAt  DateTime             @default(now())
+  updatedAt  DateTime             @updatedAt
+  change     KitchenChange        @relation(fields: [changeId], references: [id], onDelete: Cascade)
+  order      Order                @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@unique([changeId, orderId])
+  @@index([orderId])
+  @@index([outcome, updatedAt])
+}
+
+enum FoodIncidentStatus {
+  OPEN
+  CONTACTED
+  RESOLVED
+}
+
+model FoodIncident {
+  id           String             @id @default(cuid())
+  vendorId     String
+  reportedBy   String // COOK | BUYER
+  reporterId   String?
+  orderId      String?
+  productId    String?
+  date         DateTime?          @db.Date
+  kind         String
+  description  String
+  status       FoodIncidentStatus @default(OPEN)
+  buyersToldAt DateTime?
+  adminNote    String?
+  resolvedAt   DateTime?
+  resolvedById String?
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+  vendor       Vendor             @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+
+  @@index([status, createdAt])
+  @@index([vendorId, createdAt])
 }
