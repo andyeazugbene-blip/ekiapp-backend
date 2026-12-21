@@ -25,6 +25,7 @@ import {
   listIdentityDocuments, moderateContentAsset,
 } from "../uploads/content-review.controller";
 import { require2fa } from "../../middlewares/require-2fa";
+import { adminHomeCookRouter } from "../home-cook/home-cook.routes";
 import { listAuditLogsV2, getAuditLogFacets, exportAuditLogs } from "./admin-audit-logs.controller";
 import {
   getMyPermissions, listAdminAccounts, inviteAdmin, deactivateAdmin, reactivateAdmin,
@@ -823,6 +824,7 @@ adminRouter.get("/settings/whatsapp-cooldown", asyncHandler(requireAdminPermissi
 adminRouter.patch("/settings/whatsapp-cooldown", asyncHandler(requireAdminPermission("settings.mutate")), asyncHandler(require2fa), asyncHandler(updateWhatsappCooldownSetting));
 
 // Rewards / Gifts management
+adminRouter.use("/home-cook", adminHomeCookRouter);
 adminRouter.use("/rewards", adminRewardsRouter);
 
 // Gift Cards management

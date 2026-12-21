@@ -112,7 +112,7 @@ async function deleteProofsForDocument(doc: VerificationDocument): Promise<{ del
   return { deleted: errors.length === 0, errors, keys: uniqueKeys };
 }
 
-async function assertCompletedVerificationAsset(userId: string, value: string | undefined): Promise<void> {
+export async function assertCompletedVerificationAsset(userId: string, value: string | undefined): Promise<void> {
   if (!value) return;
   const asset = await prisma.uploadAsset.findFirst({
     where: {

@@ -28,10 +28,14 @@ import { decodeRankCursor, encodeRankCursor, productScore } from "./product-rank
 async function getVendorWithVerification(userId: string): Promise<{ id: string; currency: string }> {
   const vendor = await prisma.vendor.findUnique({
     where: { userId },
-    select: { id: true, currency: true, country: true, isSuspended: true },
+    select: { id: true, currency: true, country: true, isSuspended: true, sellingCategories: { select: { category: true } } },
   });
   if (!vendor || vendor.isSuspended) {
     throw new AppError("Vendor profile not found", 404);
+  }
+  // No rows means a Foodstuffs seller from before categories existed.
+  if (vendor.sellingCategories?.length && !vendor.sellingCategories.some((entry) => entry.category === "FOODSTUFFS")) {
+    throw new AppError("Add Foodstuffs to your store before listing foodstuff", 403, undefined, "FOODSTUFFS_NOT_ADDED");
   }
   const currency = vendor.currency || currencyFromCountry(vendor.country);
   return { id: vendor.id, currency };

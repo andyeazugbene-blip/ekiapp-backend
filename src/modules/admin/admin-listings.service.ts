@@ -11,6 +11,7 @@ import {
 import { prisma } from "../../lib/prisma";
 import { CURSOR_ORDER_BY } from "../../shared/constants";
 import { AppError } from "../../shared/errors/app-error";
+import { eraseKitchen, evidenceKeysOf, removeUnusedEvidence } from "../home-cook/home-cook-records";
 import { assertApprovedLaunchCountry } from "../vendors/vendors.service";
 import { deliveryProofService } from "../orders/delivery-proof.service";
 import { adminProductsService } from "./admin-products.service";
@@ -331,6 +332,9 @@ export const adminListingsService = {
     // separately via VendorMarketAssignment (admin-vendors.controller.ts).
     if (data.country !== undefined) {
       assertApprovedLaunchCountry(data.country, vendor.country);
+      if (data.country !== vendor.country && (await prisma.homeCookProfile.count({ where: { vendorId } })) > 0) {
+        throw new AppError("This seller has a kitchen. The seller changes the country in their kitchen setup, so its food rules and checks stay right.", 409, undefined, "HOME_COOK_COUNTRY_IN_KITCHEN");
+      }
     }
     const before: Record<string, unknown> = {};
     for (const field of Object.keys(data)) before[field] = (vendor as Record<string, unknown>)[field];
@@ -993,8 +997,10 @@ export const adminListingsService = {
     // (those relations are RESTRICT, not CASCADE, on purpose — financial
     // and other people's order records must never disappear). In that case
     // fall back to the existing anonymize-and-suspend behavior below.
+    const kitchenDocuments = user.vendor?.id ? await evidenceKeysOf(user.vendor.id) : [];
     try {
       await prisma.user.delete({ where: { id: userId } });
+      await removeUnusedEvidence(kitchenDocuments);
       return {
         id: userId,
         email: null,
@@ -1026,11 +1032,12 @@ export const adminListingsService = {
       // Has order/payment/review history — cannot fully erase. Anonymize instead.
     }
 
-    return prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
       await tx.pushToken.deleteMany({ where: { userId } });
       await tx.notification.deleteMany({ where: { userId } });
 
       if (user.vendor?.id) {
+        await eraseKitchen(user.vendor.id, tx);
         await tx.product.updateMany({
           where: { vendorId: user.vendor.id },
           data: { isActive: false },
@@ -1077,6 +1084,8 @@ export const adminListingsService = {
       });
       return { ...anonymized, hardDeleted: false as const };
     });
+    await removeUnusedEvidence(kitchenDocuments);
+    return result;
   },
 
   /**

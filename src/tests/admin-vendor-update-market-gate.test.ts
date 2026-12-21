@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../lib/prisma", () => ({
   prisma: {
     vendor: { findUnique: vi.fn(), update: vi.fn() },
+    homeCookProfile: { count: vi.fn(async () => 0) },
   },
 }));
 
@@ -50,6 +51,14 @@ describe("adminListingsService.updateVendor — launch-market gate on the primar
 
     const result = await adminListingsService.updateVendor("vendor-1", { country: "France" });
     expect(result.vendor.country).toBe("France");
+  });
+
+  it("a seller with a kitchen changes country in their kitchen setup, not here", async () => {
+    m.vendor.findUnique.mockResolvedValue(existingVendor as never);
+    m.homeCookProfile.count.mockResolvedValueOnce(1);
+
+    await expect(adminListingsService.updateVendor("vendor-1", { country: "France" })).rejects.toThrow(/kitchen/i);
+    expect(m.vendor.update).not.toHaveBeenCalled();
   });
 
   it("returns real before/after state for audit — never fabricated", async () => {

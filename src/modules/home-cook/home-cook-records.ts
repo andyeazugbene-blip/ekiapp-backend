@@ -1,0 +1,40 @@
+import type { Prisma } from "@prisma/client";
+
+import { logger } from "../../lib/logger";
+import { prisma } from "../../lib/prisma";
+import { deleteStoredObject } from "../../lib/storage";
+
+type Client = Prisma.TransactionClient | typeof prisma;
+
+/** Permits and certificates carry names and addresses, so files nothing points to are removed from storage. */
+export async function removeUnusedEvidence(keys: Array<string | null | undefined>): Promise<void> {
+  const unique = [...new Set(keys.filter((key): key is string => Boolean(key)))];
+  for (const key of unique) {
+    try {
+      const asset = await prisma.uploadAsset.findFirst({ where: { category: "verification", OR: [{ key }, { publicUrl: key }] }, select: { id: true, key: true, publicUrl: true } });
+      if (!asset) continue;
+      const names = [asset.key, ...(asset.publicUrl ? [asset.publicUrl] : [])];
+      const [checks, identity] = await Promise.all([
+        prisma.homeCookCheck.count({ where: { evidenceKey: { in: names } } }),
+        prisma.verificationDocument.count({ where: { OR: [{ frontUrl: { in: names } }, { backUrl: { in: names } }] } }),
+      ]);
+      if (checks + identity > 0) continue;
+      await deleteStoredObject(asset.key);
+      await prisma.uploadAsset.deleteMany({ where: { id: asset.id } });
+    } catch (error) {
+      logger.error("Could not remove a kitchen document from storage", { errorMessage: error instanceof Error ? error.message : String(error) });
+    }
+  }
+}
+
+export async function evidenceKeysOf(vendorId: string, client: Client = prisma): Promise<string[]> {
+  const rows = await client.homeCookCheck.findMany({ where: { vendorId, evidenceKey: { not: null } }, select: { evidenceKey: true } });
+  return rows.map((row) => row.evidenceKey!);
+}
+
+/** Account deletion: the address, the answers and the documents go. Call removeUnusedEvidence after the transaction. */
+export async function eraseKitchen(vendorId: string, tx: Prisma.TransactionClient): Promise<void> {
+  await tx.homeCookMarketWaitlist.deleteMany({ where: { vendorId } });
+  await tx.homeCookCheck.deleteMany({ where: { vendorId } });
+  await tx.homeCookProfile.deleteMany({ where: { vendorId } });
+}

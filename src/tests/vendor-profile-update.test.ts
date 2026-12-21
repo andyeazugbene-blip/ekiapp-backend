@@ -16,6 +16,7 @@ import { Prisma } from "@prisma/client";
 vi.mock("../lib/prisma", () => ({
   prisma: {
     vendor: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
+    homeCookProfile: { count: vi.fn(async () => 0) },
   },
 }));
 
@@ -37,6 +38,13 @@ describe("updateOwnVendor — country gated to approved launch markets", () => {
   it("rejects changing country to a market that isn't approved", async () => {
     m.vendor.findUnique.mockResolvedValue(EXISTING_VENDOR);
     await expect(vendorsService.updateOwnVendor("user-1", { country: "Nigeria" } as any)).rejects.toMatchObject({ statusCode: 400 });
+    expect(m.vendor.update).not.toHaveBeenCalled();
+  });
+
+  it("sends a seller with a kitchen to their kitchen setup to change country", async () => {
+    m.vendor.findUnique.mockResolvedValue(EXISTING_VENDOR);
+    m.homeCookProfile.count.mockResolvedValueOnce(1);
+    await expect(vendorsService.updateOwnVendor("user-1", { country: "France" } as any)).rejects.toMatchObject({ statusCode: 409 });
     expect(m.vendor.update).not.toHaveBeenCalled();
   });
 

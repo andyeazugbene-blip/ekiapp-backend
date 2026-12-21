@@ -4,6 +4,7 @@ import { isDemoPaymentMethod } from "../../shared/test-accounts";
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
 import { AppError } from "../../shared/errors/app-error";
+import { eraseKitchen, evidenceKeysOf, removeUnusedEvidence } from "../home-cook/home-cook-records";
 
 /**
  * GET /api/me/data-export
@@ -24,6 +25,12 @@ export async function dataExport(request: Request, response: Response): Promise<
       role: true,
       referralCode: true,
       createdAt: true,
+      vendor: {
+        select: {
+          homeCookProfile: true,
+          homeCookChecks: { select: { key: true, status: true, reference: true, effectiveOn: true, expiresOn: true, submittedAt: true } },
+        },
+      },
       vendorFollows: { select: { createdAt: true, vendor: { select: { storeName: true } } }, orderBy: { createdAt: "desc" } },
       sellerPermissions: {
         select: { channel: true, status: true, wording: true, grantedAt: true, withdrawnAt: true, vendor: { select: { storeName: true } } },
@@ -57,6 +64,7 @@ export async function dataExport(request: Request, response: Response): Promise<
     },
     orders: user.orders,
     notifications: user.notifications,
+    kitchen: user.vendor?.homeCookProfile ? { ...user.vendor.homeCookProfile, checks: user.vendor.homeCookChecks } : null,
     followedStores: user.vendorFollows,
     sellerMarketingPermissions: user.sellerPermissions,
   });
@@ -139,6 +147,8 @@ export async function deleteAccount(request: Request, response: Response): Promi
     select: { stripePaymentMethodId: true },
   });
 
+  const kitchenDocuments = vendor ? await evidenceKeysOf(vendor.id) : [];
+
   await prisma.$transaction(async (tx) => {
     // Stop future recurring charges (Regular Deliveries) before the saved
     // card that funds them is removed — a "deleted" account must not keep
@@ -158,6 +168,7 @@ export async function deleteAccount(request: Request, response: Response): Promi
     // A vendor "deleting their account" must not leave their public
     // storefront live and discoverable.
     if (vendor) {
+      await eraseKitchen(vendor.id, tx);
       await tx.vendor.update({ where: { id: vendor.id }, data: { isSuspended: true } });
       await tx.product.updateMany({ where: { vendorId: vendor.id, isActive: true }, data: { isActive: false } });
     }
@@ -183,6 +194,8 @@ export async function deleteAccount(request: Request, response: Response): Promi
     await tx.sellerPermission.deleteMany({ where: { userId } });
     await tx.pushToken.deleteMany({ where: { userId } });
   });
+
+  await removeUnusedEvidence(kitchenDocuments);
 
   for (const pm of paymentMethods) {
     if (isDemoPaymentMethod(pm)) continue; // never existed at Stripe

@@ -398,6 +398,10 @@ model Vendor {
   updatedAt                       DateTime                  @updatedAt
   followers                       VendorFollow[]
   sellerPermissions               SellerPermission[]
+  sellingCategories               VendorSellingCategory[]
+  homeCookProfile                 HomeCookProfile?
+  homeCookChecks                  HomeCookCheck[]
+  marketWaitlist                  HomeCookMarketWaitlist[]
 
   @@index([verificationStatus, createdAt])
   @@index([createdAt])
@@ -4901,4 +4905,157 @@ model SellerPermission {
 
   @@unique([vendorId, userId, channel])
   @@index([userId])
+}
+
+// Home Cook handbook, 19 Dec 2026, stage 2: seller categories, country food rules and food checks.
+
+enum SellingCategory {
+  FOODSTUFFS
+  HOME_COOK
+}
+
+enum SellingCategoryStatus {
+  SETTING_UP
+  IN_REVIEW
+  CHANGES_NEEDED
+  APPROVED
+  DECLINED
+  PAUSED
+}
+
+enum HomeCookMethod {
+  COOKING_DAY
+  MADE_TO_ORDER
+  PARTY_ORDER
+  READY_MADE
+  PRIVATE_CHEF
+  DINING_EXPERIENCE
+}
+
+enum HomeCookCheckStatus {
+  NOT_STARTED
+  SUBMITTED
+  CHANGES_NEEDED
+  APPROVED
+  DECLINED
+}
+
+enum FoodRuleStatus {
+  DRAFT
+  APPROVED
+  RETIRED
+}
+
+// One business, separate approval per category. A vendor with no rows sells
+// Foodstuffs, which is every vendor created before this table existed.
+model VendorSellingCategory {
+  id           String                @id @default(cuid())
+  vendorId     String
+  category     SellingCategory
+  status       SellingCategoryStatus @default(SETTING_UP)
+  submittedAt  DateTime?
+  decidedAt    DateTime?
+  decidedById  String?
+  // Shown to the seller, so an admin writes it in plain words.
+  sellerNote   String?
+  createdAt    DateTime              @default(now())
+  updatedAt    DateTime              @updatedAt
+  vendor       Vendor                @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@unique([vendorId, category])
+  @@index([category, status, submittedAt])
+}
+
+// Where and how a cook works. The address is private: it never goes into a public response.
+model HomeCookProfile {
+  id                  String           @id @default(cuid())
+  vendorId            String           @unique
+  countryCode         String
+  regionCode          String           @default("")
+  city                String
+  postalCode          String?
+  timeZone            String
+  premisesType        String           @default("HOME") // HOME | PERMITTED_KITCHEN
+  privateAddress      String?
+  buyerFacingAddress  String?
+  businessForm        String?
+  cuisines            String[]         @default([])
+  cookingStyle        String?
+  serviceArea         String?
+  sellerLanguage      String           @default("en")
+  registrationAnswer  String? // YES | WAITING | NOT_YET | NOT_SURE
+  methods             HomeCookMethod[] @default([])
+  buyerChannels       String[]         @default([])
+  kitchenDeclaredAt   DateTime?
+  allergenDeclaredAt  DateTime?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+  vendor              Vendor           @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@index([countryCode, regionCode])
+}
+
+model HomeCookCheck {
+  id           String              @id @default(cuid())
+  vendorId     String
+  key          String
+  status       HomeCookCheckStatus @default(NOT_STARTED)
+  reference    String?
+  authority    String?
+  // The day the seller registered, notified or was issued the permit.
+  effectiveOn  DateTime?
+  expiresOn    DateTime?
+  evidenceKey  String?
+  // Which reviewed rule the decision was made under. Null means starting values.
+  ruleId       String?
+  submittedAt  DateTime?
+  reviewedAt   DateTime?
+  reviewedById String?
+  sellerNote   String?
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  vendor       Vendor              @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@unique([vendorId, key])
+  @@index([status, submittedAt])
+  @@index([expiresOn])
+}
+
+// Versioned food rules per country, and per region where rules differ inside a
+// country. An approved row is never edited: a change is a new version.
+model MarketFoodRule {
+  id             String         @id @default(cuid())
+  countryCode    String
+  regionCode     String         @default("")
+  version        Int
+  status         FoodRuleStatus @default(DRAFT)
+  rules          Json
+  // Opens paid Home Cook orders here. Needs an approved legal review.
+  ordersOpen     Boolean        @default(false)
+  effectiveFrom  DateTime?
+  legalReviewRef String?
+  legalReviewer  String?
+  approvedById   String?
+  approvedAt     DateTime?
+  retiredAt      DateTime?
+  createdById    String
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@unique([countryCode, regionCode, version])
+  @@index([countryCode, regionCode, status])
+}
+
+// Sellers to tell when a market opens or its rules change.
+model HomeCookMarketWaitlist {
+  id          String    @id @default(cuid())
+  vendorId    String
+  countryCode String
+  regionCode  String    @default("")
+  notifiedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  vendor      Vendor    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@unique([vendorId, countryCode, regionCode])
+  @@index([countryCode, regionCode, notifiedAt])
 }

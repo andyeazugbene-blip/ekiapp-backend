@@ -34,6 +34,7 @@ import {
 } from "../modules/regular-deliveries/regular-deliveries.routes";
 import { growthRouter } from "../modules/growth/growth.routes";
 import { followsRouter } from "../modules/follows/follows.routes";
+import { homeCookRouter } from "../modules/home-cook/home-cook.routes";
 import { communityBuyRouter, organiserRouter, supplierRouter } from "../modules/community-buy/community-buy.routes";
 import { paystackRouter } from "../modules/paystack/paystack.routes";
 import { pushTokensRouter } from "../modules/push-tokens/push-tokens.routes";
@@ -124,6 +125,7 @@ apiRouter.use("/vendor", automationVendorRouter);
 apiRouter.use("/vendor", regularDeliveriesVendorRouter);
 apiRouter.use("/growth", growthRouter);
 apiRouter.use("/follows", followsRouter);
+apiRouter.use("/home-cook", homeCookRouter);
 apiRouter.use("/subscription-offers", subscriptionOffersRouter);
 apiRouter.use("/renewals", renewalsRouter);
 apiRouter.use("/buyer/payment-methods", buyerPaymentMethodsRouter);

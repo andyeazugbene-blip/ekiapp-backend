@@ -261,6 +261,16 @@ export const LAUNCH_SETTINGS = {
     kind: "toggle",
     source: "Home Cook handbook, 19 Dec 2026: AD01 and AD02, without the discount",
   },
+  HOME_COOK: {
+    group: "Home Cook",
+    label: "Home Cook",
+    help: "On: sellers can set up Home Cook. Paid orders still need the seller approved and their country's food rules reviewed. Off: Home Cook is hidden everywhere and nothing already saved is lost.",
+    default: 0,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    source: "Home Cook handbook, 19 Dec 2026. Starts off until the whole build is accepted",
+  },
 } as const satisfies Record<string, SettingDefinition>;
 
 export type LaunchSettingKey = keyof typeof LAUNCH_SETTINGS;

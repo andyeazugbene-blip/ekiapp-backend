@@ -1,0 +1,93 @@
+import { Router } from "express";
+import type { Request } from "express";
+
+import { authenticate } from "../../middlewares/authenticate";
+import { requireAdminPermission } from "../../middlewares/require-admin-permission";
+import { require2fa } from "../../middlewares/require-2fa";
+import { AppError } from "../../shared/errors/app-error";
+import { asyncHandler } from "../../shared/utils/async-handler";
+import { requireAuditReason } from "../../shared/utils/audit";
+import { homeCookReviewService } from "./home-cook-review.service";
+import { homeCookSetupService } from "./home-cook-setup.service";
+import { marketFoodRulesService } from "./market-food-rules.service";
+
+function userId(request: Request): string {
+  if (!request.user) throw new AppError("Unauthorized", 401);
+  return request.user.id;
+}
+const body = (request: Request): Record<string, unknown> =>
+  request.body && typeof request.body === "object" && !Array.isArray(request.body) ? (request.body as Record<string, unknown>) : {};
+
+/** A seller's own kitchen setup. Mounted at /api/home-cook; every address acts on the signed-in seller only. */
+export const homeCookRouter = Router();
+homeCookRouter.use(authenticate);
+homeCookRouter.get("/options", asyncHandler(async (_request, response) => {
+  response.json(homeCookSetupService.options());
+}));
+homeCookRouter.get("/places", asyncHandler(async (request, response) => {
+  response.json(await homeCookSetupService.placeInfo(request.query.country, request.query.region));
+}));
+homeCookRouter.get("/me", asyncHandler(async (request, response) => {
+  response.json(await homeCookSetupService.getState(userId(request)));
+}));
+homeCookRouter.put("/me/kitchen", asyncHandler(async (request, response) => {
+  response.json(await homeCookSetupService.saveKitchen(userId(request), body(request)));
+}));
+homeCookRouter.put("/me/methods", asyncHandler(async (request, response) => {
+  response.json(await homeCookSetupService.saveMethods(userId(request), body(request)));
+}));
+homeCookRouter.put("/me/checks/:key", asyncHandler(async (request, response) => {
+  response.json(await homeCookSetupService.submitCheck(userId(request), String(request.params.key), body(request)));
+}));
+homeCookRouter.put("/me/declarations", asyncHandler(async (request, response) => {
+  response.json(await homeCookSetupService.saveDeclarations(userId(request), body(request)));
+}));
+homeCookRouter.post("/me/submit", asyncHandler(async (request, response) => {
+  response.json(await homeCookSetupService.submitForReview(userId(request)));
+}));
+homeCookRouter.post("/me/waitlist", asyncHandler(async (request, response) => {
+  response.json(await homeCookSetupService.joinWaitlist(userId(request)));
+}));
+
+/** Mounted inside the admin router, which already checks the caller is an admin. */
+export const adminHomeCookRouter = Router();
+const canRead = asyncHandler(requireAdminPermission("verification.read"));
+const canReview = asyncHandler(requireAdminPermission("verification.mutate"));
+const canReadRules = asyncHandler(requireAdminPermission("settings.read"));
+const canChangeRules = asyncHandler(requireAdminPermission("settings.mutate"));
+const with2fa = asyncHandler(require2fa);
+
+adminHomeCookRouter.get("/kitchens", canRead, asyncHandler(async (request, response) => {
+  response.json(await homeCookReviewService.list(request.query));
+}));
+adminHomeCookRouter.get("/kitchens/:vendorId", canRead, asyncHandler(async (request, response) => {
+  response.json(await homeCookReviewService.detail(String(request.params.vendorId)));
+}));
+adminHomeCookRouter.post("/kitchens/:vendorId/checks/:key", canReview, asyncHandler(async (request, response) => {
+  response.json(await homeCookReviewService.decideCheck(String(request.params.vendorId), String(request.params.key), body(request), userId(request), request));
+}));
+adminHomeCookRouter.post("/kitchens/:vendorId/decision", canReview, asyncHandler(async (request, response) => {
+  response.json(await homeCookReviewService.decide(String(request.params.vendorId), body(request), userId(request), request));
+}));
+
+adminHomeCookRouter.get("/food-rules", canReadRules, asyncHandler(async (_request, response) => {
+  response.json({ countries: await marketFoodRulesService.adminList() });
+}));
+adminHomeCookRouter.post("/food-rules", canChangeRules, asyncHandler(async (request, response) => {
+  response.status(201).json({ rule: await marketFoodRulesService.createDraft(body(request), userId(request), request) });
+}));
+adminHomeCookRouter.put("/food-rules/:id", canChangeRules, asyncHandler(async (request, response) => {
+  response.json({ rule: await marketFoodRulesService.updateDraft(String(request.params.id), body(request), userId(request), request) });
+}));
+adminHomeCookRouter.delete("/food-rules/:id", canChangeRules, asyncHandler(async (request, response) => {
+  await marketFoodRulesService.discardDraft(String(request.params.id), userId(request), request);
+  response.status(204).end();
+}));
+adminHomeCookRouter.post("/food-rules/:id/approve", canChangeRules, with2fa, asyncHandler(async (request, response) => {
+  const input = body(request);
+  response.json({ rule: await marketFoodRulesService.approve(String(request.params.id), input, userId(request), requireAuditReason(input.reason), request) });
+}));
+adminHomeCookRouter.post("/food-rules/:id/orders", canChangeRules, with2fa, asyncHandler(async (request, response) => {
+  const input = body(request);
+  response.json({ rule: await marketFoodRulesService.setOrdersOpen(String(request.params.id), input.open, userId(request), requireAuditReason(input.reason), request) });
+}));

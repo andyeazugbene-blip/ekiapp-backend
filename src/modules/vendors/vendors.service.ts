@@ -222,7 +222,12 @@ export const vendorsService = {
     };
   },
 
-  async createVendor(userId: string, input: CreateVendorInput): Promise<Vendor> {
+  /**
+   * A Home Cook store can open in countries that Foodstuffs and Community Buy
+   * don't serve yet. home-cook-setup.service checks that country itself.
+   */
+  async createVendor(userId: string, input: CreateVendorInput, options: { category?: "HOME_COOK" } = {}): Promise<Vendor> {
+    const homeCook = options.category === "HOME_COOK";
     // markets[] (multi-select onboarding) takes precedence when sent; every
     // entry must be an approved launch market — no partial grandfathering
     // for a brand-new vendor, unlike the single-country legacy path below,
@@ -230,7 +235,7 @@ export const vendorsService = {
     const markets = input.markets?.length ? input.markets : input.country ? [input.country] : [];
     if (input.markets?.length) {
       for (const market of input.markets) assertApprovedLaunchCountry(market);
-    } else {
+    } else if (!homeCook) {
       assertApprovedLaunchCountry(input.country);
     }
     const primaryCountry = markets[0] ?? input.country;
@@ -258,12 +263,15 @@ export const vendorsService = {
               contactPhone: input.contactPhone,
               country: primaryCountry,
               currency: primaryCurrency,
+              ...(homeCook ? { sellingCategories: { create: { category: "HOME_COOK" } } } : {}),
             },
           });
 
           await ensureWallet(vendor.id, tx);
 
           for (const market of markets) {
+            // Assignments cover Foodstuffs shipping markets only.
+            if (homeCook && !resolveMarketCode(market)) continue;
             await vendorMarketsService.ensureInitialAssignment(vendor.id, market, tx);
           }
 
@@ -338,6 +346,10 @@ export const vendorsService = {
 
     if (input.country !== undefined) {
       assertApprovedLaunchCountry(input.country, vendor.country);
+      // The kitchen's country decides its food rules, so the two can't drift apart.
+      if (input.country !== vendor.country && (await prisma.homeCookProfile.count({ where: { vendorId: vendor.id } })) > 0) {
+        throw new AppError("Change your country in your kitchen setup", 409, undefined, "HOME_COOK_COUNTRY_IN_KITCHEN");
+      }
     }
 
     if (
