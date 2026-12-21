@@ -101,12 +101,23 @@ export function discoveryScore(
   return base + (boosted ? NEW_VENDOR_BOOST_POINTS : 0);
 }
 
+/**
+ * What a stranger may know about a seller. A list of what goes out, so a new
+ * column stays private until someone adds it here. Contact details, payment
+ * account ids, check results and suspension notes never leave this way.
+ */
+function publicVendorFields<T extends Vendor>(vendor: T) {
+  const { id, userId, storeName, storeSlug, description, country, city, businessType, sellerRegion, currency, avatar, coverImage, isSuspended, isTest, verificationStatus, createdAt, updatedAt } = vendor;
+  return { id, userId, storeName, storeSlug, description, country, city, businessType, sellerRegion, currency, avatar, coverImage, isSuspended, isTest, verificationStatus, createdAt, updatedAt };
+}
+
 export const vendorsService = {
   async listPublicVendors(input?: { viewerIsTest?: boolean; search?: string; limit?: number; sort?: "newest" | "popular" }): Promise<any[]> {
     const search = input?.search?.trim();
     const limit = Math.min(Math.max(input?.limit ?? 20, 1), 100);
     const sort = input?.sort ?? "popular";
-    const unverifiedCanSell = await launchSettingsService.isOn("UNVERIFIED_VENDORS_CAN_SELL");
+    const [unverifiedCanSell, homeCookOn] = await Promise.all([launchSettingsService.isOn("UNVERIFIED_VENDORS_CAN_SELL"), launchSettingsService.isOn("HOME_COOK")]);
+    const sellsMeals = { meals: { some: { status: "LIVE" as const } }, sellingCategories: { some: { category: "HOME_COOK" as const, status: "APPROVED" as const } } };
 
     const vendors = await prisma.vendor.findMany({
       where: {
@@ -114,7 +125,7 @@ export const vendorsService = {
         isTest: input?.viewerIsTest ?? false,
         // Unverified vendors sell live and verify at withdrawal, so being listed
         // depends on having something to sell, not on verification.
-        AND: [{ OR: [{ verificationStatus: "VERIFIED" }, ...(unverifiedCanSell ? [{ products: { some: { isActive: true, status: "PUBLISHED" as const } } }] : [])] }],
+        AND: [{ OR: [{ verificationStatus: "VERIFIED" }, ...(unverifiedCanSell ? [{ products: { some: { isActive: true, status: "PUBLISHED" as const } } }] : []), ...(unverifiedCanSell && homeCookOn ? [sellsMeals] : [])] }],
         ...(search
           ? {
               OR: [
@@ -159,7 +170,9 @@ export const vendorsService = {
     const ratingMap = new Map(ratingAggs.map((r) => [r.vendorId, { avg: r._avg.rating ?? 0, count: r._count._all }]));
 
     const serialized = vendors.map((vendor) => ({
-      ...vendor,
+      ...publicVendorFields(vendor),
+      user: vendor.user,
+      _count: vendor._count,
       ownerName: vendor.user?.name ?? "",
       totalProducts: vendor._count.products,
       totalOrders: orderCountMap.get(vendor.id) ?? 0,
@@ -213,7 +226,9 @@ export const vendorsService = {
     });
 
     return {
-      ...vendor,
+      ...publicVendorFields(vendor),
+      user: vendor.user,
+      _count: vendor._count,
       ownerName: vendor.user?.name ?? "",
       totalProducts: vendor._count.products,
       totalOrders,
