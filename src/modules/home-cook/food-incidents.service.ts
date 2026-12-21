@@ -31,6 +31,10 @@ async function open(data: { vendorId: string; reportedBy: "COOK" | "BUYER"; repo
   return incident;
 }
 
+/** A meal can't go back on sale while a report about it is open. */
+export const hasOpenIncident = async (productId: string): Promise<boolean> =>
+  (await prisma.foodIncident.count({ where: { productId, kind: { not: "OTHER" }, status: { not: "RESOLVED" } } })) > 0;
+
 export const foodIncidentsService = {
   async report(userId: string, input: Input) {
     const { vendor } = await requireKitchen(userId);
@@ -93,6 +97,7 @@ export const foodIncidentsService = {
       told = orders.length;
     } else {
       await prisma.foodIncident.update({ where: { id }, data: { adminNote: note, ...(action === "RESOLVE" ? { status: "RESOLVED" as const, resolvedAt: new Date(), resolvedById: adminId } : {}) } });
+      if (action === "RESOLVE" && incident.productId && !(await hasOpenIncident(incident.productId))) await tellCook(incident.vendorId, { title: "Your food safety report is closed", body: "You can put this meal back on your menu." });
     }
     await recordAudit({ actorId: adminId, action: `FOOD_INCIDENT_${action}`, entityType: "FoodIncident", entityId: id, reason: note.slice(0, 300), metadata: { told }, request, failClosed: true });
     return this.adminDetail(id);

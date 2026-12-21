@@ -10,6 +10,7 @@ import { homeCookCountry } from "./food-rules";
 import { checksFor, type CheckKey } from "./home-cook-eligibility";
 import { removeUnusedEvidence } from "./home-cook-records";
 import { RENEWAL_SUFFIX, placeSummary } from "./home-cook-setup.service";
+import { kitchenChangesService } from "./kitchen-changes.service";
 import { marketFoodRulesService } from "./market-food-rules.service";
 
 const STATUSES = ["SETTING_UP", "IN_REVIEW", "CHANGES_NEEDED", "APPROVED", "DECLINED", "PAUSED"] as const;
@@ -60,7 +61,8 @@ export const homeCookReviewService = {
       },
     };
     const take = 25;
-    const [rows, counts, renewals] = await Promise.all([
+    const [stuckRefunds, rows, counts, renewals] = await Promise.all([
+      kitchenChangesService.stuckRefunds(),
       prisma.vendorSellingCategory.findMany({
         where,
         orderBy: [{ submittedAt: "asc" }, { id: "asc" }],
@@ -87,6 +89,7 @@ export const homeCookReviewService = {
         methods: row.vendor.homeCookProfile?.methods ?? [],
       })),
       nextCursor: rows.length > take ? page[page.length - 1].id : null,
+      stuckRefunds,
       newDocuments: renewals.map((row) => ({ vendorId: row.vendorId, storeName: row.vendor.storeName, key: row.key, submittedAt: row.submittedAt })),
     };
   },
@@ -99,6 +102,7 @@ export const homeCookReviewService = {
     const country = homeCookCountry(profile.countryCode);
     const category = seller.sellingCategories.find((entry) => entry.category === "HOME_COOK") ?? null;
     const rows = seller.homeCookChecks;
+    const meals = await prisma.meal.findMany({ where: { vendorId }, include: { product: { select: { title: true, priceInCents: true, currency: true } } }, orderBy: { updatedAt: "desc" }, take: 200 });
     const checks = await Promise.all(
       definitions.flatMap((definition) =>
         [definition.key, `${definition.key}${RENEWAL_SUFFIX}`].map(async (key) => {
@@ -132,6 +136,7 @@ export const homeCookReviewService = {
       kitchen: { ...profile, countryName: country?.name ?? profile.countryCode, regionName: country?.regions.find((entry) => entry.code === profile.regionCode)?.name ?? null },
       place: placeSummary(place),
       checks: checks.filter((check) => check !== null),
+      meals: meals.map((meal) => ({ id: meal.productId, title: meal.product.title, status: meal.status, fromPriceInCents: meal.product.priceInCents, currency: meal.product.currency, soldBy: meal.soldBy, allergens: meal.allergens, mayContain: meal.mayContain })),
     };
   },
 

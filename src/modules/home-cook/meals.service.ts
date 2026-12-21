@@ -5,6 +5,7 @@ import { AppError } from "../../shared/errors/app-error";
 import { nextProductCode } from "../products/products.service";
 import { subscriptionsService } from "../subscriptions/subscriptions.service";
 import { ALLERGEN_LISTS } from "./food-rules";
+import { hasOpenIncident } from "./food-incidents.service";
 import { requireKitchen } from "./home-cook-setup.service";
 import { localDay } from "./home-cook-eligibility";
 import { asList, dayText, oneOf, optionalText, optionalWholeNumber, requiredText, someOf, type Input } from "./input";
@@ -165,6 +166,7 @@ export const mealsService = {
     const row = await own(vendor.id, productId);
     const status = oneOf(value, "status", ["LIVE", "PAUSED"] as const);
     if (status === "LIVE") {
+      if (await hasOpenIncident(productId)) throw new AppError("Eki is looking into a food safety report about this meal. You can put it back once that's closed.", 409, undefined, "MEAL_UNDER_REVIEW");
       const missing = missingToPublish(row, row.product.images, localDay(new Date(), profile.timeZone));
       if (missing.length > 0) throw new AppError(`Finish these first: ${missing.join(", ")}`, 409, { missing }, "MEAL_NOT_READY");
       if (row.status !== "LIVE") await subscriptionsService.enforceProductLimit(vendor.id);

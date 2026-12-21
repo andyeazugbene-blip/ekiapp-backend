@@ -254,6 +254,14 @@ export const kitchenChangesService = {
     };
   },
 
+  /** Refunds an admin has to finish by hand. One they already paid back drops off the list. */
+  async stuckRefunds() {
+    await prisma.kitchenChangeOrder.updateMany({ where: { outcome: "FAILED", order: { status: { in: ["CANCELLED", "REFUNDED"] } } }, data: { outcome: "REFUNDED" } });
+    const rows = await prisma.kitchenChangeOrder.findMany({ where: { outcome: "FAILED" }, include: { order: { select: { orderNumber: true } }, change: { select: { vendorId: true } } }, orderBy: { updatedAt: "asc" }, take: 100 });
+    const stores = await prisma.vendor.findMany({ where: { id: { in: rows.map((row) => row.change.vendorId) } }, select: { id: true, storeName: true } });
+    return rows.map((row) => ({ orderId: row.orderId, orderNumber: row.order.orderNumber, storeName: stores.find((store) => store.id === row.change.vendorId)?.storeName ?? "", problem: row.problem }));
+  },
+
   /** Daily job: no answer means a refund, and refunds cut off half way are finished. */
   async sweep(now = new Date()) {
     const silent = await prisma.kitchenChangeOrder.updateMany({ where: { outcome: "WAITING", change: { answerBy: { lt: now } } }, data: { outcome: "REFUNDING" } });

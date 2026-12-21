@@ -169,8 +169,9 @@ export interface MealLabel {
 
 /** Labels for every container on one day, and what is missing for the ones that can't be printed yet. */
 export async function labelsFor(vendorId: string, date: string): Promise<{ labels: MealLabel[]; missing: { mealId: string; title: string; problems: string[]; labels: number }[] }> {
-  const [{ sure }, batches, vendor, profile] = await Promise.all([
-    ordersFor(vendorId, date),
+  const { sure } = await ordersFor(vendorId, date);
+  const [recipes, batches, vendor, profile] = await Promise.all([
+    prisma.meal.findMany({ where: { vendorId, productId: { in: [...new Set(sure.flatMap((order) => order.lines.map((line) => line.productId)))] } }, select: { productId: true, ingredients: true, allergens: true, mayContain: true, prepacked: true, storage: true } }),
     prisma.mealBatch.findMany({ where: { vendorId, date: dayToDate(date) } }),
     prisma.vendor.findUniqueOrThrow({ where: { id: vendorId }, select: { storeName: true } }),
     prisma.homeCookProfile.findUnique({ where: { vendorId }, select: { buyerFacingAddress: true } }),
@@ -180,15 +181,24 @@ export async function labelsFor(vendorId: string, date: string): Promise<{ label
   for (const order of sure.filter((entry) => entry.status !== "DONE")) {
     const total = order.lines.reduce((sum, line) => sum + line.quantity, 0);
     let position = 0;
-    for (const line of order.lines) {
+    for (const ordered of order.lines) {
+      // Labels describe the food as it is cooked today, so a cook can correct the recipe after orders are in.
+      const recipe = recipes.find((entry) => entry.productId === ordered.productId);
+      const line = recipe ? {
+        ...ordered,
+        ingredients: recipe.ingredients ?? ordered.ingredients, prepacked: recipe.prepacked || ordered.prepacked, storage: recipe.storage ?? ordered.storage,
+        allergens: [...new Set([...ordered.allergens, ...recipe.allergens])], mayContain: [...new Set([...ordered.mayContain, ...recipe.mayContain])],
+      } : ordered;
       const batch = batches.find((entry) => entry.productId === line.productId) ?? null;
       const useBy = batch?.useBy ? dateToDay(batch.useBy) : line.useBy;
       const storage = batch?.storage ?? (line.storage ? STORAGE_WORDS[line.storage] ?? null : null);
-      const marked = line.ingredients ? markAllergens(line.ingredients, line.allergens) : null;
+      // What this buyer chose is part of what is in the box.
+      const contents = line.ingredients ? [line.ingredients.trim().replace(/[.,;]+$/, ""), ...line.choices.map((choice) => choice.label)].join(", ") : null;
+      const marked = contents ? markAllergens(contents, line.allergens) : null;
       const problems: string[] = [];
       if (line.prepacked) {
         if (!line.ingredients) problems.push("Add the ingredients list");
-        for (const allergen of marked?.missing ?? []) problems.push(`Show ${allergen} in the ingredients list`);
+        for (const allergen of marked?.missing ?? []) problems.push(`Name ${allergen} in the ingredients, or in the name of the choice that has it`);
         if (!useBy) problems.push("Add the use-by date");
         if (!storage) problems.push("Say how to store it");
         if (!profile?.buyerFacingAddress) problems.push("Add your business address");
