@@ -701,8 +701,9 @@ export const subscriptionsService = {
 
     if (limits.maxProducts === -1) return;
 
+    // A meal is never "active" as a foodstuff, so it is counted by its own status.
     const currentCount = await prisma.product.count({
-      where: { vendorId, isActive: true },
+      where: { vendorId, OR: [{ isActive: true }, { meal: { status: "LIVE" } }] },
     });
 
     if (currentCount >= limits.maxProducts) {

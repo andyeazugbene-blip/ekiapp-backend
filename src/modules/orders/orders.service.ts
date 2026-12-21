@@ -10,6 +10,7 @@ import { releaseVendorEarnings } from "../../shared/utils/wallet-release";
 import { notificationsService } from "../notifications/notifications.service";
 import { communicationService } from "../communications/communication.service";
 import { executeOrderRefund } from "../admin/admin-refunds.controller";
+import { handoverOf } from "../home-cook/meal-handover";
 import type { ListBuyerOrdersQuery, ListVendorOrdersQuery } from "./orders.types";
 import { VENDOR_STATUS_TRANSITIONS, BUYER_STATUS_TRANSITIONS } from "./orders.types";
 
@@ -120,7 +121,7 @@ export const ordersService = {
       throw new AppError("Forbidden", 403);
     }
 
-    return order;
+    return Object.assign(order, { handover: await handoverOf(order) });
   },
 
   async listVendorOrders(
@@ -185,7 +186,7 @@ export const ordersService = {
       throw new AppError("Order not found", 404);
     }
 
-    return order;
+    return Object.assign(order, { handover: await handoverOf(order) });
   },
 
   async updateVendorOrderStatus(
@@ -475,7 +476,7 @@ export const ordersService = {
   async updateDeliveryAddress(buyerId: string, orderId: string, deliveryAddress: string): Promise<Order> {
     const order = await prisma.order.findUnique({
       where: { id: orderId },
-      select: { id: true, buyerId: true, status: true },
+      select: { id: true, buyerId: true, status: true, fulfilment: true },
     });
 
     if (!order) {
@@ -483,6 +484,10 @@ export const ordersService = {
     }
     if (order.buyerId !== buyerId) {
       throw new AppError("Forbidden", 403);
+    }
+    // The kitchen agreed to this address and priced it, so it can't move elsewhere on its own.
+    if (order.fulfilment) {
+      throw new AppError("Message the cook to change how you get this food.", 409, null, "MEAL_ADDRESS_FIXED");
     }
 
     // Only allow address change before order is shipped

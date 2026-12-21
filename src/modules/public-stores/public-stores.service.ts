@@ -14,6 +14,10 @@ import { otpService } from "../auth/otp.service";
 import { resolveVendorCommission } from "../subscriptions/subscription-plan-utils";
 import { buildVendorShareUrl } from "../vendors/vendors.service";
 import { vendorMilestoneNotificationsService } from "../vendors/vendor-milestone-notifications.service";
+import { loadKitchen } from "../home-cook/home-cook-setup.service";
+import { handoverOf, type Handover } from "../home-cook/meal-handover";
+import { priceMealBasket, publicMenu, type MealLineInput, type PublicMenu } from "../home-cook/meal-basket.service";
+import { costMealGroups, createMealOrders, mealLineTitle } from "../home-cook/meal-orders";
 import { sellerPermissionService } from "../communications/seller-permission.service";
 import { failPendingOrderAndReleaseStock } from "../orders/pending-order-stock.service";
 import { launchSettingsService } from "../admin/launch-settings.service";
@@ -79,6 +83,10 @@ interface PublicStoreCheckoutInput {
   country: string;
   promoCode?: string;
   items: PublicStoreCheckoutItemInput[];
+  /** Home Cook meals. Each date and way of getting them becomes its own order in the same payment. */
+  meals?: MealLineInput[];
+  /** Set only from a verified sign-in, never from the request body. */
+  signedInUserId?: string;
   /** One key per "Pay" attempt, made by the browser. Repeating it never makes a second order. */
   attemptKey?: string;
   /** The buyer ticked the box to get emails from this store. */
@@ -378,10 +386,12 @@ function mapTrackedOrder(
     items: { productId: string; productTitle: string; quantity: number; unitAmount: number; totalAmount: number }[];
   },
   vendor: VendorStoreRecord,
+  handover: Handover | null,
 ): PublicStoreTrackedOrder {
   const name = splitName(order.buyer.name);
 
   return {
+    handover,
     id: order.id,
     orderNumber: order.orderNumber,
     vendorId: vendor.id,
@@ -466,7 +476,7 @@ async function listTrackedOrdersForVendor(vendor: VendorStoreRecord): Promise<Pu
     orderBy: CURSOR_ORDER_BY,
   });
 
-  return orders.map((order) => mapTrackedOrder(order, vendor));
+  return Promise.all(orders.map(async (order) => mapTrackedOrder(order, vendor, await handoverOf(order))));
 }
 
 async function listPublicStoreOrdersForContact(vendor: VendorStoreRecord, email: string): Promise<PublicStoreTrackedOrder[]> {
@@ -501,7 +511,7 @@ async function listPublicStoreOrdersForContact(vendor: VendorStoreRecord, email:
     orderBy: CURSOR_ORDER_BY,
   });
 
-  return orders.map((order) => mapTrackedOrder(order, vendor));
+  return Promise.all(orders.map(async (order) => mapTrackedOrder(order, vendor, await handoverOf(order))));
 }
 
 async function listPublicStoreOrdersForEmail(email: string): Promise<PublicStoreTrackedOrder[]> {
@@ -536,10 +546,11 @@ async function listPublicStoreOrdersForEmail(email: string): Promise<PublicStore
   });
   const vendorMap = new Map(vendors.map((vendor) => [vendor.id, vendor]));
 
-  return orders.flatMap((order) => {
+  const tracked = await Promise.all(orders.map(async (order) => {
     const vendor = order.vendorId ? vendorMap.get(order.vendorId) : undefined;
-    return vendor ? [mapTrackedOrder(order, vendor)] : [];
-  });
+    return vendor ? [mapTrackedOrder(order, vendor, await handoverOf(order))] : [];
+  }));
+  return tracked.flat();
 }
 
 async function getPublicPromoForVendor(vendorId: string, code: string): Promise<PublicStorePromo & { id: string; minOrderAmount: number | null; maxUses: number | null; usedCount: number; validFrom: Date; validUntil: Date | null }> {
@@ -649,10 +660,15 @@ async function findTrackedOrderByNumber(vendor: VendorStoreRecord, orderNumber: 
     throw new AppError("Order not found", 404);
   }
 
-  return mapTrackedOrder(order, vendor);
+  return mapTrackedOrder(order, vendor, await handoverOf(order));
 }
 
 async function ensureGuestBuyer(input: PublicStoreCheckoutInput) {
+  if (input.signedInUserId) {
+    const user = await prisma.user.findUnique({ where: { id: input.signedInUserId }, select: { id: true, email: true } });
+    if (!user) throw new AppError("Sign in again to continue", 401);
+    return { ...user, guestLinkPending: false };
+  }
   const email = normalizeEmail(input.email);
   const phone = normalizeText(input.phone);
   const name = `${normalizeText(input.firstName)} ${normalizeText(input.lastName)}`.trim() || email.split("@")[0] || "Guest buyer";
@@ -934,6 +950,30 @@ export const publicStoresService = {
     };
   },
 
+  /** Home Cook menu, or null when this store has none. */
+  async getMenu(slug: string): Promise<PublicMenu | null> {
+    const vendor = await findVendorBySlug(slug);
+    const kitchen = await loadKitchen(vendor.id);
+    return kitchen ? publicMenu(kitchen) : null;
+  },
+
+  /** Prices a basket for the screen. Checkout works everything out again. */
+  async quoteMeals(slug: string, lines: MealLineInput[], postcode: string | null) {
+    const vendor = await findVendorBySlug(slug);
+    if (lines.length === 0) return { currency: null, groups: [], totalInCents: 0 };
+    const kitchen = await loadKitchen(vendor.id);
+    if (!kitchen) throw new AppError("This kitchen isn't taking orders right now.", 409, undefined, "KITCHEN_CLOSED");
+    const groups = await priceMealBasket(kitchen, lines, postcode);
+    return {
+      currency: kitchen.vendor.currency,
+      groups: groups.map(({ key, cookingDayName, date, from, to, fulfilment, subtotalInCents, deliveryFeeInCents, lines: priced }) => ({
+        key, cookingDayName, date, from, to, fulfilment, subtotalInCents, deliveryFeeInCents,
+        lines: priced.map((line) => ({ mealId: line.productId, title: mealLineTitle(line), quantity: line.quantity, unitInCents: line.unitInCents, totalInCents: line.totalInCents })),
+      })),
+      totalInCents: groups.reduce((sum, group) => sum + group.subtotalInCents + group.deliveryFeeInCents, 0),
+    };
+  },
+
   async createGuestCheckoutSession(
     slug: string,
     input: PublicStoreCheckoutInput,
@@ -953,9 +993,15 @@ export const publicStoresService = {
       }))
       .filter((item) => item.productId && Number.isInteger(item.quantity) && item.quantity > 0);
 
-    if (itemsInput.length === 0) {
+    const mealLines = input.meals ?? [];
+    const hasFoodstuff = itemsInput.length > 0;
+    if (!hasFoodstuff && mealLines.length === 0) {
       throw new AppError("Your cart is empty", 400);
     }
+    const kitchen = mealLines.length > 0 ? await loadKitchen(vendor.id) : null;
+    if (mealLines.length > 0 && !kitchen) throw new AppError("This kitchen isn't taking orders right now.", 409, undefined, "KITCHEN_CLOSED");
+    const mealGroups = kitchen ? await costMealGroups(vendor.id, await priceMealBasket(kitchen, mealLines, normalizeText(input.postcode) || null)) : [];
+    const mealsTotalAmount = mealGroups.reduce((sum, group) => sum + group.totalInCents, 0);
 
     const products = await prisma.product.findMany({
       where: {
@@ -982,19 +1028,21 @@ export const publicStoresService = {
 
     const productMap = new Map(products.map((product) => [product.id, product]));
     const currencySet = new Set(products.map((product) => product.currency.toLowerCase()));
+    if (kitchen) currencySet.add(kitchen.vendor.currency.toLowerCase());
     if (currencySet.size !== 1) {
       throw new AppError("All products in this checkout must use the same currency", 400);
     }
-    const currency = products[0]?.currency.toLowerCase() ?? "eur";
+    const currency = [...currencySet][0];
 
     const normalizedCountry = normalizeText(input.country);
-    if (!normalizedCountry) {
+    if (hasFoodstuff && !normalizedCountry) {
       throw new AppError("Delivery country is required", 400);
     }
 
     // Find a delivery zone — prefer vendor-specific, fall back to global,
-    // and pick the one whose currency matches the products.
-    const vendorZone = await prisma.deliveryZone.findFirst({
+    // and pick the one whose currency matches the products. Meals use the
+    // kitchen's own delivery areas instead.
+    const vendorZone = !hasFoodstuff ? null : await prisma.deliveryZone.findFirst({
       where: {
         vendorId: vendor.id,
         country: { equals: normalizedCountry, mode: "insensitive" },
@@ -1003,7 +1051,7 @@ export const publicStoresService = {
     });
 
     let baseZone = vendorZone;
-    if (!baseZone || baseZone.currency.toLowerCase() !== currency) {
+    if (hasFoodstuff && (!baseZone || baseZone.currency.toLowerCase() !== currency)) {
       // Fall back to a global zone (no vendorId) whose currency matches
       const globalZone = await prisma.deliveryZone.findFirst({
         where: {
@@ -1022,7 +1070,7 @@ export const publicStoresService = {
       }
     }
 
-    if (!baseZone) {
+    if (hasFoodstuff && !baseZone) {
       throw new AppError(`Delivery to "${normalizedCountry}" is not available`, 400);
     }
 
@@ -1057,7 +1105,7 @@ export const publicStoresService = {
       );
     }
 
-    const deliveryFeeAmount = baseZone.baseFeeAmount + Math.ceil(totalWeight / 1000) * baseZone.feePerKgAmount;
+    const deliveryFeeAmount = baseZone ? baseZone.baseFeeAmount + Math.ceil(totalWeight / 1000) * baseZone.feePerKgAmount : 0;
     const buyer = await ensureGuestBuyer(input);
     const promo = input.promoCode ? await getPublicPromoForVendor(vendor.id, input.promoCode) : null;
     const eligibleProductIds = new Set(promo?.productIds ?? []);
@@ -1094,7 +1142,8 @@ export const publicStoresService = {
     const platformFeeAmount = calcPlatformFee(subtotalAmount, commission.platformFeeBps);
     const totalAmount = subtotalAmount + deliveryFeeAmount;
     const vendorEarningsAmount = totalAmount - platformFeeAmount;
-    if (totalAmount <= 0) {
+    const checkoutTotalAmount = totalAmount + mealsTotalAmount;
+    if ((hasFoodstuff && totalAmount <= 0) || checkoutTotalAmount <= 0) {
       throw new AppError("The checkout total must be greater than zero", 400);
     }
     const deliveryAddress = [normalizeText(input.streetAddress), normalizeText(input.city), normalizeText(input.postcode), normalizedCountry]
@@ -1119,7 +1168,7 @@ export const publicStoresService = {
 
     const saveSellerEmailOptIn = input.sellerEmailOptIn === true && await launchSettingsService.isOn("SELLER_EMAIL_PERMISSION");
 
-    const placed = await prisma.$transaction(async (tx) => {
+    const place = () => prisma.$transaction(async (tx) => {
       for (const item of pricedItems) {
         const updated = await tx.product.updateMany({
           where: { id: item.productId, vendorId: vendor.id, isActive: true, stock: { gte: item.quantity } },
@@ -1135,7 +1184,7 @@ export const publicStoresService = {
       const checkout = await tx.checkout.create({
         data: {
           buyerId: buyer.id,
-          totalAmount,
+          totalAmount: checkoutTotalAmount,
           currency,
           status: "PENDING",
           attemptKey: input.attemptKey ?? null,
@@ -1159,6 +1208,16 @@ export const publicStoresService = {
         select: { id: true },
       });
 
+      const mealOrders = kitchen
+        ? await createMealOrders(tx, { kitchen, groups: mealGroups, checkoutId: checkout.id, buyer, currency, deliveryAddress })
+        : [];
+      if (!hasFoodstuff) {
+        if (saveSellerEmailOptIn) {
+          await sellerPermissionService.grantAtCheckout(tx, { vendorId: vendor.id, userId: buyer.id, orderId: mealOrders[0].id, storeName: vendor.storeName });
+        }
+        return { checkoutId: checkout.id, orderIds: mealOrders.map((entry) => entry.id), orderNumber: mealOrders[0].orderNumber };
+      }
+
       const orderNumber = `Eki-${crypto.randomBytes(3).toString("hex").slice(0, 5).toUpperCase()}`;
       const order = await tx.order.create({
         data: {
@@ -1178,7 +1237,7 @@ export const publicStoresService = {
           withdrawalFeeBps: commission.withdrawalFeeBps,
           totalAmount,
           currency,
-          deliveryZoneId: baseZone.id,
+          deliveryZoneId: baseZone?.id,
           deliveryAddress,
           guestLinkPending: buyer.guestLinkPending,
         },
@@ -1244,16 +1303,26 @@ export const publicStoresService = {
         await sellerPermissionService.grantAtCheckout(tx, { vendorId: vendor.id, userId: buyer.id, orderId: order.id, storeName: vendor.storeName });
       }
 
-      return { checkoutId: checkout.id, orderId: order.id, orderNumber: order.orderNumber };
-    }, { isolationLevel: "Serializable" }).catch(async (error: unknown) => {
-      // Two taps at once: the database let one through. The other gets its payment page.
-      const lostRace = error instanceof Prisma.PrismaClientKnownRequestError && (error.code === "P2002" || error.code === "P2034");
-      const earlier = lostRace && input.attemptKey ? await resumeCheckoutAttempt(input.attemptKey, vendor.id, publicBaseUrl, vendor.storeSlug) : null;
-      if (earlier) return earlier;
-      throw error;
-    });
+      return { checkoutId: checkout.id, orderIds: [order.id, ...mealOrders.map((entry) => entry.id)], orderNumber: order.orderNumber };
+    }, { isolationLevel: "Serializable" });
+    const placeOnce = async (triesLeft: number): Promise<Awaited<ReturnType<typeof place>> | CheckoutSessionResult> => {
+      try {
+        return await place();
+      } catch (error) {
+        // Two taps at once: the database let one through. The other gets its payment page.
+        const lostRace = error instanceof Prisma.PrismaClientKnownRequestError && (error.code === "P2002" || error.code === "P2034");
+        const earlier = lostRace && input.attemptKey ? await resumeCheckoutAttempt(input.attemptKey, vendor.id, publicBaseUrl, vendor.storeSlug) : null;
+        if (earlier) return earlier;
+        // Two different buyers for the same day or stock: look again at what is left.
+        if (lostRace && triesLeft > 0) return placeOnce(triesLeft - 1);
+        if (lostRace) throw new AppError("Lots of people are ordering right now. Please try again.", 409, undefined, "TRY_AGAIN");
+        throw error;
+      }
+    };
+    const placed = await placeOnce(3);
     if ("checkoutUrl" in placed) return placed;
-    const { checkoutId, orderId, orderNumber } = placed;
+    const { checkoutId, orderNumber } = placed;
+    const orderIds = placed.orderIds.join(",");
 
     void dispatchNotificationsAfterCommit();
 
@@ -1261,14 +1330,16 @@ export const publicStoresService = {
     try {
       session = await stripe.checkout.sessions.create({
         mode: "payment",
-        customer_email: normalizeEmail(input.email),
+        // The places are held for 30 minutes, so the payment page closes with them.
+        ...(mealGroups.length > 0 ? { expires_at: Math.floor(Date.now() / 1000) + 31 * 60 } : {}),
+        customer_email: buyer.email,
         success_url: `${publicBaseUrl}/store/${vendor.storeSlug}/confirmed?session_id={CHECKOUT_SESSION_ID}`,
         cancel_url: `${publicBaseUrl}/store/${vendor.storeSlug}/checkout?cancelled=true`,
         metadata: {
           kind: "public_store_checkout",
           checkoutId,
           buyerId: buyer.id,
-          orderIds: orderId,
+          orderIds,
           vendorIds: vendor.id,
           orderNumber,
           storeSlug: vendor.storeSlug,
@@ -1281,7 +1352,7 @@ export const publicStoresService = {
             kind: "public_store_checkout",
             checkoutId,
             buyerId: buyer.id,
-            orderIds: orderId,
+            orderIds,
             vendorIds: vendor.id,
             orderNumber,
             storeSlug: vendor.storeSlug,
@@ -1315,6 +1386,19 @@ export const publicStoresService = {
                 },
               }]
             : []),
+          ...mealGroups.flatMap((group) => [
+            ...group.lines.map((line) => ({
+              quantity: 1,
+              price_data: {
+                currency,
+                unit_amount: line.totalInCents,
+                product_data: { name: `${mealLineTitle(line)} x ${line.quantity}`.slice(0, 250), description: `${group.date}, ${group.from} to ${group.to}`, metadata: { productId: line.productId } },
+              },
+            })),
+            ...(group.deliveryFeeInCents > 0
+              ? [{ quantity: 1, price_data: { currency, unit_amount: group.deliveryFeeInCents, product_data: { name: "Local delivery", description: `${group.date}, ${group.from} to ${group.to}` } } }]
+              : []),
+          ]),
         ],
       }, { idempotencyKey: `web-checkout-${checkoutId}` });
 

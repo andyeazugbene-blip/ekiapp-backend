@@ -1,3 +1,4 @@
+import { handoverOf } from "../home-cook/meal-handover";
 import { orderTrackUrl } from "../public-stores/order-track-link";
 import { eventsService, EVENT_NAMES } from "../events/events.service";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
@@ -1584,7 +1585,7 @@ class StripeWebhookService {
         try {
           const orderForEmail = await prisma.order.findUnique({
             where: { id: order.id },
-            select: { orderNumber: true, totalAmount: true, currency: true, checkout: { select: { metadata: true } }, _count: { select: { items: true } } },
+            select: { orderNumber: true, totalAmount: true, currency: true, vendorId: true, status: true, fulfilment: true, fulfilOn: true, fulfilFrom: true, fulfilTo: true, deliveryAddress: true, checkout: { select: { metadata: true } }, _count: { select: { items: true } } },
           });
           const placedOnWeb = (orderForEmail?.checkout?.metadata as { source?: unknown } | null | undefined)?.source === "public_store";
 
@@ -1599,6 +1600,7 @@ class StripeWebhookService {
               storeName: vendorInfo.storeName ?? "Eki Store",
               storeSupportEmail: vendorInfo.contactEmail ?? undefined,
               trackUrl: placedOnWeb ? orderTrackUrl(order.id) : undefined,
+              handover: await handoverOf(orderForEmail),
             });
             await enqueueEmail({
               to: buyer.email,
@@ -1616,6 +1618,7 @@ class StripeWebhookService {
       }
 
       // ─── Vendor notification ─────────────────────────────────────────
+      const handover = await prisma.order.findUnique({ where: { id: order.id } }).then((row) => (row ? handoverOf(row) : null)).catch(() => null);
       if (vendorInfo.userId) {
         // Single send — see buyer notification above for why this isn't
         // also followed by a separate pushNotifications.vendorNewOrder() call.
@@ -1623,7 +1626,7 @@ class StripeWebhookService {
           userId: vendorInfo.userId,
           type: NotificationType.BALANCE_CREDITED,
           title: "New Order! 🛒",
-          body: "You have a new order to process.",
+          body: handover ? `New order for ${handover.when}.` : "You have a new order to process.",
           data: { type: "new_order", orderId: order.id },
         }).catch(() => {});
 

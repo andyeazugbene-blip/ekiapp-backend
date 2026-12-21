@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 
 import { AppError } from "../../shared/errors/app-error";
 import type { PublicStoreEventType, TrackPublicStoreEventInput } from "./public-stores.types";
+import { parseMealLines } from "../home-cook/meal-basket.service";
 import { publicStoresService } from "./public-stores.service";
 import { followsService } from "../follows/follows.service";
 
@@ -142,25 +143,30 @@ function parseCheckoutBody(body: unknown) {
       })
     : [];
 
-  if (items.length === 0) {
+  const meals = parseMealLines(raw.meals);
+  if (items.length === 0 && meals.length === 0) {
     throw new AppError("Your cart is empty", 400);
   }
+  // Someone collecting a meal has no address to give.
+  const needsAddress = items.length > 0 || meals.some((meal) => meal.fulfilment === "LOCAL_DELIVERY");
+  const address = (field: string) => (needsAddress ? requireText(field) : typeof raw[field] === "string" ? raw[field].trim() : "");
 
   return {
     firstName: requireText("firstName"),
     lastName: requireText("lastName"),
     email: requireText("email").toLowerCase(),
     phone: requireText("phone"),
-    streetAddress: requireText("streetAddress"),
-    city: requireText("city"),
-    postcode: requireText("postcode"),
-    country: requireText("country"),
+    streetAddress: address("streetAddress"),
+    city: address("city"),
+    postcode: address("postcode"),
+    country: address("country"),
     promoCode: typeof raw.promoCode === "string" && raw.promoCode.trim() ? raw.promoCode.trim().toUpperCase() : undefined,
     // Older pages and app builds send no key and check out as before.
     attemptKey: parseAttemptKey(raw.attemptKey),
     previousAttemptKey: parseAttemptKey(raw.previousAttemptKey),
     sellerEmailOptIn: raw.sellerEmailOptIn === true,
     items,
+    meals,
   };
 }
 
@@ -243,9 +249,18 @@ export async function verifyPublicStoreOrderLookup(request: Request, response: R
 
 export async function createPublicStoreCheckoutSession(request: Request, response: Response): Promise<void> {
   const slug = parseSlug(request);
-  const input = parseCheckoutBody(request.body);
+  const input = { ...parseCheckoutBody(request.body), signedInUserId: request.user?.id };
   const result = await publicStoresService.createGuestCheckoutSession(slug, input);
   response.status(201).json(result);
+}
+
+export async function getPublicMenu(request: Request, response: Response): Promise<void> {
+  response.status(200).json({ menu: await publicStoresService.getMenu(parseSlug(request)) });
+}
+
+export async function quotePublicMeals(request: Request, response: Response): Promise<void> {
+  const postcode = typeof request.body?.postcode === "string" ? request.body.postcode.trim().slice(0, 20) : "";
+  response.status(200).json(await publicStoresService.quoteMeals(parseSlug(request), parseMealLines(request.body?.meals), postcode || null));
 }
 
 export async function requestWebStoreFollow(request: Request, response: Response): Promise<void> {

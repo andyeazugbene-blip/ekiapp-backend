@@ -400,6 +400,11 @@ model Vendor {
   sellerPermissions               SellerPermission[]
   sellingCategories               VendorSellingCategory[]
   homeCookProfile                 HomeCookProfile?
+  kitchenSchedule                 KitchenSchedule?
+  kitchenDeliveryAreas            KitchenDeliveryArea[]
+  kitchenDateRules                KitchenDateRule[]
+  cookingDays                     CookingDay[]
+  meals                           Meal[]
   homeCookChecks                  HomeCookCheck[]
   marketWaitlist                  HomeCookMarketWaitlist[]
 
@@ -540,6 +545,10 @@ model Product {
   renewalItems              RenewalItem[]
   bundleItems               BundleItem[]
   flashSales                FlashSale[]
+  // A MEAL is sold only through its Meal row. It keeps isActive=false and
+  // status=DRAFT here, so every foodstuff list, cart and bundle passes it by.
+  offerType                 OfferType                  @default(FOODSTUFF)
+  meal                      Meal?
   createdAt                 DateTime                   @default(now())
   updatedAt                 DateTime                   @updatedAt
 
@@ -637,6 +646,14 @@ model Order {
   deliveryAddress       String?
   notes                 String?
   deliveredAt           DateTime?
+  // Meals only. fulfilOn is the kitchen's local day; the times are its local clock.
+  mealMethod            HomeCookMethod?
+  fulfilment            OrderFulfilment?
+  fulfilOn              DateTime?            @db.Date
+  fulfilFrom            String?
+  fulfilTo              String?
+  cookingDayId          String?
+  cookingDay            CookingDay?          @relation(fields: [cookingDayId], references: [id], onDelete: SetNull)
   checkout              Checkout?            @relation(fields: [checkoutId], references: [id], onDelete: SetNull)
   buyer                 User                 @relation("BuyerOrders", fields: [buyerId], references: [id], onDelete: Restrict)
   deliveryZone          DeliveryZone?        @relation(fields: [deliveryZoneId], references: [id], onDelete: SetNull)
@@ -663,6 +680,7 @@ model Order {
   @@index([escrowType, status])
   @@index([sellerPlanId])
   @@index([commissionTierId])
+  @@index([vendorId, fulfilOn])
   @@index([createdAt])
 }
 
@@ -704,6 +722,10 @@ model OrderItem {
   costCurrency String?
   currency     String   @default("EUR")
   productTitle String
+  // Meals only: what was chosen, with the price, allergens and wording on the day it was ordered.
+  mealSnapshot Json?
+  buyerNote    String?
+  portions     Int      @default(0)
   order        Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
   product      Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
   vendor       Vendor   @relation(fields: [vendorId], references: [id], onDelete: Restrict)
@@ -5058,4 +5080,132 @@ model HomeCookMarketWaitlist {
 
   @@unique([vendorId, countryCode, regionCode])
   @@index([countryCode, regionCode, notifiedAt])
+}
+
+enum OfferType {
+  FOODSTUFF
+  MEAL
+}
+
+enum MealStatus {
+  DRAFT
+  LIVE
+  PAUSED
+}
+
+enum OrderFulfilment {
+  COLLECTION
+  LOCAL_DELIVERY
+}
+
+enum CookingDayStatus {
+  DRAFT
+  OPEN
+  CLOSED
+  CANCELLED
+}
+
+/// A dish with its sizes, extras and food information. Title, photos and the
+/// "from" price live on its Product row, which every order line points at.
+model Meal {
+  productId          String           @id
+  vendorId           String
+  status             MealStatus       @default(DRAFT)
+  soldBy             HomeCookMethod[] @default([])
+  sizes              Json
+  groups             Json             @default("[]")
+  allergens          String[]         @default([])
+  mayContain         String[]         @default([])
+  // Set when the seller confirms the allergens above, including "none of these".
+  allergensCheckedAt DateTime?
+  ingredients        String?
+  prepacked          Boolean          @default(false)
+  storage            String? // CHILLED | FROZEN | AMBIENT, ready-made only
+  useBy              DateTime?        @db.Date
+  // Goes up on every edit, so a basket built on old choices is noticed.
+  version            Int              @default(1)
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  product            Product          @relation(fields: [productId], references: [id], onDelete: Cascade)
+  vendor             Vendor           @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  cookingDays        CookingDayMeal[]
+
+  @@index([vendorId, status])
+}
+
+/// How a kitchen takes orders and hands food over.
+model KitchenSchedule {
+  vendorId          String    @id
+  weekdays          Int[]     @default([]) // 0 Sunday to 6 Saturday, made to order and ready-made
+  windows           Json      @default("[]") // [{from:"16:00",to:"18:00",maxOrders:null}]
+  noticeHours       Int       @default(48)
+  horizonDays       Int       @default(30)
+  dailyPortions     Int? // shared by every way of selling on one day
+  collectionOn      Boolean   @default(false)
+  collectionArea    String? // shown to everyone
+  collectionAddress String? // shown only after payment
+  collectionNote    String?
+  deliveryOn        Boolean   @default(false)
+  pausedAt          DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  vendor            Vendor    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+}
+
+model KitchenDeliveryArea {
+  id              String   @id @default(cuid())
+  vendorId        String
+  name            String
+  postcodes       String[]
+  feeInCents      Int
+  minOrderInCents Int      @default(0)
+  createdAt       DateTime @default(now())
+  vendor          Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@index([vendorId])
+}
+
+/// A day off, or a day with its own limit.
+model KitchenDateRule {
+  id            String   @id @default(cuid())
+  vendorId      String
+  date          DateTime @db.Date
+  closed        Boolean  @default(false)
+  dailyPortions Int?
+  vendor        Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@unique([vendorId, date])
+}
+
+model CookingDay {
+  id          String           @id @default(cuid())
+  vendorId    String
+  date        DateTime         @db.Date
+  name        String?
+  orderBy     DateTime
+  status      CookingDayStatus @default(DRAFT)
+  maxPortions Int?
+  windows     Json             @default("[]")
+  collection  Boolean          @default(true)
+  delivery    Boolean          @default(false)
+  publishedAt DateTime?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  vendor      Vendor           @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  meals       CookingDayMeal[]
+  orders      Order[]
+
+  @@index([vendorId, date])
+  @@index([status, date])
+}
+
+model CookingDayMeal {
+  cookingDayId String
+  productId    String
+  maxPortions  Int?
+  cookingDay   CookingDay @relation(fields: [cookingDayId], references: [id], onDelete: Cascade)
+  meal         Meal       @relation(fields: [productId], references: [productId], onDelete: Cascade)
+
+  @@id([cookingDayId, productId])
+  @@index([productId])
 }

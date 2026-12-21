@@ -127,7 +127,10 @@ export const emailTemplates = {
     storeSupportEmail?: string;
     /** Private tracking page, for orders placed on the website. */
     trackUrl?: string;
+    /** Home Cook: when and where the food changes hands. */
+    handover?: { label: string; when: string; address: string | null; note: string | null } | null;
   }): { subject: string; html: string } {
+    const handover = params.handover;
     return {
       subject: `🧾 Payment received — ${params.orderNumber}`,
       html: baseLayout(`
@@ -141,7 +144,12 @@ export const emailTemplates = {
             <tr><td style="padding: 6px 0; border-top: 1px solid #e5e7eb; color: #6b7280;">Amount paid</td><td style="padding: 6px 0; border-top: 1px solid #e5e7eb; text-align: right; font-weight: 700; font-size: 18px; color: #059669;">${formatAmount(params.totalAmount, params.currency)}</td></tr>
           </table>
         </div>
-        <p style="color: #6b7280; font-size: 14px;">The vendor will prepare your order and notify you when it ships.${params.trackUrl ? "" : " You can track your order status in the app."}</p>
+        ${handover ? `<div style="border: 1px solid #e5e7eb; border-radius: 12px; padding: 20px; margin: 16px 0;">
+          <p style="color: #111827; font-weight: 700; margin: 0 0 6px;">${escapeHtml(handover.label)}: ${escapeHtml(handover.when)}</p>
+          ${handover.address ? `<p style="color: #374151; margin: 0 0 6px;">${escapeHtml(handover.address)}</p>` : ""}
+          ${handover.note ? `<p style="color: #374151; margin: 0; white-space: pre-wrap;">${escapeHtml(handover.note)}</p>` : ""}
+        </div>` : ""}
+        <p style="color: #6b7280; font-size: 14px;">${handover ? "The cook is getting your food ready for this time." : "The vendor will prepare your order and notify you when it ships."}${params.trackUrl ? "" : " You can track your order status in the app."}</p>
         ${params.trackUrl ? `<a href="${params.trackUrl}" style="display: inline-block; background: #2D6654; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; margin: 8px 0 16px;">Track my order</a>
         <p style="color: #6b7280; font-size: 13px;">This link is private. Anyone who has it can see this order.</p>` : ""}
         ${params.storeSupportEmail ? `<p style="color: #6b7280; font-size: 14px;">For questions about this order, contact <a href="mailto:${params.storeSupportEmail}" style="color: #2D6654;">${params.storeSupportEmail}</a>.</p>` : ""}

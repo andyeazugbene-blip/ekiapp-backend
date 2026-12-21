@@ -308,6 +308,7 @@ export const adminProductsService = {
     });
     if (!product) throw new AppError("Product not found", 404);
     if (product.isActive) throw new AppError("Product is already live", 409, null, "ALREADY_ACTIVE");
+    if (product.offerType === "MEAL") throw new AppError("This is a Home Cook meal. The seller turns it on from their menu.", 409, null, "IS_A_MEAL");
     if (!isProductComplete(product)) {
       throw new AppError(
         "A product needs at least one image and a price above zero before it can go live.",

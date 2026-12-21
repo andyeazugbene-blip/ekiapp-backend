@@ -1,0 +1,299 @@
+import type { HomeCookMethod, OrderFulfilment, Prisma } from "@prisma/client";
+
+import { prisma } from "../../lib/prisma";
+import { AppError } from "../../shared/errors/app-error";
+import { isTakingOrders } from "./cooking-days.service";
+import { blockersFor, localDay } from "./home-cook-eligibility";
+import type { Kitchen } from "./home-cook-setup.service";
+import { asList, asObject, clockText, dayText, oneOf, optionalText, requiredText, wholeNumber } from "./input";
+import { coversPostcode, dateToDay, dayLimit, dayToDate, emptyUse, left, openDates, openWindows, tightest } from "./kitchen-calendar";
+import { readWindows } from "./kitchen-schedule-rows";
+import { loadDateRules, loadSchedule, loadUse } from "./kitchen-use";
+import { fromPrice, priceSelection, readChoices } from "./meal-options";
+
+type Client = Prisma.TransactionClient | typeof prisma;
+
+/** One meal in a basket: what was chosen, when it is for, and how it gets there. */
+export interface MealLineInput {
+  mealId: string;
+  sizeId: string;
+  optionIds: string[];
+  quantity: number;
+  note: string | null;
+  cookingDayId: string | null;
+  date: string;
+  from: string;
+  fulfilment: OrderFulfilment;
+}
+
+export function parseMealLines(value: unknown): MealLineInput[] {
+  return asList(value, "Meals", 50).map((entry) => {
+    const line = asObject(entry, "Meal");
+    return {
+      mealId: requiredText(line.mealId, "Meal", 60),
+      sizeId: requiredText(line.sizeId, "Size", 40),
+      optionIds: asList(line.optionIds, "Choices", 60).map((id) => requiredText(id, "Choice", 40)),
+      quantity: wholeNumber(line.quantity, "Quantity", 1, 100),
+      note: optionalText(line.note, "Note for the cook", 300),
+      cookingDayId: optionalText(line.cookingDayId, "Cooking day", 60),
+      date: dayText(line.date, "Date"),
+      from: clockText(line.from, "Time"),
+      fulfilment: oneOf(line.fulfilment, "way to get your food", ["COLLECTION", "LOCAL_DELIVERY"] as const),
+    };
+  });
+}
+
+export interface PricedMealLine {
+  productId: string;
+  title: string;
+  quantity: number;
+  unitInCents: number;
+  totalInCents: number;
+  /** Of the day's limit. Zero for ready-made food, which is limited by stock instead. */
+  portions: number;
+  stock: boolean;
+  note: string | null;
+  snapshot: Prisma.InputJsonObject;
+}
+/** Everything handed over together becomes one order. */
+export interface MealGroup {
+  key: string;
+  method: HomeCookMethod;
+  cookingDayId: string | null;
+  cookingDayName: string | null;
+  date: string;
+  from: string;
+  to: string;
+  fulfilment: OrderFulfilment;
+  lines: PricedMealLine[];
+  subtotalInCents: number;
+  deliveryFeeInCents: number;
+}
+
+const gone = (message: string, code = "MEAL_UNAVAILABLE") => new AppError(message, 409, undefined, code);
+const niceDay = (day: string, locale: string) => new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(dayToDate(day));
+
+/**
+ * Prices a basket and splits it into orders. Everything the browser sent is
+ * looked up again: prices, choices, dates, times, delivery and allergens.
+ */
+export async function priceMealBasket(kitchen: Kitchen, lines: MealLineInput[], postcode: string | null, now = new Date()): Promise<MealGroup[]> {
+  const { vendor, profile, place } = kitchen;
+  const meals = await prisma.meal.findMany({
+    where: { vendorId: vendor.id, status: "LIVE", productId: { in: lines.map((line) => line.mealId) } },
+    include: { product: { select: { title: true, currency: true } }, cookingDays: { select: { cookingDayId: true } } },
+  });
+  const days = await prisma.cookingDay.findMany({ where: { vendorId: vendor.id, id: { in: lines.map((line) => line.cookingDayId).filter((id): id is string => id !== null) } } });
+  const schedule = await loadSchedule(prisma, vendor.id);
+  const today = localDay(now, profile.timeZone);
+
+  const groups = new Map<string, MealGroup>();
+  for (const line of lines) {
+    const meal = meals.find((entry) => entry.productId === line.mealId);
+    if (!meal) throw gone("One of your meals isn't on the menu any more. Remove it to continue.");
+    const title = meal.product.title;
+    const day = line.cookingDayId ? days.find((entry) => entry.id === line.cookingDayId) : null;
+    if (line.cookingDayId && (!day || dateToDay(day.date) !== line.date || !meal.cookingDays.some((entry) => entry.cookingDayId === day.id))) throw gone(`${title} isn't available on that cooking day any more.`);
+    const method: HomeCookMethod = day ? "COOKING_DAY" : meal.soldBy.includes("READY_MADE") ? "READY_MADE" : "MADE_TO_ORDER";
+    if (!meal.soldBy.includes(method)) throw gone(`Choose a cooking day for ${title}.`);
+    if (blockersFor(method, kitchen.eligibility).length > 0) throw gone("This kitchen isn't taking orders right now.", "KITCHEN_CLOSED");
+    if (meal.useBy && dateToDay(meal.useBy) < line.date) throw gone(`${title} has to be collected or delivered by ${niceDay(dateToDay(meal.useBy), place.rules.dateLocale)}.`);
+    const window = (day ? readWindows(day.windows) : schedule?.input.windows ?? []).find((entry) => entry.from === line.from);
+    if (!window) throw gone(`Choose another time for ${title}.`, "MEAL_TIME_UNAVAILABLE");
+    if (line.date < today) throw gone(`Choose a new date for ${title}.`, "MEAL_TIME_UNAVAILABLE");
+
+    const choices = readChoices(meal);
+    const priced = priceSelection(title, choices, line);
+    const allergens = [...new Set([...meal.allergens, ...priced.optionAllergens])];
+    const priceLine: PricedMealLine = {
+      productId: meal.productId,
+      title,
+      quantity: line.quantity,
+      unitInCents: priced.unitInCents,
+      totalInCents: priced.unitInCents * line.quantity,
+      portions: method === "READY_MADE" ? 0 : priced.portions * line.quantity,
+      stock: method === "READY_MADE",
+      note: line.note,
+      snapshot: {
+        method, size: priced.size, choices: priced.choices, allergens,
+        mayContain: meal.mayContain.filter((entry) => !allergens.includes(entry)),
+        allergenList: place.rules.allergenList, ingredients: meal.ingredients, prepacked: meal.prepacked,
+        storage: meal.storage, useBy: meal.useBy ? dateToDay(meal.useBy) : null, version: meal.version,
+      },
+    };
+    const key = [day?.id ?? "", line.date, line.from, line.fulfilment].join("|");
+    const group: MealGroup = groups.get(key) ?? { key, method, cookingDayId: day?.id ?? null, cookingDayName: day?.name ?? null, date: line.date, from: window.from, to: window.to, fulfilment: line.fulfilment, lines: [], subtotalInCents: 0, deliveryFeeInCents: 0 };
+    // Ready-made food picked up with cooked-to-order food follows the cooking.
+    if (group.method === "READY_MADE") group.method = method;
+    group.lines.push(priceLine);
+    group.subtotalInCents += priceLine.totalInCents;
+    groups.set(key, group);
+  }
+
+  const result = [...groups.values()].sort((a, b) => a.key.localeCompare(b.key));
+  const areas = result.some((group) => group.fulfilment === "LOCAL_DELIVERY") ? await prisma.kitchenDeliveryArea.findMany({ where: { vendorId: vendor.id }, orderBy: { feeInCents: "asc" } }) : [];
+  for (const group of result) {
+    const day = days.find((entry) => entry.id === group.cookingDayId);
+    if (group.fulfilment === "COLLECTION") {
+      if (!schedule?.row.collectionOn || (day && !day.collection)) throw gone("Collection isn't available for this date. Choose delivery.", "FULFILMENT_UNAVAILABLE");
+      continue;
+    }
+    if (!schedule?.row.deliveryOn || (day && !day.delivery)) throw gone("Delivery isn't available for this date. Choose collection.", "FULFILMENT_UNAVAILABLE");
+    if (!postcode) throw new AppError(`Add your ${place.rules.words.postcode.toLowerCase()} to check delivery`, 400, undefined, "POSTCODE_NEEDED");
+    const covering = areas.filter((area) => area.postcodes.some((code) => coversPostcode(code, postcode, profile.countryCode)));
+    if (covering.length === 0) throw gone(`This kitchen doesn't deliver to ${postcode.toUpperCase()}.`, "DELIVERY_AREA_NOT_COVERED");
+    const area = covering.find((entry) => group.subtotalInCents >= entry.minOrderInCents);
+    if (!area) throw new AppError("Add a little more to reach the smallest order for delivery.", 409, { minOrderInCents: Math.min(...covering.map((entry) => entry.minOrderInCents)) }, "DELIVERY_MINIMUM");
+    group.deliveryFeeInCents = area.feeInCents;
+  }
+  await assertRoom(prisma, kitchen, result, now);
+  return result;
+}
+
+/**
+ * Is there still room for these orders? Runs once before payment starts and
+ * again inside the saving transaction, where the database refuses two buyers
+ * who both saw the last portion.
+ */
+export async function assertRoom(client: Client, kitchen: Kitchen, groups: MealGroup[], now = new Date()): Promise<void> {
+  if (groups.length === 0) return;
+  const { vendor, profile, place } = kitchen;
+  const dates = groups.map((group) => group.date).sort();
+  const [from, to] = [dates[0], dates[dates.length - 1]];
+  const schedule = await loadSchedule(client, vendor.id);
+  const rules = await loadDateRules(client, vendor.id, from, to);
+  const use = await loadUse(client, vendor.id, from, to);
+  const days = await client.cookingDay.findMany({ where: { vendorId: vendor.id, id: { in: groups.map((group) => group.cookingDayId).filter((id): id is string => id !== null) } }, include: { meals: true } });
+  if (schedule?.input.paused) throw gone("This kitchen has paused new orders.", "KITCHEN_CLOSED");
+
+  for (const group of groups) {
+    const used = use.get(group.date) ?? emptyUse();
+    use.set(group.date, used);
+    const when = niceDay(group.date, place.rules.dateLocale);
+    const full = () => gone(`${when} is full. Choose another date.`, "DATE_FULL");
+    const portions = group.lines.reduce((sum, line) => sum + line.portions, 0);
+    let windows;
+    if (group.cookingDayId) {
+      const day = days.find((entry) => entry.id === group.cookingDayId);
+      if (!day || !isTakingOrders(day, now)) throw gone(`Orders for ${when} have closed.`, "DATE_FULL");
+      windows = openWindows(group.date, readWindows(day.windows), used, now, profile.timeZone);
+      const roomForDay = left(day.maxPortions, used.byCookingDay[day.id]);
+      if (roomForDay !== null && portions > roomForDay) throw roomForDay === 0 ? full() : gone(`Only ${roomForDay} left for ${when}.`, "NOT_ENOUGH_LEFT");
+      const wanted = new Map<string, { title: string; portions: number }>();
+      for (const line of group.lines) wanted.set(line.productId, { title: line.title, portions: (wanted.get(line.productId)?.portions ?? 0) + line.portions });
+      for (const [productId, want] of wanted) {
+        const key = `${day.id}:${productId}`;
+        const room = left(day.meals.find((entry) => entry.productId === productId)?.maxPortions, used.byCookingDayMeal[key]);
+        if (room !== null && want.portions > room) throw gone(room === 0 ? `${want.title} is sold out for ${when}.` : `Only ${room} of ${want.title} left for ${when}.`, "NOT_ENOUGH_LEFT");
+        used.byCookingDayMeal[key] = (used.byCookingDayMeal[key] ?? 0) + want.portions;
+      }
+      used.byCookingDay[day.id] = (used.byCookingDay[day.id] ?? 0) + portions;
+    } else {
+      if (!schedule) throw full();
+      const noticeHours = group.lines.some((line) => !line.stock) ? schedule.input.noticeHours : 0;
+      const open = openDates({ schedule: { ...schedule.input, noticeHours, ...(portions === 0 ? { dailyPortions: null } : {}) }, rules: portions === 0 ? new Map([...rules].map(([date, rule]) => [date, { ...rule, dailyPortions: null }])) : rules, use, now, timeZone: profile.timeZone }).find((entry) => entry.date === group.date);
+      if (!open) throw full();
+      windows = open.windows;
+    }
+    if (!windows.some((window) => window.from === group.from)) throw gone(`That time on ${when} isn't available any more. Choose another.`, "MEAL_TIME_UNAVAILABLE");
+    // One limit for the whole kitchen, whichever way the food was sold.
+    const roomInKitchen = left(dayLimit(schedule?.input ?? null, rules.get(group.date)), used.portions);
+    if (portions > 0 && roomInKitchen !== null && portions > roomInKitchen) throw roomInKitchen === 0 ? full() : gone(`Only ${roomInKitchen} left for ${when}.`, "NOT_ENOUGH_LEFT");
+    used.portions += portions;
+    used.byWindow[group.from] = (used.byWindow[group.from] ?? 0) + 1;
+  }
+}
+
+/** Inside the saving transaction: check room once more and take ready-made stock. */
+export async function reserveMeals(tx: Prisma.TransactionClient, kitchen: Kitchen, groups: MealGroup[]): Promise<void> {
+  await assertRoom(tx, kitchen, groups);
+  for (const line of groups.flatMap((group) => group.lines)) {
+    if (!line.stock) continue;
+    const taken = await tx.product.updateMany({ where: { id: line.productId, stock: { gte: line.quantity } }, data: { stock: { decrement: line.quantity }, stockVersion: { increment: 1 } } });
+    if (taken.count !== 1) throw gone(`There isn't enough ${line.title} left.`, "NOT_ENOUGH_LEFT");
+  }
+}
+
+/** The menu buyers see. Null while there is nothing a buyer could order here. */
+export async function publicMenu(kitchen: Kitchen, now = new Date()) {
+  const { vendor, profile, place, eligibility } = kitchen;
+  const methods = (["COOKING_DAY", "MADE_TO_ORDER", "READY_MADE"] as const).filter((method) => blockersFor(method, eligibility).length === 0);
+  if (methods.length === 0) return null;
+  const today = localDay(now, profile.timeZone);
+  const [rows, schedule, areas, dayRows] = await Promise.all([
+    prisma.meal.findMany({ where: { vendorId: vendor.id, status: "LIVE", soldBy: { hasSome: [...methods] } }, include: { product: true }, orderBy: { createdAt: "asc" }, take: 200 }),
+    loadSchedule(prisma, vendor.id),
+    prisma.kitchenDeliveryArea.findMany({ where: { vendorId: vendor.id }, orderBy: { createdAt: "asc" } }),
+    prisma.cookingDay.findMany({ where: { vendorId: vendor.id, status: "OPEN", orderBy: { gt: now }, date: { gte: dayToDate(today) } }, include: { meals: true }, orderBy: { date: "asc" }, take: 30 }),
+  ]);
+  if (rows.length === 0 || !schedule) return null;
+  const lastDay = [today, ...dayRows.map((day) => dateToDay(day.date)), dateToDay(new Date(now.getTime() + (schedule.input.horizonDays + 1) * 86_400_000))].sort().pop()!;
+  const [rules, use] = await Promise.all([loadDateRules(prisma, vendor.id, today, lastDay), loadUse(prisma, vendor.id, today, lastDay)]);
+  const { paused } = schedule.input;
+  const open = { rules, use, now, timeZone: profile.timeZone };
+
+  const cookingDays = methods.includes("COOKING_DAY") && !paused
+    ? dayRows.flatMap((day) => {
+        const date = dateToDay(day.date);
+        const used = use.get(date) ?? emptyUse();
+        const room = tightest(left(day.maxPortions, used.byCookingDay[day.id]), left(dayLimit(schedule.input, rules.get(date)), used.portions));
+        const windows = openWindows(date, readWindows(day.windows), used, now, profile.timeZone);
+        const meals = day.meals
+          .filter((entry) => rows.some((row) => row.productId === entry.productId && row.soldBy.includes("COOKING_DAY")))
+          .map((entry) => ({ mealId: entry.productId, portionsLeft: tightest(room, left(entry.maxPortions, used.byCookingDayMeal[`${day.id}:${entry.productId}`])) }));
+        const collection = day.collection && schedule.row.collectionOn;
+        const delivery = day.delivery && schedule.row.deliveryOn;
+        if (windows.length === 0 || meals.length === 0 || (!collection && !delivery)) return [];
+        return [{ id: day.id, date, name: day.name, orderBy: day.orderBy, windows, collection, delivery, portionsLeft: room, meals }];
+      })
+    : [];
+  const orderDates = methods.includes("MADE_TO_ORDER") ? openDates({ schedule: schedule.input, ...open }) : [];
+  const withoutLimits = new Map([...rules].map(([date, rule]) => [date, { ...rule, dailyPortions: null }]));
+  const readyDates = methods.includes("READY_MADE") ? openDates({ schedule: { ...schedule.input, noticeHours: 0, dailyPortions: null }, ...open, rules: withoutLimits }) : [];
+
+  return {
+    paused,
+    currency: vendor.currency,
+    kitchen: {
+      name: vendor.storeName,
+      cuisines: profile.cuisines,
+      cookingStyle: profile.cookingStyle,
+      serviceArea: profile.serviceArea,
+      businessAddress: profile.buyerFacingAddress,
+      timeZone: profile.timeZone,
+      dateLocale: place.rules.dateLocale,
+      words: place.rules.words,
+      tax: place.rules.tax,
+      prepacked: rows.some((row) => row.prepacked),
+    },
+    collection: schedule.row.collectionOn ? { area: schedule.row.collectionArea } : null,
+    delivery: schedule.row.deliveryOn ? { areas: areas.map(({ name, feeInCents, minOrderInCents }) => ({ name, feeInCents, minOrderInCents })) } : null,
+    meals: rows.map((row) => {
+      const choices = readChoices(row);
+      return {
+        id: row.productId,
+        title: row.product.title,
+        description: row.product.description,
+        images: row.product.images,
+        fromPriceInCents: fromPrice(choices.sizes),
+        ...choices,
+        allergens: row.allergens,
+        mayContain: row.mayContain,
+        ingredients: row.ingredients,
+        prepacked: row.prepacked,
+        storage: row.storage,
+        useBy: row.useBy ? dateToDay(row.useBy) : null,
+        madeToOrder: row.soldBy.includes("MADE_TO_ORDER") && methods.includes("MADE_TO_ORDER"),
+        readyMade: row.soldBy.includes("READY_MADE"),
+        stock: row.soldBy.includes("READY_MADE") ? row.product.stock : null,
+        soldOut: row.soldBy.includes("READY_MADE")
+          ? row.product.stock === 0 || readyDates.length === 0 || (row.useBy !== null && dateToDay(row.useBy) < today)
+          : !(row.soldBy.includes("MADE_TO_ORDER") && orderDates.length > 0) && !cookingDays.some((day) => day.meals.some((entry) => entry.mealId === row.productId && entry.portionsLeft !== 0)),
+      };
+    }),
+    cookingDays,
+    orderDates,
+    readyDates,
+  };
+}
+export type PublicMenu = NonNullable<Awaited<ReturnType<typeof publicMenu>>>;

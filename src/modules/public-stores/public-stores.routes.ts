@@ -6,6 +6,7 @@ import { asyncHandler } from "../../shared/utils/async-handler";
 import {
   confirmWebStoreFollow,
   createPublicStoreCheckoutSession,
+  getPublicMenu,
   getPublicStorePromo,
   getPublicStore,
   requestGlobalPublicStoreOrderLookup,
@@ -14,6 +15,7 @@ import {
   requestWebStoreFollow,
   trackPublicStoreEvent,
   listPublicStoreProducts,
+  quotePublicMeals,
   verifyPublicStoreOrderLookup,
   verifyGlobalPublicStoreOrderLookup,
 } from "./public-stores.controller";
@@ -33,6 +35,8 @@ publicStoresRouter.get("/:slug", asyncHandler(getPublicStore));
 publicStoresRouter.get("/:slug/products", asyncHandler(listPublicStoreProducts));
 publicStoresRouter.get("/:slug/promo/:code", asyncHandler(getPublicStorePromo));
 publicStoresRouter.post("/:slug/events", optionalAuthenticate, asyncHandler(trackPublicStoreEvent));
-publicStoresRouter.post("/:slug/checkout", asyncHandler(createPublicStoreCheckoutSession));
+publicStoresRouter.get("/:slug/menu", asyncHandler(getPublicMenu));
+publicStoresRouter.post("/:slug/menu/quote", asyncHandler(quotePublicMeals));
+publicStoresRouter.post("/:slug/checkout", optionalAuthenticate, asyncHandler(createPublicStoreCheckoutSession));
 publicStoresRouter.post("/:slug/order-lookup/request", asyncHandler(requestPublicStoreOrderLookup));
 publicStoresRouter.post("/:slug/order-lookup/verify", asyncHandler(verifyPublicStoreOrderLookup));

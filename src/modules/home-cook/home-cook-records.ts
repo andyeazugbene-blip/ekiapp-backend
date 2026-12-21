@@ -37,4 +37,10 @@ export async function eraseKitchen(vendorId: string, tx: Prisma.TransactionClien
   await tx.homeCookMarketWaitlist.deleteMany({ where: { vendorId } });
   await tx.homeCookCheck.deleteMany({ where: { vendorId } });
   await tx.homeCookProfile.deleteMany({ where: { vendorId } });
+  await tx.kitchenDeliveryArea.deleteMany({ where: { vendorId } });
+  await tx.kitchenDateRule.deleteMany({ where: { vendorId } });
+  await tx.kitchenSchedule.deleteMany({ where: { vendorId } });
+  await tx.cookingDay.updateMany({ where: { vendorId, status: { in: ["DRAFT", "OPEN"] } }, data: { status: "CLOSED" } });
+  // Meals stay as records behind past orders, but nobody can buy them.
+  await tx.meal.updateMany({ where: { vendorId, status: "LIVE" }, data: { status: "PAUSED" } });
 }

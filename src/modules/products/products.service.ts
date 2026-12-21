@@ -238,6 +238,9 @@ export const productsService = {
     if (product.vendorId !== vendor.id) {
       throw new AppError("Forbidden", 403);
     }
+    if (product.offerType === "MEAL") {
+      throw new AppError("Open this meal from your Home Cook menu to change it", 409, null, "IS_A_MEAL");
+    }
 
     // currency is destructured out and discarded even though UpdateProductInput
     // no longer declares it — a product's currency always inherits from its
@@ -317,7 +320,7 @@ export const productsService = {
   async listMyProducts(userId: string): Promise<Product[]> {
     const vendorId = await getVendorIdForUser(userId);
     return prisma.product.findMany({
-      where: { vendorId },
+      where: { vendorId, offerType: "FOODSTUFF" },
       orderBy: CURSOR_ORDER_BY,
     });
   },
@@ -340,6 +343,9 @@ export const productsService = {
     if (product.vendorId !== vendorId) {
       throw new AppError("Forbidden", 403);
     }
+    if (product.offerType === "MEAL") {
+      throw new AppError("Open this meal from your Home Cook menu to change it", 409, null, "IS_A_MEAL");
+    }
 
     return prisma.product.update({
       where: { id: productId },
@@ -358,6 +364,9 @@ export const productsService = {
     }
     if (product.vendorId !== vendor.id) {
       throw new AppError("Forbidden", 403);
+    }
+    if (product.offerType === "MEAL") {
+      throw new AppError("Open this meal from your Home Cook menu to change it", 409, null, "IS_A_MEAL");
     }
     if (product.status !== "PAUSED") {
       throw new AppError("Only a paused listing can be resumed this way.", 409, null, "NOT_PAUSED");

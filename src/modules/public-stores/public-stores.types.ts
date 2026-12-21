@@ -161,6 +161,8 @@ export interface PublicStoreTrackedOrderContact {
 }
 
 export interface PublicStoreTrackedOrder {
+  /** Home Cook: when and where the food changes hands. Null for foodstuffs. */
+  handover: import("../home-cook/meal-handover").Handover | null;
   id: string;
   orderNumber: string;
   vendorId: string;

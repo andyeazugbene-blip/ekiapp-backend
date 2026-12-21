@@ -7,9 +7,12 @@ import { require2fa } from "../../middlewares/require-2fa";
 import { AppError } from "../../shared/errors/app-error";
 import { asyncHandler } from "../../shared/utils/async-handler";
 import { requireAuditReason } from "../../shared/utils/audit";
+import { cookingDaysService } from "./cooking-days.service";
 import { homeCookReviewService } from "./home-cook-review.service";
 import { homeCookSetupService } from "./home-cook-setup.service";
+import { kitchenScheduleService } from "./kitchen-schedule.service";
 import { marketFoodRulesService } from "./market-food-rules.service";
+import { mealsService } from "./meals.service";
 
 function userId(request: Request): string {
   if (!request.user) throw new AppError("Unauthorized", 401);
@@ -47,6 +50,65 @@ homeCookRouter.post("/me/submit", asyncHandler(async (request, response) => {
 }));
 homeCookRouter.post("/me/waitlist", asyncHandler(async (request, response) => {
   response.json(await homeCookSetupService.joinWaitlist(userId(request)));
+}));
+
+homeCookRouter.get("/me/meals", asyncHandler(async (request, response) => {
+  response.json(await mealsService.list(userId(request)));
+}));
+homeCookRouter.post("/me/meals", asyncHandler(async (request, response) => {
+  response.status(201).json(await mealsService.save(userId(request), null, body(request)));
+}));
+homeCookRouter.get("/me/meals/:id", asyncHandler(async (request, response) => {
+  response.json(await mealsService.get(userId(request), String(request.params.id)));
+}));
+homeCookRouter.put("/me/meals/:id", asyncHandler(async (request, response) => {
+  response.json(await mealsService.save(userId(request), String(request.params.id), body(request)));
+}));
+homeCookRouter.post("/me/meals/:id/status", asyncHandler(async (request, response) => {
+  response.json(await mealsService.setStatus(userId(request), String(request.params.id), body(request).status));
+}));
+homeCookRouter.delete("/me/meals/:id", asyncHandler(async (request, response) => {
+  await mealsService.remove(userId(request), String(request.params.id));
+  response.status(204).end();
+}));
+
+homeCookRouter.get("/me/schedule", asyncHandler(async (request, response) => {
+  response.json(await kitchenScheduleService.get(userId(request)));
+}));
+homeCookRouter.put("/me/schedule", asyncHandler(async (request, response) => {
+  response.json(await kitchenScheduleService.save(userId(request), body(request)));
+}));
+homeCookRouter.post("/me/schedule/pause", asyncHandler(async (request, response) => {
+  response.json(await kitchenScheduleService.setPaused(userId(request), body(request).paused));
+}));
+homeCookRouter.get("/me/calendar", asyncHandler(async (request, response) => {
+  response.json(await kitchenScheduleService.calendar(userId(request), request.query.month));
+}));
+homeCookRouter.put("/me/calendar/:date", asyncHandler(async (request, response) => {
+  response.json(await kitchenScheduleService.setDate(userId(request), request.params.date, body(request)));
+}));
+
+homeCookRouter.get("/me/cooking-days", asyncHandler(async (request, response) => {
+  response.json(await cookingDaysService.list(userId(request)));
+}));
+homeCookRouter.post("/me/cooking-days", asyncHandler(async (request, response) => {
+  response.status(201).json(await cookingDaysService.save(userId(request), null, body(request)));
+}));
+homeCookRouter.get("/me/cooking-days/:id", asyncHandler(async (request, response) => {
+  response.json(await cookingDaysService.get(userId(request), String(request.params.id)));
+}));
+homeCookRouter.put("/me/cooking-days/:id", asyncHandler(async (request, response) => {
+  response.json(await cookingDaysService.save(userId(request), String(request.params.id), body(request)));
+}));
+homeCookRouter.post("/me/cooking-days/:id/status", asyncHandler(async (request, response) => {
+  response.json(await cookingDaysService.setStatus(userId(request), String(request.params.id), body(request).status));
+}));
+homeCookRouter.post("/me/cooking-days/:id/duplicate", asyncHandler(async (request, response) => {
+  response.status(201).json(await cookingDaysService.duplicate(userId(request), String(request.params.id), body(request)));
+}));
+homeCookRouter.delete("/me/cooking-days/:id", asyncHandler(async (request, response) => {
+  await cookingDaysService.remove(userId(request), String(request.params.id));
+  response.status(204).end();
 }));
 
 /** Mounted inside the admin router, which already checks the caller is an admin. */

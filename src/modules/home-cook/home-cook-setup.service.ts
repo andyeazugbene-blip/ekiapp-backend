@@ -8,7 +8,7 @@ import { launchSettingsService } from "../admin/launch-settings.service";
 import { resolveCurrencyForMarket, vendorMarketsService } from "../vendors/vendor-markets.service";
 import { vendorsService } from "../vendors/vendors.service";
 import { ALLERGEN_LISTS, HOME_COOK_COUNTRIES, HOME_COOK_METHODS, homeCookCountry, requirePlace } from "./food-rules";
-import { blockersFor, checksFor, firstTradingDay, localDay } from "./home-cook-eligibility";
+import { blockersFor, checksFor, firstTradingDay, localDay, type EligibilityInput } from "./home-cook-eligibility";
 import { evidenceKeysOf, removeUnusedEvidence } from "./home-cook-records";
 import { marketFoodRulesService, type ResolvedFoodRules } from "./market-food-rules.service";
 
@@ -62,7 +62,7 @@ async function loadVendor(userId: string): Promise<VendorWithSetup | null> {
   return prisma.vendor.findUnique({ where: { userId }, include: VENDOR_INCLUDE });
 }
 
-async function requireKitchen(userId: string): Promise<{ vendor: VendorWithSetup; profile: HomeCookProfile }> {
+export async function requireKitchen(userId: string): Promise<{ vendor: VendorWithSetup; profile: HomeCookProfile }> {
   await assertHomeCookOn();
   const vendor = await loadVendor(userId);
   if (!vendor?.homeCookProfile) throw new AppError("Set up your kitchen first", 409, undefined, "HOME_COOK_KITCHEN_NEEDED");
@@ -104,6 +104,38 @@ export function placeSummary(place: ResolvedFoodRules) {
     fromHome: rules.fromHome,
   };
 }
+
+/** What blockersFor needs, gathered the same way for the setup screen and for checkout. */
+function eligibilityOf(
+  vendor: Prisma.VendorGetPayload<{ include: { sellingCategories: true; homeCookChecks: true } }>,
+  profile: HomeCookProfile,
+  place: ResolvedFoodRules,
+  flags: { featureOn: boolean; unverifiedCanSell: boolean },
+): EligibilityInput {
+  return {
+    featureOn: flags.featureOn,
+    sellerActive: !vendor.isSuspended && !vendor.closedAt,
+    categoryStatus: vendor.sellingCategories.find((entry) => entry.category === "HOME_COOK")?.status ?? null,
+    identityOk: vendor.verificationStatus === "VERIFIED" || flags.unverifiedCanSell,
+    place,
+    profile,
+    checks: vendor.homeCookChecks,
+  };
+}
+
+/** A kitchen as checkout and the public pages see it, or null when this store has none. */
+export async function loadKitchen(vendorId: string) {
+  const [vendor, featureOn, unverifiedCanSell] = await Promise.all([
+    prisma.vendor.findUnique({ where: { id: vendorId }, include: { sellingCategories: true, homeCookProfile: true, homeCookChecks: true } }),
+    launchSettingsService.isOn("HOME_COOK"),
+    launchSettingsService.isOn("UNVERIFIED_VENDORS_CAN_SELL"),
+  ]);
+  const profile = vendor?.homeCookProfile;
+  if (!vendor || !profile) return null;
+  const place = await marketFoodRulesService.resolve(profile.countryCode, profile.regionCode);
+  return { vendor, profile, place, eligibility: eligibilityOf(vendor, profile, place, { featureOn, unverifiedCanSell }) };
+}
+export type Kitchen = NonNullable<Awaited<ReturnType<typeof loadKitchen>>>;
 
 const publicCheck = (row: HomeCookCheck | undefined) =>
   row
@@ -165,15 +197,7 @@ export const homeCookSetupService = {
     const definitions = checksFor(place.rules, profile);
     const identityVerified = vendor.verificationStatus === "VERIFIED";
     const payoutReady = vendor.stripePayoutsEnabled || vendor._count.bankAccounts > 0 || vendor._count.payoutMethods > 0;
-    const eligibility = {
-      featureOn: enabled,
-      sellerActive: !vendor.isSuspended && !vendor.closedAt,
-      categoryStatus: category?.status ?? null,
-      identityOk: identityVerified || unverifiedCanSell,
-      place,
-      profile,
-      checks: vendor.homeCookChecks,
-    };
+    const eligibility = eligibilityOf(vendor, profile, place, { featureOn: enabled, unverifiedCanSell });
     const missing = missingForReview(profile, vendor.homeCookChecks, place);
     const checksDone = definitions.filter((entry) => entry.required).every((entry) => ["SUBMITTED", "APPROVED"].includes(vendor.homeCookChecks.find((check) => check.key === entry.key)?.status ?? ""));
     const status = category?.status ?? "SETTING_UP";
