@@ -5,7 +5,6 @@ import { currencyFromCountry, resolveMarketCode } from "../../shared/currency";
 import { AppError } from "../../shared/errors/app-error";
 import { recordAudit } from "../../shared/utils/audit";
 import { launchSettingsService } from "../admin/launch-settings.service";
-import { assertCompletedVerificationAsset } from "../verification/verification.service";
 import { resolveCurrencyForMarket, vendorMarketsService } from "../vendors/vendor-markets.service";
 import { vendorsService } from "../vendors/vendors.service";
 import { ALLERGEN_LISTS, HOME_COOK_COUNTRIES, HOME_COOK_METHODS, homeCookCountry, requirePlace } from "./food-rules";
@@ -322,12 +321,10 @@ export const homeCookSetupService = {
     const reference = optional(input.reference, "Reference", 120);
     const effectiveOn = day(input.effectiveOn, "Date");
     const expiresOn = day(input.expiresOn, "Expiry date");
-    const documentKey = optional(input.documentKey, "Document", 500);
-    if (documentKey) await assertCompletedVerificationAsset(userId, documentKey);
-    // Kept as the private storage name, whichever name the app sent.
-    const evidenceKey = documentKey
-      ? (await prisma.uploadAsset.findFirst({ where: { ownerId: userId, category: "verification", OR: [{ key: documentKey }, { publicUrl: documentKey }] }, select: { key: true } }))?.key ?? null
-      : null;
+    const documentId = optional(input.documentId, "Document", 60);
+    const asset = documentId ? await prisma.uploadAsset.findFirst({ where: { id: documentId, ownerId: userId, category: "verification", status: "COMPLETED" }, select: { key: true } }) : null;
+    if (documentId && !asset) throw new AppError("Your document didn't finish uploading. Add it again.", 400);
+    const evidenceKey = asset?.key ?? null;
     const today = localDay(new Date(), profile.timeZone);
     if (definition.needsDate && !effectiveOn) throw new AppError("Add the date you registered or got your permit", 400);
     if (effectiveOn && effectiveOn.toISOString().slice(0, 10) > today) throw new AppError("The date can't be in the future", 400);
