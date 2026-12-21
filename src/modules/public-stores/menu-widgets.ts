@@ -193,7 +193,7 @@ export function renderMenuSection(store: PublicStore, menu: PublicMenu): string 
           <div>
             <h3>${esc(meal.title)}</h3>
             ${meal.description ? `<p>${esc(meal.description)}</p>` : ""}
-            ${menu.paused || meal.soldOut ? `<p class="meal-off">${menu.paused ? "Not taking orders" : "Sold out for now"}</p>` : `<p class="meal-price">${meal.sizes.length > 1 ? "From " : ""}${esc(menuMoney(meal.fromPriceInCents, menu.currency, dateLocale))}</p>`}
+            ${menu.paused || meal.soldOut ? `<p class="meal-off">${menu.paused ? "Not taking orders" : "Sold out"}</p>` : `<p class="meal-price">${meal.sizes.length > 1 ? "From " : ""}${esc(menuMoney(meal.fromPriceInCents, menu.currency, dateLocale))}</p>`}
           </div>
         </a></li>`).join("");
   const ways = [

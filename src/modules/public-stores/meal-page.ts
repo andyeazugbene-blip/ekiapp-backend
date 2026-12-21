@@ -69,7 +69,7 @@ export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuM
       </div>
       ${meal.ingredients ? `<details><summary>Ingredients</summary><p>${esc(meal.ingredients)}</p></details>` : ""}
       ${meal.storage ? `<p class="hint">${STORAGE_WORDS[meal.storage]}.${meal.useBy ? ` Use by ${esc(new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${meal.useBy}T00:00:00Z`)))}.` : ""}</p>` : ""}
-      ${closed ? `<p class="menu-note is-closed">${menu.paused ? "This kitchen isn't taking new orders right now." : "This meal is sold out for now."}</p>
+      ${closed ? `<p class="menu-note is-closed">${menu.paused ? "This kitchen isn't taking new orders right now." : "This meal is sold out."}</p>
       <p><a class="meal-back" href="${storeHref}#meals">See the rest of the menu →</a></p>` : `<form id="meal-form" novalidate>
         ${sizes}${groups}
         <fieldset><legend>When do you want it?</legend><div id="meal-dates"></div></fieldset>
