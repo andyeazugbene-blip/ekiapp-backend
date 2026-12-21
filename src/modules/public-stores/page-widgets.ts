@@ -146,3 +146,64 @@ export function renderSellerPermission(store: PublicStore, features: WebStoreFea
               <label class="permission"><input type="checkbox" name="sellerEmailOptIn" value="yes" /><span>${esc(sellerEmailWording(store.storeName))}</span></label>
             </div>`;
 }
+
+const ALERT_STYLES = `<style>
+  .alert-box{margin:16px 0;padding:16px;border:1px solid #E3E6E8;border-radius:16px;background:#fff}
+  .alert-box h3{margin:0 0 6px;font-size:17px}
+  .alert-box label.permission{display:flex;gap:10px;align-items:flex-start;margin:10px 0;font-size:14px;line-height:1.45}
+  .alert-box input[type=email],.alert-box input[inputmode=numeric]{width:100%;box-sizing:border-box;height:46px;border:1px solid #CDD2D6;border-radius:12px;padding:0 12px;font-size:16px;margin:6px 0}
+  .alert-box button{width:100%;height:48px;border:0;border-radius:24px;background:#076B51;color:#fff;font-weight:700;font-size:16px;margin-top:6px}
+  .alert-box button:disabled{opacity:.6}
+  .alert-say{min-height:20px;font-size:14px;color:#076B51;margin:8px 0 0}
+  .alert-say.is-error{color:#9B2C2C}
+</style>`;
+
+/**
+ * Asks for one email only, with an unticked box and an emailed code.
+ * It never signs the buyer up for the store's ongoing offers.
+ */
+export function renderAlertWidget(input: { slug: string; kind: "WAITLIST" | "POLL"; id: string; heading: string; wording: string; button: string; done: string }): string {
+  const target = input.kind === "WAITLIST" ? { kind: "WAITLIST", productId: input.id } : { kind: "POLL", pollId: input.id };
+  return `${ALERT_STYLES}
+    <form class="alert-box" id="eki-alert" data-slug="${esc(input.slug)}" data-target="${esc(JSON.stringify(target))}" novalidate>
+      <h3>${esc(input.heading)}</h3>
+      <label class="permission"><input type="checkbox" name="ok" /><span>${esc(input.wording)}</span></label>
+      <label>Your email<input type="email" name="email" autocomplete="email" maxlength="254" /></label>
+      <label class="alert-code" hidden>6-digit code<input inputmode="numeric" name="code" maxlength="6" autocomplete="one-time-code" /></label>
+      <button type="submit">${esc(input.button)}</button>
+      <p class="alert-say" role="status"></p>
+    </form>
+    <script>
+      (function(){
+        var form = document.getElementById('eki-alert');
+        var slug = form.getAttribute('data-slug');
+        var target = JSON.parse(form.getAttribute('data-target'));
+        var say = form.querySelector('.alert-say');
+        var codeRow = form.querySelector('.alert-code');
+        var button = form.querySelector('button');
+        var waiting = false;
+        function tell(text, bad){ say.textContent = text; say.classList.toggle('is-error', !!bad); }
+        function post(path, body){
+          return fetch('/api/public/stores/' + encodeURIComponent(slug) + '/alerts/' + path, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(Object.assign({}, target, body)) })
+            .then(function(response){ return response.json().catch(function(){ return {}; }).then(function(data){
+              if(!response.ok) throw new Error(data.message || data.error || 'Something went wrong. Please try again.');
+              return data;
+            }); });
+        }
+        form.elements.email.addEventListener('input', function(){ if(waiting){ waiting = false; codeRow.hidden = true; button.textContent = ${JSON.stringify(input.button)}; tell(''); } });
+        form.addEventListener('submit', function(event){
+          event.preventDefault();
+          var email = form.elements.email.value.trim().toLowerCase();
+          var code = form.elements.code.value.trim();
+          if(!form.elements.ok.checked) { tell('Tick the box to choose this email.', true); return; }
+          if(!/^[^ @]+@[^ @]+[.][^ @]+$/.test(email)) { tell('Enter your email address.', true); return; }
+          if(waiting && !/^[0-9]{6}$/.test(code)) { tell('Enter the 6-digit code from your email.', true); return; }
+          button.disabled = true;
+          post(waiting ? 'confirm' : 'request', waiting ? { email: email, code: code } : { email: email }).then(function(){
+            if(!waiting){ waiting = true; codeRow.hidden = false; button.textContent = 'Confirm'; tell('We sent a code to ' + email + '.'); form.elements.code.focus(); return; }
+            form.innerHTML = '<h3>' + ${JSON.stringify(esc(input.done))} + '</h3><p class="alert-say">Just this one email. You can cancel from the email itself.</p>';
+          }).catch(function(error){ tell(error.message, true); }).finally(function(){ button.disabled = false; });
+        });
+      })();
+    </script>`;
+}

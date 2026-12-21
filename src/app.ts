@@ -1,3 +1,4 @@
+import { getPublicPollPage } from "./modules/public-stores/poll-page";
 import cors from "cors";
 import express from "express";
 import { getAppRedirect } from "./modules/public-stores/app-links";
@@ -234,6 +235,9 @@ app.get("/store/:slug/product/:productId", (req, res, next) => {
 });
 app.get("/store/:slug/meal/:mealId", (req, res, next) => {
   Promise.resolve(getPublicStoreMealPage(req, res)).catch(next);
+});
+app.get("/store/:slug/poll/:pollId", (req, res, next) => {
+  Promise.resolve(getPublicPollPage(req, res)).catch(next);
 });
 app.get("/store/:slug/checkout", (req, res, next) => {
   Promise.resolve(getPublicStoreCheckoutPage(req, res)).catch(next);

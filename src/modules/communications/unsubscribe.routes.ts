@@ -6,6 +6,7 @@ import { prisma } from "../../lib/prisma";
 import { asyncHandler } from "../../shared/utils/async-handler";
 import { verifyUnsubscribeToken } from "./comms-utils";
 import { sellerPermissionService } from "./seller-permission.service";
+import { demandService } from "../home-cook/demand.service";
 import { eventsService, EVENT_NAMES } from "../events/events.service";
 
 export const unsubscribeRouter = Router();
@@ -55,6 +56,20 @@ export async function handleSellerUnsubscribe(request: Request, response: Respon
   response.status(200).type("html").send(page("You are unsubscribed", `You will no longer receive offers from ${escapeText(withdrawn.storeName)}. You will still get messages about your orders.`));
 }
 
+/** Cancels a one-time "tell me when" email that hasn't gone yet. */
+export async function handleAlertWithdraw(request: Request, response: Response): Promise<void> {
+  const token = (typeof request.query.token === "string" ? request.query.token : undefined)
+    ?? (typeof request.body?.token === "string" ? request.body.token : undefined) ?? "";
+  const withdrawn = await demandService.withdrawByToken(token);
+  if (!withdrawn) {
+    response.status(400).type("html").send(page("Invalid link", "This link is not valid or has been altered."));
+    return;
+  }
+  response.status(200).type("html").send(page("Cancelled", `We won't email you about this from ${escapeText(withdrawn.storeName)}.`));
+}
+
+unsubscribeRouter.get("/alert", asyncHandler(handleAlertWithdraw));
+unsubscribeRouter.post("/alert", asyncHandler(handleAlertWithdraw));
 unsubscribeRouter.get("/seller", asyncHandler(handleSellerUnsubscribe));
 unsubscribeRouter.post("/seller", asyncHandler(handleSellerUnsubscribe));
 unsubscribeRouter.get("/", asyncHandler(handleUnsubscribe));

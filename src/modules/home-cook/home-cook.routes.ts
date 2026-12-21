@@ -10,6 +10,7 @@ import { requireAuditReason } from "../../shared/utils/audit";
 import { bookingsService, cancelForLateBalance } from "./bookings.service";
 import { chefService } from "./chef.service";
 import { cookingDaysService } from "./cooking-days.service";
+import { demandService } from "./demand.service";
 import { experiencesService } from "./experiences.service";
 import { foodIncidentsService } from "./food-incidents.service";
 import { handoverService } from "./handover.service";
@@ -73,7 +74,9 @@ homeCookRouter.put("/me/meals/:id", asyncHandler(async (request, response) => {
   response.json(await mealsService.save(userId(request), String(request.params.id), body(request)));
 }));
 homeCookRouter.post("/me/meals/:id/status", asyncHandler(async (request, response) => {
-  response.json(await mealsService.setStatus(userId(request), String(request.params.id), body(request).status));
+  const result = await mealsService.setStatus(userId(request), String(request.params.id), body(request).status);
+  if (body(request).status === "LIVE") demandService.nudge(userId(request));
+  response.json(result);
 }));
 homeCookRouter.delete("/me/meals/:id", asyncHandler(async (request, response) => {
   await mealsService.remove(userId(request), String(request.params.id));
@@ -109,7 +112,32 @@ homeCookRouter.put("/me/cooking-days/:id", asyncHandler(async (request, response
   response.json(await cookingDaysService.save(userId(request), String(request.params.id), body(request)));
 }));
 homeCookRouter.post("/me/cooking-days/:id/status", asyncHandler(async (request, response) => {
-  response.json(await cookingDaysService.setStatus(userId(request), String(request.params.id), body(request).status));
+  const result = await cookingDaysService.setStatus(userId(request), String(request.params.id), body(request).status);
+  if (body(request).status === "OPEN") demandService.nudge(userId(request));
+  response.json(result);
+}));
+
+// Stage 8: buyers waiting for a meal, and polls on what to cook next.
+homeCookRouter.get("/me/demand", asyncHandler(async (request, response) => {
+  response.json(await demandService.sellerDemand(userId(request)));
+}));
+homeCookRouter.post("/me/polls", asyncHandler(async (request, response) => {
+  response.status(201).json(await demandService.createPoll(userId(request), body(request)));
+}));
+homeCookRouter.post("/me/polls/:id/close", asyncHandler(async (request, response) => {
+  response.json(await demandService.closePoll(userId(request), String(request.params.id)));
+}));
+homeCookRouter.post("/me/polls/:id/announce", asyncHandler(async (request, response) => {
+  response.json(await demandService.announcePoll(userId(request), String(request.params.id), body(request)));
+}));
+homeCookRouter.get("/meals/:id/alert", asyncHandler(async (request, response) => {
+  response.json(await demandService.waitlistStatus(userId(request), String(request.params.id)));
+}));
+homeCookRouter.post("/meals/:id/alert", asyncHandler(async (request, response) => {
+  response.json(await demandService.joinWaitlist(userId(request), String(request.params.id)));
+}));
+homeCookRouter.delete("/meals/:id/alert", asyncHandler(async (request, response) => {
+  response.json(await demandService.leaveWaitlist(userId(request), String(request.params.id)));
 }));
 homeCookRouter.post("/me/cooking-days/:id/duplicate", asyncHandler(async (request, response) => {
   response.status(201).json(await cookingDaysService.duplicate(userId(request), String(request.params.id), body(request)));

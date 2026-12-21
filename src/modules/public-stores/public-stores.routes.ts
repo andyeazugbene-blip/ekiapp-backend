@@ -1,7 +1,7 @@
 import { Router } from "express";
 
 import { optionalAuthenticate } from "../../middlewares/authenticate";
-import { emailCodeRateLimiter, paymentsRateLimiter } from "../../middlewares/rate-limit";
+import { emailCodeRateLimiter, paymentsRateLimiter, pollVoteRateLimiter } from "../../middlewares/rate-limit";
 import { asyncHandler } from "../../shared/utils/async-handler";
 import {
   confirmWebStoreFollow,
@@ -19,6 +19,10 @@ import {
   verifyPublicStoreOrderLookup,
   verifyGlobalPublicStoreOrderLookup,
   postOrderAction,
+  requestDemandAlert,
+  confirmDemandAlert,
+  getPublicPoll,
+  votePublicPoll,
 } from "./public-stores.controller";
 import { postPay } from "./pay-page";
 import { getTicketCalendar, postBookingAction, postBookingCode, postBookingRequest, postSessionCheckout, postTicketAction } from "./booking-pages";
@@ -44,6 +48,10 @@ publicStoresRouter.post("/follow/remove", asyncHandler(removeWebStoreFollow));
 publicStoresRouter.post("/:slug/follow/request", emailCodeRateLimiter, asyncHandler(requestWebStoreFollow));
 publicStoresRouter.post("/:slug/follow/confirm", emailCodeRateLimiter, asyncHandler(confirmWebStoreFollow));
 publicStoresRouter.post("/:slug/bookings/code", emailCodeRateLimiter, asyncHandler(postBookingCode));
+publicStoresRouter.post("/:slug/alerts/request", emailCodeRateLimiter, asyncHandler(requestDemandAlert));
+publicStoresRouter.post("/:slug/alerts/confirm", emailCodeRateLimiter, asyncHandler(confirmDemandAlert));
+publicStoresRouter.get("/:slug/polls/:pollId", optionalAuthenticate, asyncHandler(getPublicPoll));
+publicStoresRouter.post("/:slug/polls/:pollId/vote", pollVoteRateLimiter, optionalAuthenticate, asyncHandler(votePublicPoll));
 publicStoresRouter.post("/:slug/bookings", emailCodeRateLimiter, asyncHandler(postBookingRequest));
 publicStoresRouter.get("/:slug", asyncHandler(getPublicStore));
 publicStoresRouter.get("/:slug/products", asyncHandler(listPublicStoreProducts));

@@ -402,6 +402,8 @@ model Vendor {
   sellingCategories               VendorSellingCategory[]
   homeCookProfile                 HomeCookProfile?
   membershipTrial                 MembershipTrial?
+  demandAlerts                    DemandAlert[]
+  cookPolls                       CookPoll[]
   kitchenSchedule                 KitchenSchedule?
   kitchenDeliveryAreas            KitchenDeliveryArea[]
   kitchenDateRules                KitchenDateRule[]
@@ -5675,4 +5677,80 @@ model Ticket {
 
   @@unique([sessionId, code])
   @@index([orderId])
+}
+
+// Home Cook stage 8: buyers waiting for a meal, and polls on what to cook next.
+
+/// Permission for one message only: "tell me when this meal is back" or "tell me what wins".
+/// It never becomes ongoing marketing permission.
+model DemandAlert {
+  id             String    @id @default(cuid())
+  vendorId       String
+  kind           String // WAITLIST | POLL
+  /// WAITLIST:<productId> or POLL:<pollId>, so one row per person per thing.
+  scopeKey       String
+  productId      String?
+  pollId         String?
+  userId         String?
+  email          String
+  channel        String    @default("EMAIL")
+  status         String // WAITING | SENT | WITHDRAWN
+  wording        String
+  wordingVersion String
+  source         String // web | app
+  sentAt         DateTime?
+  withdrawnAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  vendor         Vendor    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  poll           CookPoll? @relation(fields: [pollId], references: [id], onDelete: Cascade)
+
+  @@unique([scopeKey, email])
+  @@index([vendorId, kind, status])
+  @@index([productId, status])
+}
+
+model CookPoll {
+  id             String           @id @default(cuid())
+  vendorId       String
+  question       String
+  status         String // OPEN | CLOSED
+  closesAt       DateTime
+  chosenOptionId String?
+  cookingDayId   String?
+  announcedAt    DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  vendor         Vendor           @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  options        CookPollOption[]
+  votes          CookPollVote[]
+  alerts         DemandAlert[]
+
+  @@index([vendorId, status])
+}
+
+model CookPollOption {
+  id        String         @id @default(cuid())
+  pollId    String
+  productId String
+  position  Int
+  poll      CookPoll       @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  votes     CookPollVote[]
+
+  @@unique([pollId, productId])
+}
+
+/// A vote is interest, never a reservation. voterKey is the signed-in user, or a random browser id.
+model CookPollVote {
+  id        String         @id @default(cuid())
+  pollId    String
+  optionId  String
+  voterKey  String
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+  poll      CookPoll       @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  option    CookPollOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+
+  @@unique([pollId, voterKey])
+  @@index([optionId])
 }

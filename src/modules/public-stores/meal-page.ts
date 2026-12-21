@@ -1,6 +1,7 @@
 import type { PublicMenu } from "../home-cook/meal-basket.service";
 import { menuMoney, renderMealBasketScript, TERMS_LINKS, type MenuMeal } from "./menu-widgets";
-import { esc } from "./page-widgets";
+import { esc, renderAlertWidget } from "./page-widgets";
+import { waitlistWording } from "../home-cook/demand.service";
 import { scriptJson } from "./public-seo";
 import type { PublicStore } from "./public-stores.types";
 
@@ -70,6 +71,7 @@ export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuM
       ${meal.ingredients ? `<details><summary>Ingredients</summary><p>${esc(meal.ingredients)}</p></details>` : ""}
       ${meal.storage ? `<p class="hint">${STORAGE_WORDS[meal.storage]}.${meal.useBy ? ` Use by ${esc(new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${meal.useBy}T00:00:00Z`)))}.` : ""}</p>` : ""}
       ${closed ? `<p class="menu-note is-closed">${menu.paused ? "This kitchen isn't taking new orders right now." : "This meal is sold out."}</p>
+      ${menu.paused || store.isTest ? "" : renderAlertWidget({ slug: store.storeSlug, kind: "WAITLIST", id: meal.id, heading: "Tell me when it's back", wording: waitlistWording(store.storeName, meal.title), button: "Email me once", done: "You're on the list." })}
       <p><a class="meal-back" href="${storeHref}#meals">See the rest of the menu →</a></p>` : `<form id="meal-form" novalidate>
         ${sizes}${groups}
         <fieldset><legend>When do you want it?</legend><div id="meal-dates"></div></fieldset>

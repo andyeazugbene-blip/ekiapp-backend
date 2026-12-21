@@ -83,6 +83,19 @@ export const emailTemplates = {
     };
   },
 
+  /** A message the buyer asked for once. It says so, and offers no further marketing. */
+  oneTimeAlert(params: { title: string; body: string; storeName: string; url: string; button: string; withdrawUrl: string }): { subject: string; html: string } {
+    return {
+      subject: `${params.storeName}: ${params.title}`.replace(/[\r\n]+/g, " "),
+      html: baseLayout(`
+        <h2 style="color: #111827; margin: 0 0 16px;">${escapeHtml(params.title)}</h2>
+        <p style="color: #374151; white-space: pre-wrap;">${escapeHtml(params.body)}</p>
+        <a href="${escapeHtml(params.url)}" style="display: inline-block; background: #2D6654; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; margin: 16px 0;">${escapeHtml(params.button)}</a>
+        <p style="font-size: 12px; color: #6b7280;">Sent by Eki on behalf of ${escapeHtml(params.storeName)}, because you asked for this one email. We won't send more unless you choose to follow the store. <a href="${escapeHtml(params.withdrawUrl)}" style="color: #6b7280;">Didn't ask for this?</a></p>
+      `),
+    };
+  },
+
   orderUpdate(params: { title: string; body: string; orderNumber: string; storeName: string; url: string; button: string; what?: "Order" | "Booking" }): { subject: string; html: string } {
     return {
       subject: `${params.title} (${params.orderNumber})`.replace(/[\r\n]+/g, " "),

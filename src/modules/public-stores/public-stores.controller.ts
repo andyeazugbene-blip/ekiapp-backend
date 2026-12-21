@@ -7,6 +7,7 @@ import type { PublicStoreEventType, TrackPublicStoreEventInput } from "./public-
 import { parseMealLines } from "../home-cook/meal-basket.service";
 import { publicStoresService } from "./public-stores.service";
 import { followsService } from "../follows/follows.service";
+import { demandService } from "../home-cook/demand.service";
 
 const MAX_LIMIT = 50;
 const DEFAULT_LIMIT = 20;
@@ -273,6 +274,42 @@ export async function requestWebStoreFollow(request: Request, response: Response
 export async function confirmWebStoreFollow(request: Request, response: Response): Promise<void> {
   const { email, code } = parseLookupVerification(request.body);
   response.status(200).json(await followsService.confirmWebCode(parseSlug(request), email, code));
+}
+
+function parseAlertTarget(body: unknown): { kind: "WAITLIST"; productId: string } | { kind: "POLL"; pollId: string } {
+  const input = (body ?? {}) as Record<string, unknown>;
+  const id = (value: unknown) => (typeof value === "string" && /^[a-z0-9]{10,40}$/i.test(value) ? value : null);
+  if (input.kind === "WAITLIST" && id(input.productId)) return { kind: "WAITLIST", productId: id(input.productId)! };
+  if (input.kind === "POLL" && id(input.pollId)) return { kind: "POLL", pollId: id(input.pollId)! };
+  throw new AppError("Choose what to be told about.", 400);
+}
+
+/** Signed-in voters count once per account; others once per browser, and the route is rate-limited. */
+function voterKey(request: Request, required: boolean): string | null {
+  if (request.user?.id) return `u:${request.user.id}`;
+  const raw = (request.body?.voter ?? request.query.voter) as unknown;
+  if (typeof raw === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(raw)) return `b:${raw}`;
+  if (required) throw new AppError("Please refresh the page and try again.", 400);
+  return null;
+}
+
+export async function requestDemandAlert(request: Request, response: Response): Promise<void> {
+  await demandService.requestAlertCode(parseSlug(request), parseLookupEmail(request.body), parseAlertTarget(request.body));
+  response.status(200).json({ message: "We sent a 6-digit code to your email." });
+}
+
+export async function confirmDemandAlert(request: Request, response: Response): Promise<void> {
+  const { email, code } = parseLookupVerification(request.body);
+  response.status(200).json(await demandService.confirmAlert(parseSlug(request), email, code, parseAlertTarget(request.body)));
+}
+
+export async function getPublicPoll(request: Request, response: Response): Promise<void> {
+  response.status(200).json(await demandService.publicPoll(parseSlug(request), String(request.params.pollId ?? ""), voterKey(request, false)));
+}
+
+export async function votePublicPoll(request: Request, response: Response): Promise<void> {
+  const optionId = typeof request.body?.optionId === "string" ? request.body.optionId : "";
+  response.status(200).json(await demandService.vote(parseSlug(request), String(request.params.pollId ?? ""), optionId, voterKey(request, true)!));
 }
 
 export async function removeWebStoreFollow(request: Request, response: Response): Promise<void> {

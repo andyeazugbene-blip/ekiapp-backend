@@ -76,6 +76,13 @@ export const emailCodeRateLimiter = createRateLimiter({
   message: { error: "Too many attempts. Please try again later." },
 });
 
+/** Poll votes from the web. Anonymous votes count as interest only, but stop one person flooding a poll. */
+export const pollVoteRateLimiter = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  max: process.env.NODE_ENV === "test" ? 100_000 : 30,
+  message: { error: "Too many votes from here. Please try again later." },
+});
+
 export const paymentsRateLimiter = createRateLimiter({
   windowMs: 60 * 1000,
   max: 20,
