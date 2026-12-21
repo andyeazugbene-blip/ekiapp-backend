@@ -207,3 +207,9 @@ export function renderAlertWidget(input: { slug: string; kind: "WAITLIST" | "POL
       })();
     </script>`;
 }
+
+/** GL05: a small "sells with Eki" line on the seller's web pages. It never links to other sellers. */
+export async function renderMadeWithEki(store: Pick<PublicStore, "storeName" | "storeSlug" | "isTest">): Promise<string> {
+  if (store.isTest || !(await launchSettingsService.isOn("HOME_COOK"))) return "";
+  return `<footer style="text-align:center;padding:22px 16px 34px;font-size:14px;color:#5B6268">${esc(store.storeName)} sells with Eki · <a href="/sell/from/${encodeURIComponent(store.storeSlug)}" style="color:#076B51;font-weight:600">Sell your own cooking</a></footer>`;
+}

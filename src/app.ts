@@ -1,4 +1,8 @@
+import { prisma } from "./lib/prisma";
 import { getPublicPollPage } from "./modules/public-stores/poll-page";
+import { getCookingDayCardPage } from "./modules/public-stores/share-cards";
+import { getWrappedCardPage } from "./modules/home-cook/kitchen-wrapped";
+import { getProfitCalculatorPage, getSellStart } from "./modules/public-site/profit-calculator.page";
 import cors from "cors";
 import express from "express";
 import { getAppRedirect } from "./modules/public-stores/app-links";
@@ -70,7 +74,7 @@ app.disable("x-powered-by");
 
 // Security headers. CSP must be relaxed on /api/docs and server-rendered
 // public HTML pages that use inline scripts.
-const publicHtmlPaths = new Set(["/", "/sell", "/find-order", "/help", "/support", "/privacy", "/terms", "/account-deletion", "/refund-policy", "/cookie-policy", "/subscription-policy", "/acceptable-use", "/vendor-agreement", "/vendor/subscription", "/vendor", "/cart", "/checkout", "/business-portal"]);
+const publicHtmlPaths = new Set(["/", "/sell", "/sell/profit-calculator", "/find-order", "/help", "/support", "/privacy", "/terms", "/account-deletion", "/refund-policy", "/cookie-policy", "/subscription-policy", "/acceptable-use", "/vendor-agreement", "/vendor/subscription", "/vendor", "/cart", "/checkout", "/business-portal"]);
 const swaggerAndPublicPagePaths = (req: { path: string }) =>
   req.path === "/api/docs" || req.path.startsWith("/store") || req.path.startsWith("/invite/") || req.path.startsWith("/community-buy/") || req.path.startsWith("/receipt/") || publicHtmlPaths.has(req.path);
 
@@ -235,6 +239,26 @@ app.get("/store/:slug/product/:productId", (req, res, next) => {
 });
 app.get("/store/:slug/meal/:mealId", (req, res, next) => {
   Promise.resolve(getPublicStoreMealPage(req, res)).catch(next);
+});
+app.get("/sell/profit-calculator", (req, res, next) => {
+  Promise.resolve(getProfitCalculatorPage(req, res)).catch(next);
+});
+app.get("/sell/start", (req, res, next) => {
+  Promise.resolve(getSellStart(req, res)).catch(next);
+});
+// GL05: "Sell your own cooking" from a seller's page opens the invite with their own referral code.
+app.get("/sell/from/:slug", (req, res, next) => {
+  Promise.resolve((async () => {
+    const vendor = await prisma.vendor.findUnique({ where: { storeSlug: String(req.params.slug).slice(0, 120) }, select: { storeSlug: true, isSuspended: true, isTest: true, user: { select: { referralCode: true } } } });
+    const code = vendor && !vendor.isSuspended && !vendor.isTest ? vendor.user.referralCode : null;
+    res.redirect(302, code ? `/invite/${encodeURIComponent(code)}?intent=sell&ref=1&from=${encodeURIComponent(vendor!.storeSlug)}` : "/sell");
+  })()).catch(next);
+});
+app.get("/store/:slug/card/wrapped", (req, res, next) => {
+  Promise.resolve(getWrappedCardPage(req, res)).catch(next);
+});
+app.get("/store/:slug/card/day/:dayId", (req, res, next) => {
+  Promise.resolve(getCookingDayCardPage(req, res)).catch(next);
 });
 app.get("/store/:slug/poll/:pollId", (req, res, next) => {
   Promise.resolve(getPublicPollPage(req, res)).catch(next);

@@ -1,3 +1,4 @@
+import { prisma } from "../../lib/prisma";
 import type { Request, Response } from "express";
 
 import { authService } from "../auth/auth.service";
@@ -2154,10 +2155,10 @@ function renderStripeConnectReturnLayout(kind: "refresh" | "success" | "identity
 }
 
 /** A partner's link. Without the app, the code has to travel by hand, so the page shows it. */
-function renderPartnerInviteLayout(code: string, intent: "sell" | "supply", isVendorReferral = false): string {
+function renderPartnerInviteLayout(code: string, intent: "sell" | "supply", isVendorReferral = false, fromStore: string | null = null): string {
   const codeName = isVendorReferral ? "referral code" : "partner code";
   const safeCode = escape(code.trim().toUpperCase());
-  const heading = intent === "sell" ? "Set up your store on Eki" : "Supply bulk orders on Eki";
+  const heading = intent === "sell" ? (fromStore ? `Start selling like ${escape(fromStore)}` : "Set up your store on Eki") : "Supply bulk orders on Eki";
   const body = intent === "sell"
     ? `Reach buyers looking for foodstuff. Get the app, then add this ${codeName} when you sign up.`
     : `Publish bulk offers that organisers can build Community Buys on. Get the app, then add this ${codeName} when you sign up.`;
@@ -2737,7 +2738,13 @@ export async function getPublicInvitePage(request: Request, response: Response):
   if (isVendorReferral) {
     eventsService.emit({ name: EVENT_NAMES.invitation_opened, actorType: "guest", entityType: "Referral", entityId: code.slice(0, 64), source: "web", payload: {} });
   }
-  response.status(200).send(intent === "sell" || intent === "supply" ? renderPartnerInviteLayout(code, intent, isVendorReferral) : renderReferralInviteLayout(code));
+  // GL06: "Start selling like [Kitchen]", only when the code really belongs to that store's owner.
+  let fromStore: string | null = null;
+  if (intent === "sell" && isVendorReferral && typeof request.query.from === "string" && request.query.from) {
+    const vendor = await prisma.vendor.findUnique({ where: { storeSlug: request.query.from.slice(0, 120) }, select: { storeName: true, isSuspended: true, user: { select: { referralCode: true } } } }).catch(() => null);
+    if (vendor && !vendor.isSuspended && vendor.user.referralCode && vendor.user.referralCode.toUpperCase() === code.trim().toUpperCase()) fromStore = vendor.storeName;
+  }
+  response.status(200).send(intent === "sell" || intent === "supply" ? renderPartnerInviteLayout(code, intent, isVendorReferral, fromStore) : renderReferralInviteLayout(code));
 }
 
 /** See renderStripeConnectReturnLayout's doc comment. Never cached: the ?success=/?refresh= query is Stripe's own callback state. */

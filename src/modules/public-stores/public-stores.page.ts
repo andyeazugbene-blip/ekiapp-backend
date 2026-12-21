@@ -7,11 +7,12 @@ import { experiencesService } from "../home-cook/experiences.service";
 import { homeCookPageData, renderServicesSection, renderTicketPage, type StoreServices } from "./booking-pages";
 import type { PublicMenu } from "../home-cook/meal-basket.service";
 import { renderMealBody } from "./meal-page";
+import { renderFillThePot } from "./share-cards";
 import { MENU_STYLES, mealPath, renderMealBasketScript, renderMenuSection, renderSectionTabs, type MenuMeal } from "./menu-widgets";
 import { readOrderTrackToken } from "./order-track-link";
 import type { OpenDateChange } from "../home-cook/kitchen-changes.service";
 import { ORDER_ACTION_STYLES, renderOrderActions } from "./order-actions";
-import { loadWebStoreFeatures, renderAppBar, renderFollow, renderSellerPermission, WIDGET_STYLES, type WebStoreFeatures } from "./page-widgets";
+import { loadWebStoreFeatures, renderMadeWithEki, renderAppBar, renderFollow, renderSellerPermission, WIDGET_STYLES, type WebStoreFeatures } from "./page-widgets";
 import { NO_INDEX, productHead, publicOrigin, scriptJson, storeHead } from "./public-seo";
 import { publicStoresService } from "./public-stores.service";
 import type { PublicProduct, PublicStore, PublicStoreTrackedOrder } from "./public-stores.types";
@@ -2206,7 +2207,7 @@ export async function getPublicStorePage(request: Request, response: Response): 
     if (menu || services) response.setHeader("Cache-Control", MENU_CACHE);
     const page = renderStorePage(store, productsResult.items, await loadWebStoreFeatures(store), menu, services);
     const storeCurrency = productsResult.items[0]?.currency ?? menu?.currency ?? "GBP";
-    response.status(200).send(page.replace("</body>", renderRatesInit(rates, storeCurrency) + "</body>"));
+    response.status(200).send(page.replace("</body>", renderRatesInit(rates, storeCurrency) + (await renderMadeWithEki(store)) + "</body>"));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode ?? 500;
     response.status(status === 404 ? 404 : 500).send(status === 404 ? renderNotFound(slug) : renderError());
@@ -2225,7 +2226,7 @@ export async function getPublicStoreMealPage(request: Request, response: Respons
       return;
     }
     const page = renderMealPage(store, menu, meal, await loadWebStoreFeatures(store));
-    response.status(200).send(page.replace("</body>", renderRatesInit(rates, menu.currency) + "</body>"));
+    response.status(200).send(page.replace("</body>", renderRatesInit(rates, menu.currency) + (await renderMadeWithEki(store)) + "</body>"));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode ?? 500;
     response.status(status === 404 ? 404 : 500).send(status === 404 ? renderNotFound(slug) : renderError());
@@ -2322,8 +2323,12 @@ export async function getPublicStoreConfirmedPage(request: Request, response: Re
       publicStoresService.getStoreOrdersByCheckoutSession(slug, sessionId),
       getExchangeRates(),
     ]);
-    const page = paid ? renderConfirmationPage(store, orders, await loadWebStoreFeatures(store)) : renderUnpaidPage(store);
-    response.status(200).send(page.replace("</body>", renderRatesInit(rates, orders[0].currency) + "</body>"));
+    let page = paid ? renderConfirmationPage(store, orders, await loadWebStoreFeatures(store)) : renderUnpaidPage(store);
+    if (paid) {
+      const pot = await renderFillThePot(slug, orders.map((order) => order.id)).catch(() => "");
+      if (pot) page = page.replace("We'll email your receipt.</p>", `We'll email your receipt.</p>${pot}`);
+    }
+    response.status(200).send(page.replace("</body>", renderRatesInit(rates, orders[0].currency) + (await renderMadeWithEki(store)) + "</body>"));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode ?? 500;
     response.status(status === 404 ? 404 : 500).send(status === 404 ? renderNotFound(slug) : renderError());
@@ -2359,7 +2364,7 @@ export async function getPrivateTrackPage(request: Request, response: Response):
     }
     const { store, order, ended, dateChange } = await publicStoresService.getStoreOrderById(orderId);
     const page = renderTrackPage(store, order, ended, await loadWebStoreFeatures(store), dateChange, String(request.params.token));
-    response.status(200).send(page.replace("</body>", renderRatesInit(await getExchangeRates(), order.currency) + "</body>"));
+    response.status(200).send(page.replace("</body>", renderRatesInit(await getExchangeRates(), order.currency) + (await renderMadeWithEki(store)) + "</body>"));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode ?? 500;
     response.status(status === 404 ? 404 : 500).send(status === 404 ? renderOrderNotFound() : renderError());

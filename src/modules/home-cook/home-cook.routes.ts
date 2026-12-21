@@ -11,6 +11,7 @@ import { bookingsService, cancelForLateBalance } from "./bookings.service";
 import { chefService } from "./chef.service";
 import { cookingDaysService } from "./cooking-days.service";
 import { demandService } from "./demand.service";
+import { kitchenWrappedService } from "./kitchen-wrapped";
 import { experiencesService } from "./experiences.service";
 import { foodIncidentsService } from "./food-incidents.service";
 import { handoverService } from "./handover.service";
@@ -118,6 +119,12 @@ homeCookRouter.post("/me/cooking-days/:id/status", asyncHandler(async (request, 
 }));
 
 // Stage 8: buyers waiting for a meal, and polls on what to cook next.
+homeCookRouter.get("/me/wrapped", asyncHandler(async (request, response) => {
+  response.json(await kitchenWrappedService.mine(userId(request), request.query.period, request.query.at));
+}));
+homeCookRouter.post("/me/wrapped/card", asyncHandler(async (request, response) => {
+  response.json(await kitchenWrappedService.cardLink(userId(request), body(request)));
+}));
 homeCookRouter.get("/me/demand", asyncHandler(async (request, response) => {
   response.json(await demandService.sellerDemand(userId(request)));
 }));
