@@ -25,9 +25,9 @@ function orderData(menu: PublicMenu, meal: MenuMeal) {
   const days = menu.cookingDays.flatMap((day) => {
     const entry = day.meals.find((other) => other.mealId === meal.id);
     if (!entry || entry.portionsLeft === 0) return [];
-    return [{ cookingDayId: day.id, name: day.name, date: day.date, orderBy: day.orderBy, left: entry.portionsLeft, windows: day.windows, collection: day.collection, delivery: day.delivery }];
+    return [{ cookingDayId: day.id, name: day.name, date: day.date, orderBy: day.orderBy, left: entry.portionsLeft, minimum: day.minPortions && day.portionsOrdered < day.minPortions ? { needed: day.minPortions, ordered: day.portionsOrdered } : null, windows: day.windows, collection: day.collection, delivery: day.delivery }];
   });
-  const plain = regular.map((entry) => ({ cookingDayId: null, name: days.length === 0 ? null : meal.readyMade ? "Ready to go" : "Cooked for you", date: entry.date, orderBy: null, left: null, windows: entry.windows, collection: menu.collection !== null, delivery: menu.delivery !== null }));
+  const plain = regular.map((entry) => ({ cookingDayId: null, name: days.length === 0 ? null : meal.readyMade ? "Ready to go" : "Cooked for you", date: entry.date, orderBy: null, left: null, minimum: null, windows: entry.windows, collection: menu.collection !== null, delivery: menu.delivery !== null }));
   return {
     id: meal.id,
     title: meal.title,
@@ -142,7 +142,7 @@ function mealPageScript(store: PublicStore, data: ReturnType<typeof orderData>):
         function drawDates(){
           var shown = showAll ? meal.dates : meal.dates.slice(0, FIRST);
           byId('meal-dates').innerHTML = shown.map(function(date, index){
-            var facts = [date.name, date.orderBy ? 'Order by ' + deadline(date.orderBy) : null, date.left !== null && date.left <= 10 ? date.left + ' left' : null].filter(Boolean).join(' · ');
+            var facts = [date.name, date.orderBy ? 'Order by ' + deadline(date.orderBy) : null, date.left !== null && date.left <= 10 ? date.left + ' left' : null, date.minimum ? 'Cooks if ' + date.minimum.needed + ' are ordered (' + date.minimum.ordered + ' so far), or full refund' : null].filter(Boolean).join(' · ');
             return pick('date', index, chosen === date, meals.day(date.date), facts);
           }).join('') + (meal.dates.length > shown.length ? '<button type="button" class="link-btn" id="meal-more-dates">Show more dates</button>' : '');
         }

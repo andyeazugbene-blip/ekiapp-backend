@@ -10,6 +10,7 @@ vi.mock("../modules/admin/launch-settings.service", async () => {
 import app from "../app";
 import type { PublicMenu } from "../modules/home-cook/meal-basket.service";
 import { publicStoresService } from "../modules/public-stores/public-stores.service";
+import { homeCookPageData } from "../modules/public-stores/booking-pages";
 
 const NASTY = `Jollof </script><img src=x onerror=alert(1)>`;
 const store = {
@@ -36,6 +37,8 @@ const placed = (id: string, when: string) => ({
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.spyOn(homeCookPageData, "services").mockResolvedValue(null);
+  vi.spyOn(homeCookPageData, "linkedOrder").mockResolvedValue(null);
   vi.spyOn(publicStoresService, "getStoreBySlug").mockResolvedValue(store as never);
   vi.spyOn(publicStoresService, "listStoreProducts").mockResolvedValue({ items: [], nextCursor: null } as never);
   vi.spyOn(publicStoresService, "getMenu").mockResolvedValue(menu);

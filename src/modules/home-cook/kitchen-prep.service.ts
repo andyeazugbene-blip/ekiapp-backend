@@ -59,7 +59,8 @@ function lineFrom(productId: string, title: string, quantity: number, portions: 
 export async function ordersFor(vendorId: string, date: string): Promise<{ sure: PrepOrder[]; unpaid: PrepOrder[] }> {
   const [orders, manual] = await Promise.all([
     prisma.order.findMany({
-      where: { vendorId, fulfilOn: dayToDate(date), status: { in: [...AWAITING_HANDOVER, "DELIVERED", "COMPLETED"] } },
+      // A party balance is the same food as its deposit, and chef visits and events are not cooked here.
+      where: { vendorId, fulfilOn: dayToDate(date), fulfilment: { in: ["COLLECTION", "LOCAL_DELIVERY"] }, OR: [{ bookingPart: null }, { bookingPart: { not: "BALANCE" } }], status: { in: [...AWAITING_HANDOVER, "DELIVERED", "COMPLETED"] } },
       include: { buyer: { select: { name: true } }, items: { include: { product: { select: { title: true } } } } }, orderBy: [{ fulfilFrom: "asc" }, { createdAt: "asc" }], take: 1000,
     }),
     // A payment link that was paid shows as its Eki order, never twice.
@@ -68,15 +69,15 @@ export async function ordersFor(vendorId: string, date: string): Promise<{ sure:
   const linked = new Set(orders.map((order) => order.id));
   const sure = orders.map((order): PrepOrder => ({
     id: order.id, kind: "EKI", number: order.orderNumber, buyer: order.buyer.name.split(" ")[0] || "Buyer", from: order.fulfilFrom ?? "", to: order.fulfilTo ?? "",
-    fulfilment: order.fulfilment ?? "COLLECTION", address: order.fulfilment === "LOCAL_DELIVERY" ? order.deliveryAddress : null,
+    fulfilment: order.fulfilment === "LOCAL_DELIVERY" ? "LOCAL_DELIVERY" : "COLLECTION", address: order.fulfilment === "LOCAL_DELIVERY" ? order.deliveryAddress : null,
     status: order.status === "DELIVERED" || order.status === "COMPLETED" ? "DONE" : order.status === "DISPATCHED" ? "READY" : "TO_DO", notes: null,
-    lines: order.items.map((item) => lineFrom(item.productId, item.product.title, item.quantity, item.portions, item.buyerNote, item.mealSnapshot)),
+    lines: order.items.map((item) => lineFrom(item.productId, order.bookingId ? item.productTitle : item.product.title, item.quantity, item.portions, item.buyerNote, item.mealSnapshot)),
   }));
   const unpaid: PrepOrder[] = [];
   for (const row of manual) {
     if (row.payment === "LINK" && ((row.orderId && linked.has(row.orderId)) || !row.linkExpiresAt || row.linkExpiresAt < new Date())) continue;
     (row.payment === "PAID_OUTSIDE" ? sure : unpaid).push({
-      id: row.id, kind: "MANUAL", number: row.reference, buyer: row.buyerName, from: row.fromTime, to: row.toTime, fulfilment: row.fulfilment, address: row.deliveryAddress,
+      id: row.id, kind: "MANUAL", number: row.reference, buyer: row.buyerName, from: row.fromTime, to: row.toTime, fulfilment: row.fulfilment === "LOCAL_DELIVERY" ? "LOCAL_DELIVERY" : "COLLECTION", address: row.deliveryAddress,
       status: row.doneAt ? "DONE" : "TO_DO", notes: row.notes,
       lines: readLines(row.lines).map((line) => lineFrom(line.productId, line.title, line.quantity, line.portions, line.note, line.snapshot)),
     });

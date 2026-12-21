@@ -202,7 +202,7 @@ export function renderMenuSection(store: PublicStore, menu: PublicMenu): string 
   ].filter((way): way is string => way !== null);
   return `<section id="meals">
       ${menu.paused ? `<p class="menu-note is-closed">This kitchen isn't taking new orders right now. Follow it to hear when it opens.</p>`
-        : next ? `<p class="menu-note"><strong>${esc(next.name ?? "Next cooking day")}: ${esc(longDay(next.date, dateLocale))}</strong><br />Order by ${esc(deadline(next.orderBy, menu))}</p>` : ""}
+        : next ? `<p class="menu-note"><strong>${esc(next.name ?? "Next cooking day")}: ${esc(longDay(next.date, dateLocale))}</strong><br />Order by ${esc(deadline(next.orderBy, menu))}${next.minPortions ? `<br />${next.portionsOrdered >= next.minPortions ? "Going ahead: enough orders are in." : `Cooks if ${next.minPortions} portions are ordered by then (${next.portionsOrdered} so far). If not, you're refunded in full.`}` : ""}</p>` : ""}
       <div class="section-head"><h2>Choose your meal</h2><span class="muted">${esc(cuisines.join(", "))}</span></div>
       <ul class="meals">${cards}</ul>
       <div class="kitchen-facts">

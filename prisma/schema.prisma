@@ -293,6 +293,7 @@ model User {
   campaignInterests        CampaignInterest[]
   marketAvailabilityRequests MarketAvailabilityRequest[]
   vendorFollows              VendorFollow[]
+  serviceBookings            ServiceBooking[]
   sellerPermissions          SellerPermission[]
 
   @@index([role, createdAt])
@@ -408,6 +409,10 @@ model Vendor {
   mealBatches MealBatch[]
   kitchenChanges KitchenChange[]
   foodIncidents FoodIncident[]
+  serviceBookings ServiceBooking[]
+  chefProfile ChefProfile?
+  diningVenues DiningVenue[]
+  experienceSessions ExperienceSession[]
   meals                           Meal[]
   homeCookChecks                  HomeCookCheck[]
   marketWaitlist                  HomeCookMarketWaitlist[]
@@ -553,6 +558,8 @@ model Product {
   // status=DRAFT here, so every foodstuff list, cart and bundle passes it by.
   offerType                 OfferType                  @default(FOODSTUFF)
   meal                      Meal?
+  chefPackage               ChefPackage?
+  experience                Experience?
   createdAt                 DateTime                   @default(now())
   updatedAt                 DateTime                   @updatedAt
 
@@ -680,6 +687,13 @@ model Order {
   walletTransactions    WalletTransaction[]
   renewal               Renewal?
   kitchenChanges        KitchenChangeOrder[]
+  // Bookings and tickets. A booking's deposit and balance are two orders of one booking.
+  bookingId             String?
+  bookingPart           String? // DEPOSIT | BALANCE | FULL
+  booking               ServiceBooking?      @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  sessionId             String?
+  session               ExperienceSession?   @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  tickets               Ticket[]
   createdAt             DateTime             @default(now())
   updatedAt             DateTime             @updatedAt
   /// A web order placed with the email of an account that has not proved the email is theirs.
@@ -695,6 +709,8 @@ model Order {
   @@index([commissionTierId])
   @@index([vendorId, fulfilOn])
   @@index([createdAt])
+  @@index([bookingId])
+  @@index([sessionId])
 }
 
 // `currency`/`totalAmount` here are the ONE checkout currency Stripe
@@ -5098,6 +5114,8 @@ model HomeCookMarketWaitlist {
 enum OfferType {
   FOODSTUFF
   MEAL
+  SERVICE
+  EXPERIENCE
 }
 
 enum MealStatus {
@@ -5109,6 +5127,7 @@ enum MealStatus {
 enum OrderFulfilment {
   COLLECTION
   LOCAL_DELIVERY
+  AT_EVENT
 }
 
 enum CookingDayStatus {
@@ -5202,6 +5221,10 @@ model CookingDay {
   collection  Boolean          @default(true)
   delivery    Boolean          @default(false)
   publishedAt DateTime?
+  // Cooks only if this many portions are paid by orderBy; otherwise everyone gets their money back.
+  minPortions Int?
+  decidedAt   DateTime?
+  goAhead     Boolean?
   createdAt   DateTime         @default(now())
   updatedAt   DateTime         @updatedAt
   vendor      Vendor           @relation(fields: [vendorId], references: [id], onDelete: Cascade)
@@ -5361,4 +5384,266 @@ model FoodIncident {
 
   @@index([status, createdAt])
   @@index([vendorId, createdAt])
+}
+
+// Home Cook handbook, stages 5 and 6: party orders, private chefs, dining experiences.
+
+enum BookingStatus {
+  REQUESTED // the buyer asked; the seller hasn't sent a quote yet
+  QUOTED
+  BOOKED // the first payment is in
+  COMPLETED
+  DECLINED
+  EXPIRED
+  CANCELLED
+  CLOSED // the buyer closed the request before booking
+}
+
+enum QuoteStatus {
+  SENT
+  REPLACED
+  ACCEPTED
+  WITHDRAWN
+}
+
+/// A request to one seller, its quotes and, once paid, the booking. Party
+/// orders and private chef bookings share it. Only that seller ever sees it.
+model ServiceBooking {
+  id            String           @id @default(cuid())
+  reference     String           @unique
+  vendorId      String
+  kind          HomeCookMethod // PARTY_ORDER | PRIVATE_CHEF
+  packageId     String?
+  buyerId       String
+  status        BookingStatus    @default(REQUESTED)
+  occasion      String
+  date          DateTime         @db.Date
+  fromTime      String
+  guests        Int
+  // An area, never a street, until the booking is paid.
+  area          String
+  handover      OrderFulfilment
+  budgetInCents Int?
+  dietary       String?
+  details       String?
+  replyBy       DateTime
+  // Given by the buyer when paying. The seller sees them once the booking is paid.
+  address       String?
+  phone         String?
+  cancelledBy   String? // BUYER | SELLER | EKI
+  cancelReason  String?
+  refundPercent Int?
+  // When the seller said it was done. The buyer can object for 24 hours.
+  completedAt   DateTime?
+  confirmedAt   DateTime?
+  remindedAt    DateTime?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  vendor        Vendor           @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  buyer         User             @relation(fields: [buyerId], references: [id], onDelete: Restrict)
+  quotes        BookingQuote[]
+  messages      BookingMessage[]
+  orders        Order[]
+
+  @@index([vendorId, status, date])
+  @@index([buyerId, createdAt])
+  @@index([status, replyBy])
+}
+
+/// One version of a quote. A new version replaces the one before, so an old link can't be paid.
+model BookingQuote {
+  id             String          @id @default(cuid())
+  bookingId      String
+  version        Int
+  status         QuoteStatus     @default(SENT)
+  // [{ name, detail, amountInCents }]
+  lines          Json
+  totalInCents   Int
+  // Zero means the buyer pays everything at once.
+  depositInCents Int             @default(0)
+  balanceDueOn   DateTime?       @db.Date
+  currency       String
+  terms          String // FLEXIBLE | STANDARD | STRICT, see booking-terms.ts
+  date           DateTime        @db.Date
+  fromTime       String
+  toTime         String
+  guests         Int
+  handover       OrderFulfilment
+  // Kitchen portions this uses on the day, for party orders.
+  portions       Int             @default(0)
+  note           String?
+  expiresAt      DateTime
+  acceptedAt     DateTime?
+  createdAt      DateTime        @default(now())
+  booking        ServiceBooking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@unique([bookingId, version])
+}
+
+model BookingMessage {
+  id        String         @id @default(cuid())
+  bookingId String
+  sender    String // BUYER | SELLER | EKI
+  body      String
+  createdAt DateTime       @default(now())
+  booking   ServiceBooking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([bookingId, createdAt])
+}
+
+/// C01 and C03: who the chef is and when they can cook for guests.
+model ChefProfile {
+  vendorId            String   @id
+  headline            String
+  bio                 String?
+  experience          String?
+  languages           String[] @default([])
+  photos              String[] @default([])
+  serviceArea         String
+  travelFeeInCents    Int      @default(0)
+  // Days of notice the chef needs, and the days they work.
+  leadDays            Int      @default(3)
+  weekdays            Int[]    @default([])
+  maxPartiesPerDay    Int      @default(1)
+  // Shopping, travel and setting up before; clearing up and travel after.
+  bufferBeforeMinutes Int      @default(120)
+  bufferAfterMinutes  Int      @default(60)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  vendor              Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+}
+
+/// C02. Title, photos and price live on the Product row, like a meal.
+model ChefPackage {
+  productId           String     @id
+  vendorId            String
+  status              MealStatus @default(DRAFT)
+  menu                String
+  perPerson           Boolean    @default(true)
+  minGuests           Int        @default(2)
+  maxGuests           Int        @default(12)
+  durationMinutes     Int        @default(180)
+  includes            String?
+  ingredientsIncluded Boolean    @default(true)
+  dietary             String[]   @default([])
+  allergens           String[]   @default([])
+  mayContain          String[]   @default([])
+  allergensCheckedAt  DateTime?
+  terms               String     @default("STANDARD")
+  // Book and pay straight away when the date is free, without waiting for a quote.
+  instantBook         Boolean    @default(false)
+  depositPercent      Int        @default(30)
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+  product             Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([vendorId, status])
+}
+
+/// E04. Where guests eat. An admin checks it before tickets can be sold there.
+model DiningVenue {
+  id           String              @id @default(cuid())
+  vendorId     String
+  name         String
+  kind         String // HOME | VENUE | OUTDOOR
+  area         String
+  // Sent to guests with their ticket, never shown publicly.
+  address      String
+  capacity     Int
+  accessNotes  String?
+  evidenceKey  String?
+  status       HomeCookCheckStatus @default(NOT_STARTED)
+  sellerNote   String?
+  submittedAt  DateTime?
+  reviewedAt   DateTime?
+  reviewedById String?
+  expiresOn    DateTime?           @db.Date
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  vendor       Vendor              @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  sessions     ExperienceSession[]
+
+  @@index([vendorId])
+  @@index([status, submittedAt])
+}
+
+/// E02. Title, photos and story live on the Product row.
+model Experience {
+  productId          String              @id
+  vendorId           String
+  status             MealStatus          @default(DRAFT)
+  kind               String // SUPPER_CLUB | TASTING | CHEFS_TABLE | CLASS | CULTURAL
+  menu               String
+  durationMinutes    Int                 @default(180)
+  language           String              @default("English")
+  ageRule            String?
+  accessibility      String?
+  arrivalNote        String?
+  dietary            String[]            @default([])
+  allergens          String[]            @default([])
+  mayContain         String[]            @default([])
+  allergensCheckedAt DateTime?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  product            Product             @relation(fields: [productId], references: [id], onDelete: Cascade)
+  sessions           ExperienceSession[]
+
+  @@index([vendorId, status])
+}
+
+enum SessionStatus {
+  DRAFT
+  OPEN
+  CANCELLED
+}
+
+/// E03. One date of an experience, with its own seats and price.
+model ExperienceSession {
+  id           String        @id @default(cuid())
+  productId    String
+  vendorId     String
+  venueId      String
+  date         DateTime      @db.Date
+  fromTime     String
+  toTime       String
+  capacity     Int
+  // Below this many paid seats at bookBy, the session is cancelled and everyone refunded.
+  minGuests    Int           @default(1)
+  priceInCents Int
+  maxPerOrder  Int           @default(6)
+  bookBy       DateTime
+  terms        String        @default("STANDARD")
+  inviteOnly   Boolean       @default(false)
+  status       SessionStatus @default(DRAFT)
+  movedFrom    DateTime?     @db.Date
+  goAheadAt    DateTime?
+  cancelledAt  DateTime?
+  cancelReason String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  experience   Experience    @relation(fields: [productId], references: [productId], onDelete: Restrict)
+  venue        DiningVenue   @relation(fields: [venueId], references: [id], onDelete: Restrict)
+  vendor       Vendor        @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  orders       Order[]
+  tickets      Ticket[]
+
+  @@index([vendorId, date])
+  @@index([status, bookBy])
+}
+
+/// One seat. The code is what the host checks at the door; it carries no personal data.
+model Ticket {
+  id          String            @id @default(cuid())
+  sessionId   String
+  orderId     String
+  code        String
+  guestName   String?
+  dietary     String?
+  checkedInAt DateTime?
+  createdAt   DateTime          @default(now())
+  session     ExperienceSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  order       Order             @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, code])
+  @@index([orderId])
 }

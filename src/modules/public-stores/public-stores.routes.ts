@@ -21,11 +21,16 @@ import {
   postOrderAction,
 } from "./public-stores.controller";
 import { postPay } from "./pay-page";
+import { getTicketCalendar, postBookingAction, postBookingCode, postBookingRequest, postSessionCheckout, postTicketAction } from "./booking-pages";
 
 /** Private links: whoever holds the signed token may act on that one order or payment. Mounted at /api/public. */
 export const privateLinksRouter = Router();
 privateLinksRouter.post("/orders/:token/actions", paymentsRateLimiter, asyncHandler(postOrderAction));
 privateLinksRouter.post("/pay/:token", paymentsRateLimiter, optionalAuthenticate, asyncHandler(postPay));
+privateLinksRouter.post("/bookings/:token/:action", paymentsRateLimiter, asyncHandler(postBookingAction));
+privateLinksRouter.post("/sessions/:id/checkout", paymentsRateLimiter, asyncHandler(postSessionCheckout));
+privateLinksRouter.post("/orders/:token/tickets/:action", paymentsRateLimiter, asyncHandler(postTicketAction));
+privateLinksRouter.get("/orders/:token/calendar.ics", asyncHandler(getTicketCalendar));
 
 /**
  * Public storefront router — no authentication required.
@@ -38,6 +43,8 @@ publicStoresRouter.post("/order-lookup/verify", asyncHandler(verifyGlobalPublicS
 publicStoresRouter.post("/follow/remove", asyncHandler(removeWebStoreFollow));
 publicStoresRouter.post("/:slug/follow/request", emailCodeRateLimiter, asyncHandler(requestWebStoreFollow));
 publicStoresRouter.post("/:slug/follow/confirm", emailCodeRateLimiter, asyncHandler(confirmWebStoreFollow));
+publicStoresRouter.post("/:slug/bookings/code", emailCodeRateLimiter, asyncHandler(postBookingCode));
+publicStoresRouter.post("/:slug/bookings", emailCodeRateLimiter, asyncHandler(postBookingRequest));
 publicStoresRouter.get("/:slug", asyncHandler(getPublicStore));
 publicStoresRouter.get("/:slug/products", asyncHandler(listPublicStoreProducts));
 publicStoresRouter.get("/:slug/promo/:code", asyncHandler(getPublicStorePromo));

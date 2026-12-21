@@ -105,6 +105,10 @@ export async function deleteAccount(request: Request, response: Response): Promi
   if (pendingOrders > 0) {
     throw new AppError("Cannot delete account with pending orders. Please wait for all orders to complete.", 400);
   }
+  const bookedAsGuest = await prisma.serviceBooking.count({ where: { buyerId: userId, status: "BOOKED" } });
+  if (bookedAsGuest > 0) {
+    throw new AppError("Cannot delete account with a booking still to come. Cancel it or wait until it has taken place.", 400);
+  }
 
   const vendor = await prisma.vendor.findUnique({ where: { userId }, select: { id: true } });
   if (vendor) {
@@ -113,6 +117,14 @@ export async function deleteAccount(request: Request, response: Response): Promi
     });
     if (pendingPayouts > 0) {
       throw new AppError("Cannot delete account with a payout still pending. Please wait for it to be paid out first.", 400);
+    }
+    // Home Cook: guests who have booked or bought seats must not lose their host.
+    const [bookedParties, upcomingEvents] = await Promise.all([
+      prisma.serviceBooking.count({ where: { vendorId: vendor.id, status: "BOOKED" } }),
+      prisma.experienceSession.count({ where: { vendorId: vendor.id, status: "OPEN", date: { gte: new Date(Date.now() - 864e5) } } }),
+    ]);
+    if (bookedParties > 0 || upcomingEvents > 0) {
+      throw new AppError("Cannot delete account while you have booked parties or open event dates. Finish or cancel them first.", 400);
     }
   }
 
@@ -191,6 +203,9 @@ export async function deleteAccount(request: Request, response: Response): Promi
     // Delete non-financial personal data
     await tx.notification.deleteMany({ where: { userId } });
     await tx.vendorFollow.deleteMany({ where: { userId } });
+    // Requests nobody has paid for yet are closed, so no seller keeps waiting on them.
+    await tx.serviceBooking.updateMany({ where: { buyerId: userId, status: { in: ["REQUESTED", "QUOTED"] } }, data: { status: "CLOSED", cancelReason: "Account deleted" } });
+    if (vendor) await tx.serviceBooking.updateMany({ where: { vendorId: vendor.id, status: { in: ["REQUESTED", "QUOTED"] } }, data: { status: "DECLINED", cancelReason: "Seller account deleted" } });
     await tx.sellerPermission.deleteMany({ where: { userId } });
     await tx.pushToken.deleteMany({ where: { userId } });
   });

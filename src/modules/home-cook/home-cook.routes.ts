@@ -7,7 +7,10 @@ import { require2fa } from "../../middlewares/require-2fa";
 import { AppError } from "../../shared/errors/app-error";
 import { asyncHandler } from "../../shared/utils/async-handler";
 import { requireAuditReason } from "../../shared/utils/audit";
+import { bookingsService, cancelForLateBalance } from "./bookings.service";
+import { chefService } from "./chef.service";
 import { cookingDaysService } from "./cooking-days.service";
+import { experiencesService } from "./experiences.service";
 import { foodIncidentsService } from "./food-incidents.service";
 import { handoverService } from "./handover.service";
 import { homeCookReviewService } from "./home-cook-review.service";
@@ -162,6 +165,119 @@ homeCookRouter.post("/me/food-reports", asyncHandler(async (request, response) =
   response.status(201).json(await foodIncidentsService.report(userId(request), body(request)));
 }));
 
+// ---------- Stage 5 and 6: bookings, private chef, dining experiences ----------
+const id = (request: Request): string => String(request.params.id);
+
+homeCookRouter.get("/me/bookings", asyncHandler(async (request, response) => {
+  response.json(await bookingsService.listForSeller(userId(request), request.query.tab));
+}));
+homeCookRouter.get("/me/bookings/:id", asyncHandler(async (request, response) => {
+  response.json(await bookingsService.forSeller(userId(request), id(request)));
+}));
+homeCookRouter.post("/me/bookings/:id/quote", asyncHandler(async (request, response) => {
+  response.json(await bookingsService.sendQuote(userId(request), id(request), body(request)));
+}));
+homeCookRouter.post("/me/bookings/:id/decline", asyncHandler(async (request, response) => {
+  await bookingsService.forSeller(userId(request), id(request));
+  response.json(await bookingsService.cancel(id(request), { who: "SELLER", actorId: userId(request), reason: String(body(request).reason ?? "").trim().slice(0, 500) || "The seller can't take this one." }));
+}));
+homeCookRouter.post("/me/bookings/:id/cancel", asyncHandler(async (request, response) => {
+  await bookingsService.forSeller(userId(request), id(request));
+  const reason = String(body(request).reason ?? "").trim().slice(0, 500);
+  if (reason.length < 5) throw new AppError("Tell the buyer why you're cancelling", 400);
+  response.json(body(request).lateBalance === true
+    ? await cancelForLateBalance(userId(request), id(request), reason)
+    : await bookingsService.cancel(id(request), { who: "SELLER", actorId: userId(request), reason, percent: 100 }));
+}));
+homeCookRouter.post("/me/bookings/:id/complete", asyncHandler(async (request, response) => {
+  response.json(await bookingsService.complete(userId(request), id(request)));
+}));
+homeCookRouter.post("/me/bookings/:id/messages", asyncHandler(async (request, response) => {
+  await bookingsService.forSeller(userId(request), id(request));
+  response.status(201).json(await bookingsService.message(id(request), "SELLER", body(request).body));
+}));
+homeCookRouter.get("/my-bookings", asyncHandler(async (request, response) => {
+  response.json({ items: await bookingsService.listForBuyer(userId(request)) });
+}));
+
+homeCookRouter.get("/me/chef", asyncHandler(async (request, response) => {
+  response.json(await chefService.getProfile(userId(request)));
+}));
+homeCookRouter.put("/me/chef", asyncHandler(async (request, response) => {
+  response.json(await chefService.saveProfile(userId(request), body(request)));
+}));
+homeCookRouter.get("/me/packages", asyncHandler(async (request, response) => {
+  response.json(await chefService.listPackages(userId(request)));
+}));
+homeCookRouter.post("/me/packages", asyncHandler(async (request, response) => {
+  response.status(201).json(await chefService.savePackage(userId(request), null, body(request)));
+}));
+homeCookRouter.get("/me/packages/:id", asyncHandler(async (request, response) => {
+  response.json(await chefService.getPackage(userId(request), id(request)));
+}));
+homeCookRouter.put("/me/packages/:id", asyncHandler(async (request, response) => {
+  response.json(await chefService.savePackage(userId(request), id(request), body(request)));
+}));
+homeCookRouter.post("/me/packages/:id/status", asyncHandler(async (request, response) => {
+  response.json(await chefService.setPackageStatus(userId(request), id(request), body(request).status));
+}));
+homeCookRouter.delete("/me/packages/:id", asyncHandler(async (request, response) => {
+  await chefService.removePackage(userId(request), id(request));
+  response.status(204).end();
+}));
+
+homeCookRouter.get("/me/venues", asyncHandler(async (request, response) => {
+  response.json(await experiencesService.venues(userId(request)));
+}));
+homeCookRouter.post("/me/venues", asyncHandler(async (request, response) => {
+  response.status(201).json(await experiencesService.saveVenue(userId(request), null, body(request)));
+}));
+homeCookRouter.put("/me/venues/:id", asyncHandler(async (request, response) => {
+  response.json(await experiencesService.saveVenue(userId(request), id(request), body(request)));
+}));
+homeCookRouter.put("/me/venues/:id/document", asyncHandler(async (request, response) => {
+  response.json(await experiencesService.attachVenueEvidence(userId(request), id(request), body(request).documentId));
+}));
+homeCookRouter.post("/me/venues/:id/submit", asyncHandler(async (request, response) => {
+  response.json(await experiencesService.submitVenue(userId(request), id(request)));
+}));
+homeCookRouter.get("/me/experiences", asyncHandler(async (request, response) => {
+  response.json(await experiencesService.list(userId(request)));
+}));
+homeCookRouter.post("/me/experiences", asyncHandler(async (request, response) => {
+  response.status(201).json(await experiencesService.save(userId(request), null, body(request)));
+}));
+homeCookRouter.get("/me/experiences/:id", asyncHandler(async (request, response) => {
+  response.json(await experiencesService.get(userId(request), id(request)));
+}));
+homeCookRouter.put("/me/experiences/:id", asyncHandler(async (request, response) => {
+  response.json(await experiencesService.save(userId(request), id(request), body(request)));
+}));
+homeCookRouter.post("/me/experiences/:id/status", asyncHandler(async (request, response) => {
+  response.json(await experiencesService.setStatus(userId(request), id(request), body(request).status));
+}));
+homeCookRouter.post("/me/sessions", asyncHandler(async (request, response) => {
+  response.status(201).json(await experiencesService.saveSession(userId(request), null, body(request)));
+}));
+homeCookRouter.put("/me/sessions/:id", asyncHandler(async (request, response) => {
+  response.json(await experiencesService.saveSession(userId(request), id(request), body(request)));
+}));
+homeCookRouter.post("/me/sessions/:id/open", asyncHandler(async (request, response) => {
+  response.json(await experiencesService.openSession(userId(request), id(request)));
+}));
+homeCookRouter.post("/me/sessions/:id/move", asyncHandler(async (request, response) => {
+  response.json(await experiencesService.moveSession(userId(request), id(request), body(request)));
+}));
+homeCookRouter.post("/me/sessions/:id/cancel", asyncHandler(async (request, response) => {
+  response.json(await experiencesService.cancelSessionAsHost(userId(request), id(request), body(request).reason));
+}));
+homeCookRouter.get("/me/sessions/:id/guests", asyncHandler(async (request, response) => {
+  response.json(await experiencesService.guests(userId(request), id(request)));
+}));
+homeCookRouter.post("/me/sessions/:id/check-in", asyncHandler(async (request, response) => {
+  response.json(await experiencesService.checkIn(userId(request), id(request), body(request)));
+}));
+
 /** Mounted inside the admin router, which already checks the caller is an admin. */
 export const adminHomeCookRouter = Router();
 const canRead = asyncHandler(requireAdminPermission("verification.read"));
@@ -213,4 +329,26 @@ adminHomeCookRouter.post("/food-rules/:id/approve", canChangeRules, with2fa, asy
 adminHomeCookRouter.post("/food-rules/:id/orders", canChangeRules, with2fa, asyncHandler(async (request, response) => {
   const input = body(request);
   response.json({ rule: await marketFoodRulesService.setOrdersOpen(String(request.params.id), input.open, userId(request), requireAuditReason(input.reason), request) });
+}));
+
+adminHomeCookRouter.get("/bookings", canRead, asyncHandler(async (request, response) => {
+  response.json(await bookingsService.adminList(request.query));
+}));
+adminHomeCookRouter.get("/bookings/:id", canRead, asyncHandler(async (request, response) => {
+  response.json(await bookingsService.adminDetail(String(request.params.id)));
+}));
+adminHomeCookRouter.post("/bookings/:id/actions", canReview, asyncHandler(async (request, response) => {
+  response.json(await bookingsService.adminAct(String(request.params.id), { ...body(request), reason: requireAuditReason(body(request).reason) }, userId(request), request));
+}));
+adminHomeCookRouter.get("/venues", canRead, asyncHandler(async (request, response) => {
+  response.json(await experiencesService.adminVenues(request.query.status));
+}));
+adminHomeCookRouter.post("/venues/:id/review", canReview, asyncHandler(async (request, response) => {
+  response.json(await experiencesService.reviewVenue(String(request.params.id), body(request), userId(request), request));
+}));
+adminHomeCookRouter.get("/sessions", canRead, asyncHandler(async (_request, response) => {
+  response.json(await experiencesService.adminSessions());
+}));
+adminHomeCookRouter.post("/sessions/:id/cancel", canReview, asyncHandler(async (request, response) => {
+  response.json(await experiencesService.adminCancelSession(String(request.params.id), requireAuditReason(body(request).reason), userId(request), request));
 }));

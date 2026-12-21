@@ -30,7 +30,8 @@ type AffectedOrder = Prisma.OrderGetPayload<{ select: typeof ORDER_SELECT }>;
 async function affected(vendorId: string, date: string, orderIds: string[]) {
   const [orders, manual, finished] = await Promise.all([
     prisma.order.findMany({
-      where: { vendorId, fulfilment: { not: null }, status: { in: ["PENDING", ...AWAITING_HANDOVER] }, ...(orderIds.length > 0 ? { id: { in: orderIds } } : { fulfilOn: dayToDate(date) }) },
+      // Bookings and event tickets have their own cancel and refund rules.
+      where: { vendorId, fulfilment: { not: null }, bookingId: null, sessionId: null, status: { in: ["PENDING", ...AWAITING_HANDOVER] }, ...(orderIds.length > 0 ? { id: { in: orderIds } } : { fulfilOn: dayToDate(date) }) },
       select: ORDER_SELECT, orderBy: [{ fulfilFrom: "asc" }, { createdAt: "asc" }], take: 500,
     }),
     orderIds.length > 0 ? [] : prisma.kitchenManualOrder.findMany({ where: { vendorId, date: dayToDate(date), doneAt: null, ...openManual(new Date()) }, orderBy: { fromTime: "asc" }, take: 500 }),
@@ -204,7 +205,9 @@ export const kitchenChangesService = {
       if (after.outcome !== "REFUNDED" && after.outcome !== "REFUNDING") continue;
       await tellBuyer(row.orderId, {
         title: "Your order was cancelled", status: "CANCELLED", dedupeKey: `kitchen-change-told:${row.id}`,
-        body: `The cook can't make your order for ${from}. We're sending all your money back to the card you paid with. Banks usually take 5 to 10 days to show it.${row.change.message ? `\n\nFrom the cook: ${row.change.message}` : ""}`,
+        body: row.change.reason === "NOT_ENOUGH_ORDERS"
+          ? `Not enough orders came in for ${from}, so this cooking day won't go ahead. We're sending all your money back to the card you paid with. Banks usually take 5 to 10 days to show it.`
+          : `The cook can't make your order for ${from}. We're sending all your money back to the card you paid with. Banks usually take 5 to 10 days to show it.${row.change.message ? `\n\nFrom the cook: ${row.change.message}` : ""}`,
       });
     }
   },

@@ -1548,6 +1548,20 @@ class StripeWebhookService {
   }
 
   private async sendSuccessNotificationsAsync(buyerId: string, orders: { id: string; vendorId: string | null; items: { vendorId: string }[] }[]): Promise<void> {
+    // A paid deposit or balance confirms its booking, and the seller hears about it once, from the booking.
+    const bookingOrders = new Set<string>();
+    try {
+      const linked = await prisma.order.findMany({ where: { id: { in: orders.map((order) => order.id) }, bookingId: { not: null } }, select: { id: true } });
+      if (linked.length > 0) {
+        const { bookingsService } = await import("../home-cook/bookings.service.js");
+        for (const row of linked) {
+          bookingOrders.add(row.id);
+          await bookingsService.onPaid(row.id);
+        }
+      }
+    } catch (error) {
+      logger.error("Could not confirm a paid booking yet; the daily job tries again", { errorMessage: error instanceof Error ? error.message : String(error) });
+    }
     // In-app notification + push to buyer (single send — enqueue() already
     // sends the push; a separate pushNotifications.orderPaid() call here
     // previously double-notified the buyer for one payment).
@@ -1619,7 +1633,7 @@ class StripeWebhookService {
 
       // ─── Vendor notification ─────────────────────────────────────────
       const handover = await prisma.order.findUnique({ where: { id: order.id } }).then((row) => (row ? handoverOf(row) : null)).catch(() => null);
-      if (vendorInfo.userId) {
+      if (vendorInfo.userId && !bookingOrders.has(order.id)) {
         // Single send — see buyer notification above for why this isn't
         // also followed by a separate pushNotifications.vendorNewOrder() call.
         notificationsService.enqueue({

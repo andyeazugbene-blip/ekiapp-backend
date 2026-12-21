@@ -2,6 +2,7 @@ import type { HomeCookMethod } from "@prisma/client";
 
 import { LAUNCH_MARKET_COUNTRIES } from "../../shared/currency";
 import { AppError } from "../../shared/errors/app-error";
+import { BOOKING_TERMS, type BookingTerms } from "./booking-terms";
 
 /**
  * Food rules per country. The values here are the handbook's starting values
@@ -63,6 +64,8 @@ export interface FoodRules {
   businessTip: string | null;
   /** What local rules allow from a home kitchen. */
   fromHome: Record<HomeCookMethod, MethodPermission>;
+  /** Cancellation terms sellers may offer here, and the largest deposit they may ask for. */
+  bookings: { terms: BookingTerms[]; maxDepositPercent: number };
 }
 
 const allMethods = (permission: MethodPermission): Record<HomeCookMethod, MethodPermission> => ({
@@ -91,6 +94,7 @@ const UK: FoodRules = {
   dateLocale: "en-GB",
   businessTip: "Selling food counts as a business. Tell HMRC you're self-employed.",
   fromHome: allMethods("ALLOWED"),
+  bookings: { terms: [...BOOKING_TERMS], maxDepositPercent: 50 },
 };
 
 const IRELAND: FoodRules = {
@@ -137,6 +141,7 @@ const US: FoodRules = {
   dateLocale: "en-US",
   businessTip: null,
   fromHome: allMethods("NEEDS_PERMIT"),
+  bookings: { terms: [...BOOKING_TERMS], maxDepositPercent: 50 },
 };
 
 const CANADA: FoodRules = {
@@ -387,5 +392,17 @@ export function parseFoodRules(raw: unknown): FoodRules {
     fromHome: Object.fromEntries(
       HOME_COOK_METHODS.map((method) => [method, oneOf(fromHome[method], `Rule for ${method}`, ["ALLOWED", "NEEDS_PERMIT", "NOT_ALLOWED"] as const)]),
     ) as Record<HomeCookMethod, MethodPermission>,
+    bookings: parseBookingRules(input.bookings),
   };
+}
+
+/** Rules saved before bookings existed get the starting values. */
+function parseBookingRules(raw: unknown): FoodRules["bookings"] {
+  if (raw === undefined || raw === null) return { terms: [...BOOKING_TERMS], maxDepositPercent: 50 };
+  const input = object(raw, "Booking rules");
+  const terms = [...new Set((Array.isArray(input.terms) ? input.terms : []).map((entry) => oneOf(entry, "Cancellation terms", BOOKING_TERMS)))];
+  if (terms.length === 0) throw new AppError("Allow at least one kind of cancellation terms", 400, undefined, "INVALID_FOOD_RULE");
+  const maxDepositPercent = Number(input.maxDepositPercent);
+  if (!Number.isInteger(maxDepositPercent) || maxDepositPercent < 0 || maxDepositPercent > 100) throw new AppError("Largest deposit must be a whole percentage from 0 to 100", 400, undefined, "INVALID_FOOD_RULE");
+  return { terms, maxDepositPercent };
 }

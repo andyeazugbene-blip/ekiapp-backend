@@ -12,6 +12,7 @@ import app from "../app";
 import { prisma } from "../lib/prisma";
 import { orderTrackPath } from "../modules/public-stores/order-track-link";
 import { publicStoresService } from "../modules/public-stores/public-stores.service";
+import { homeCookPageData } from "../modules/public-stores/booking-pages";
 import { signId } from "../shared/utils/signed-id";
 
 const store = {
@@ -33,6 +34,8 @@ const order = {
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.spyOn(homeCookPageData, "services").mockResolvedValue(null);
+  vi.spyOn(homeCookPageData, "linkedOrder").mockResolvedValue(null);
   settings.on = true;
   vi.spyOn(publicStoresService, "getStoreBySlug").mockResolvedValue(store);
   vi.spyOn(publicStoresService, "listStoreProducts").mockResolvedValue({ items: [product], nextCursor: null } as never);

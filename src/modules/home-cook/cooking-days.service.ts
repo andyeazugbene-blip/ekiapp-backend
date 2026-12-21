@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
+import { decideCookingDays } from "./cooking-day-minimum";
 import { localDay } from "./home-cook-eligibility";
 import { requireKitchen } from "./home-cook-setup.service";
 import { asList, asObject, clockText, dayText, oneOf, optionalText, optionalWholeNumber, requiredText, type Input } from "./input";
@@ -41,6 +42,8 @@ async function views(vendorId: string, timeZone: string, rows: CookingDayRow[]) 
       orderByTime: clockAt(row.orderBy, timeZone),
       status: row.status === "OPEN" && !isTakingOrders(row) ? ("CLOSED" as const) : row.status,
       maxPortions: row.maxPortions,
+      minPortions: row.minPortions,
+      goAhead: row.goAhead,
       portions: used.byCookingDay[row.id] ?? 0,
       portionsLeft: left(row.maxPortions, used.byCookingDay[row.id]),
       orders: orders.find((entry) => entry.cookingDayId === row.id)?._count._all ?? 0,
@@ -62,6 +65,7 @@ async function views(vendorId: string, timeZone: string, rows: CookingDayRow[]) 
 export const cookingDaysService = {
   async list(userId: string) {
     const { vendor, profile } = await requireKitchen(userId);
+    await decideCookingDays({ vendorId: vendor.id });
     const today = dayToDate(localDay(new Date(), profile.timeZone));
     const [upcoming, past] = await Promise.all([
       prisma.cookingDay.findMany({ where: { vendorId: vendor.id, date: { gte: today } }, include: INCLUDE, orderBy: [{ date: "asc" }, { createdAt: "asc" }], take: 100 }),
@@ -100,6 +104,10 @@ export const cookingDaysService = {
     if (wrong) throw new AppError(`Turn on cooking days for "${wrong.product.title}" first`, 409);
 
     const maxPortions = optionalWholeNumber(input.maxPortions, "Most portions", 1, 100_000);
+    // P05: cook only if enough people order. Fixed once ordering has closed.
+    const minPortions = optionalWholeNumber(input.minPortions, "Fewest portions to cook", 1, 100_000);
+    if (minPortions !== null && maxPortions !== null && minPortions > maxPortions) throw new AppError("The minimum can't be more than the most portions", 400);
+    if (existing?.decidedAt && minPortions !== existing.minPortions) throw new AppError("Ordering has closed, so the minimum can't change now.", 409, undefined, "MINIMUM_DECIDED");
     if (existing) {
       const [current] = await views(vendor.id, profile.timeZone, [existing]);
       if (current.portions > 0) {
@@ -109,7 +117,7 @@ export const cookingDaysService = {
         if (removed) throw new AppError(`"${removed.title}" has orders, so it has to stay on this day`, 409);
       }
     }
-    const data = { date: dayToDate(date), name: optionalText(input.name, "Name", 80), orderBy, maxPortions, windows: windows as unknown as Prisma.InputJsonValue, collection: input.collection === true, delivery: input.delivery === true };
+    const data = { date: dayToDate(date), name: optionalText(input.name, "Name", 80), orderBy, maxPortions, minPortions, windows: windows as unknown as Prisma.InputJsonValue, collection: input.collection === true, delivery: input.delivery === true };
     const saved = await prisma.$transaction(async (tx) => {
       const day = existing ? await tx.cookingDay.update({ where: { id: existing.id }, data }) : await tx.cookingDay.create({ data: { ...data, vendorId: vendor.id } });
       await tx.cookingDayMeal.deleteMany({ where: { cookingDayId: day.id } });

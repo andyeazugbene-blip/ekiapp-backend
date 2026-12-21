@@ -25,6 +25,7 @@ async function cookOrder(userId: string, orderId: string): Promise<{ order: Orde
   const { vendor, profile } = await requireKitchen(userId);
   const order = await prisma.order.findFirst({ where: { id: orderId, vendorId: vendor.id, fulfilment: { not: null } } });
   if (!order) throw new AppError("Order not found", 404);
+  if (order.bookingId || order.sessionId) throw new AppError(order.bookingId ? "Manage this from the booking." : "Manage this from the event guest list.", 409, undefined, "MANAGED_ELSEWHERE");
   return { order, timeZone: profile.timeZone };
 }
 

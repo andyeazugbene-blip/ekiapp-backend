@@ -16,6 +16,7 @@ export const BUYER_ACTIONS = ["ARRIVED", "RECEIVED", "ACCEPT_DATE", "REFUND_ME",
 export async function buyerOrderAction(orderId: string, input: Input) {
   const order = await prisma.order.findUnique({ where: { id: orderId } });
   if (!order?.fulfilment) throw new AppError("Order not found", 404);
+  if (order.bookingId || order.sessionId) throw new AppError(order.bookingId ? "Manage this from your booking page." : "Manage this from your ticket.", 409, undefined, "MANAGED_ELSEWHERE");
   const action = oneOf(input.action, "action", BUYER_ACTIONS);
   if (action === "ARRIVED") return handoverService.buyerArrived(order);
   if (action === "RECEIVED") return handoverService.buyerReceived(order, order.buyerId);

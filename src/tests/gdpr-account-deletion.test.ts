@@ -24,6 +24,8 @@ vi.mock("../lib/prisma", () => ({
     user: { update: vi.fn() },
     notification: { deleteMany: vi.fn() },
     pushToken: { deleteMany: vi.fn() },
+    serviceBooking: { count: vi.fn() },
+    experienceSession: { count: vi.fn() },
     $transaction: vi.fn(),
   },
 }));
@@ -59,6 +61,8 @@ beforeEach(() => {
   m.organiserProfile.findUnique.mockResolvedValue(null);
   m.campaignContribution.count.mockResolvedValue(0);
   m.buyerPaymentMethod.findMany.mockResolvedValue([]);
+  m.serviceBooking.count.mockResolvedValue(0);
+  m.experienceSession.count.mockResolvedValue(0);
   vi.mocked(stripe.paymentMethods.detach).mockResolvedValue({} as never);
   m.$transaction.mockImplementation(async (cb: (tx: unknown) => unknown) => {
     const tx = {
@@ -81,6 +85,7 @@ beforeEach(() => {
       meal: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
       vendorFollow: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       sellerPermission: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      serviceBooking: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
     };
     return cb(tx);
   });
@@ -89,6 +94,21 @@ beforeEach(() => {
 describe("deleteAccount — real blocking checks (never a cosmetic no-op)", () => {
   it("blocks deletion when a real order is still in flight", async () => {
     m.order.count.mockResolvedValue(1);
+    await expect(deleteAccount(createMockReq(), createMockRes())).rejects.toMatchObject({ statusCode: 400 });
+    expect(m.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("blocks deletion while the buyer has a booked party or chef still to come", async () => {
+    m.serviceBooking.count.mockResolvedValue(1);
+    await expect(deleteAccount(createMockReq(), createMockRes())).rejects.toMatchObject({ statusCode: 400 });
+    expect(m.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("blocks deletion while a host still has an open event date", async () => {
+    m.vendor.findUnique.mockResolvedValue({ id: "vendor-1" } as never);
+    m.payoutRequest.count.mockResolvedValue(0);
+    m.serviceBooking.count.mockResolvedValue(0);
+    m.experienceSession.count.mockResolvedValue(1);
     await expect(deleteAccount(createMockReq(), createMockRes())).rejects.toMatchObject({ statusCode: 400 });
     expect(m.$transaction).not.toHaveBeenCalled();
   });
@@ -152,6 +172,7 @@ describe("deleteAccount — real, non-cosmetic deletion", () => {
         meal: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         vendorFollow: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
         sellerPermission: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      serviceBooking: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         pushToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       };
       return cb(tx);
@@ -192,6 +213,7 @@ describe("deleteAccount — real, non-cosmetic deletion", () => {
         meal: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         vendorFollow: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
         sellerPermission: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      serviceBooking: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         pushToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       };
       return cb(tx);
@@ -227,6 +249,7 @@ describe("deleteAccount — real, non-cosmetic deletion", () => {
         meal: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         vendorFollow: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
         sellerPermission: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      serviceBooking: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         pushToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       };
       return cb(tx);
@@ -259,6 +282,7 @@ describe("deleteAccount — real, non-cosmetic deletion", () => {
         meal: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         vendorFollow: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
         sellerPermission: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      serviceBooking: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         pushToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       };
       return cb(tx);

@@ -52,6 +52,7 @@ import {
 } from "./modules/public-stores/public-stores.page";
 import { getKitchenSheets } from "./modules/home-cook/kitchen-sheets.page";
 import { getPayPage } from "./modules/public-stores/pay-page";
+import { getBookingPage, getExperiencePage, getInvitePage } from "./modules/public-stores/booking-pages";
 import { apiRouter } from "./routes";
 import { getReceiptPage } from "./modules/public-site/receipts-page";
 
@@ -254,6 +255,15 @@ app.get("/track/:token", (req, res, next) => {
 });
 app.get("/pay/:token", (req, res, next) => {
   Promise.resolve(getPayPage(req, res)).catch(next);
+});
+app.get("/booking/:token", (req, res, next) => {
+  Promise.resolve(getBookingPage(req, res)).catch(next);
+});
+app.get("/invite/:token", (req, res, next) => {
+  Promise.resolve(getInvitePage(req, res)).catch(next);
+});
+app.get("/store/:slug/experience/:id", (req, res, next) => {
+  Promise.resolve(getExperiencePage(req, res)).catch(next);
 });
 app.get("/kitchen-sheets/:token", (req, res, next) => {
   Promise.resolve(getKitchenSheets(req, res)).catch(next);

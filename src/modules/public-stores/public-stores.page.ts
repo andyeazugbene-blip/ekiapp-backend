@@ -1,6 +1,10 @@
 import type { Request, Response } from "express";
 
 import { APP_STORE_URL, PLAY_STORE_URL } from "./app-links";
+import { prisma } from "../../lib/prisma";
+import { bookingPath } from "../home-cook/bookings.service";
+import { experiencesService } from "../home-cook/experiences.service";
+import { homeCookPageData, renderServicesSection, renderTicketPage, type StoreServices } from "./booking-pages";
 import type { PublicMenu } from "../home-cook/meal-basket.service";
 import { renderMealBody } from "./meal-page";
 import { MENU_STYLES, mealPath, renderMealBasketScript, renderMenuSection, renderSectionTabs, type MenuMeal } from "./menu-widgets";
@@ -794,7 +798,7 @@ function renderStoreHeader(store: PublicStore, features: WebStoreFeatures): stri
     </div>`;
 }
 
-function renderStorePage(store: PublicStore, products: PublicProduct[], features: WebStoreFeatures, menu: PublicMenu | null): string {
+function renderStorePage(store: PublicStore, products: PublicProduct[], features: WebStoreFeatures, menu: PublicMenu | null, services: StoreServices | null = null): string {
   const both = menu !== null && products.length > 0;
   const newest = (dates: Date[]) => Math.max(0, ...dates.map((date) => date.getTime()));
   const newestFirst = menu && newest(menu.meals.map((meal) => meal.createdAt)) >= newest(products.map((product) => product.createdAt)) ? "meals" : "foodstuffs";
@@ -828,7 +832,8 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
     <div class="container">
       ${both ? renderSectionTabs(store, newestFirst) : ""}
       ${menu ? renderMenuSection(store, menu) : ""}
-      ${menu && !both ? "" : `<section id="foodstuffs">
+      ${services ? renderServicesSection(store.storeSlug, store.storeName, services) : ""}
+      ${(menu || services) && !both && products.length === 0 ? "" : `<section id="foodstuffs">
       <input class="store-search" id="store-product-search" type="search" placeholder="Search products..." autocomplete="off" />
       <div class="section-head">
         <h2>All Products</h2>
@@ -2196,9 +2201,10 @@ export async function getPublicStorePage(request: Request, response: Response): 
       getExchangeRates(),
       publicStoresService.getMenu(slug),
     ]);
-    // Dates fill up quickly, so a page with a menu is kept for less time.
-    if (menu) response.setHeader("Cache-Control", MENU_CACHE);
-    const page = renderStorePage(store, productsResult.items, await loadWebStoreFeatures(store), menu);
+    const services = await homeCookPageData.services(store.vendorId);
+    // Dates fill up quickly, so a page with a menu or bookings is kept for less time.
+    if (menu || services) response.setHeader("Cache-Control", MENU_CACHE);
+    const page = renderStorePage(store, productsResult.items, await loadWebStoreFeatures(store), menu, services);
     const storeCurrency = productsResult.items[0]?.currency ?? menu?.currency ?? "GBP";
     response.status(200).send(page.replace("</body>", renderRatesInit(rates, storeCurrency) + "</body>"));
   } catch (error) {
@@ -2337,6 +2343,20 @@ export async function getPrivateTrackPage(request: Request, response: Response):
     return;
   }
   try {
+    // Bookings and event tickets have their own private pages.
+    const linked = await homeCookPageData.linkedOrder(orderId);
+    if (linked?.bookingId) {
+      response.redirect(302, bookingPath(linked.bookingId));
+      return;
+    }
+    if (linked?.sessionId) {
+      const tickets = await experiencesService.ticketsFor(orderId);
+      if (tickets) {
+        const host = linked.vendorId ? await prisma.vendor.findUnique({ where: { id: linked.vendorId }, select: { storeName: true } }) : null;
+        response.status(200).send(renderTicketPage(tickets, String(request.params.token), host?.storeName ?? "", linked.orderNumber));
+        return;
+      }
+    }
     const { store, order, ended, dateChange } = await publicStoresService.getStoreOrderById(orderId);
     const page = renderTrackPage(store, order, ended, await loadWebStoreFeatures(store), dateChange, String(request.params.token));
     response.status(200).send(page.replace("</body>", renderRatesInit(await getExchangeRates(), order.currency) + "</body>"));

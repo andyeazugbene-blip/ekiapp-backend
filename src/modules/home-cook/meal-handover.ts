@@ -40,7 +40,8 @@ type HandoverOrder = Pick<Order, "id" | "vendorId" | "status" | "fulfilment" | "
 
 /** When and where a meal changes hands, or null for foodstuffs. The kitchen's address is given only for an order that is paid and still on. */
 export async function handoverOf(order: HandoverOrder): Promise<Handover | null> {
-  if (!order.vendorId || !order.fulfilment || !order.fulfilOn) return null;
+  // Chef visits and dining events have their own page with the details.
+  if (!order.vendorId || !order.fulfilment || !order.fulfilOn || order.fulfilment === "AT_EVENT") return null;
   const [profile, schedule] = await Promise.all([
     prisma.homeCookProfile.findUnique({ where: { vendorId: order.vendorId }, select: { countryCode: true, regionCode: true } }),
     prisma.kitchenSchedule.findUnique({ where: { vendorId: order.vendorId }, select: { collectionAddress: true, collectionNote: true } }),
@@ -50,7 +51,7 @@ export async function handoverOf(order: HandoverOrder): Promise<Handover | null>
   const collecting = order.fulfilment === "COLLECTION";
   const settled = order.status !== "PENDING" && !RELEASED.includes(order.status);
   return {
-    kind: order.fulfilment,
+    kind: collecting ? "COLLECTION" : "LOCAL_DELIVERY",
     label: collecting ? rules?.words.collection ?? "Collection" : "Delivery",
     date: dateToDay(order.fulfilOn),
     when: `${day}, ${order.fulfilFrom} to ${order.fulfilTo}`,
