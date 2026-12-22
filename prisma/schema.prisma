@@ -2255,6 +2255,9 @@ model AdminTwoFactor {
   secret      String
   enabled     Boolean  @default(false)
   backupCodes String[] @default([])
+  /// Codes tried since the last right one. Reset by a right code, or once `codeTriesUntil` has passed.
+  codeTries      Int       @default(0)
+  codeTriesUntil DateTime?
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt

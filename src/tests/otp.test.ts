@@ -8,7 +8,6 @@ vi.mock("../lib/prisma", () => ({
       updateMany: vi.fn(),
       create: vi.fn(),
       findFirst: vi.fn(),
-      update: vi.fn(),
     },
     user: {
       updateMany: vi.fn(),
@@ -34,7 +33,6 @@ import { otpService } from "../modules/auth/otp.service";
 const otpUpdateMany = prisma.emailOtp.updateMany as unknown as ReturnType<typeof vi.fn>;
 const otpCreate = prisma.emailOtp.create as unknown as ReturnType<typeof vi.fn>;
 const otpFindFirst = prisma.emailOtp.findFirst as unknown as ReturnType<typeof vi.fn>;
-const otpUpdate = prisma.emailOtp.update as unknown as ReturnType<typeof vi.fn>;
 const userUpdateMany = prisma.user.updateMany as unknown as ReturnType<typeof vi.fn>;
 const sendEmailMock = sendEmailDetailed as unknown as ReturnType<typeof vi.fn>;
 const otpTemplateMock = emailTemplates.otpVerification as unknown as ReturnType<typeof vi.fn>;
@@ -116,6 +114,19 @@ describe("OTP Service — sendOtp", () => {
 });
 
 describe("OTP Service — verifyOtp", () => {
+  // Behaves like the database: a change happens only while the row still matches.
+  beforeEach(() => {
+    const row = { attempts: 0, consumedAt: null as Date | null };
+    otpUpdateMany.mockImplementation(async ({ where, data }: { where: { attempts?: { lt: number } }; data: { attempts?: unknown; consumedAt?: Date } }) => {
+      const start = (await otpFindFirst.getMockImplementation()?.()) as { attempts: number } | undefined;
+      const attempts = (start?.attempts ?? 0) + row.attempts;
+      if (row.consumedAt || (where.attempts && attempts >= where.attempts.lt)) return { count: 0 };
+      if (data.attempts) row.attempts += 1;
+      if (data.consumedAt) row.consumedAt = data.consumedAt;
+      return { count: 1 };
+    });
+  });
+
   it("verifies correct OTP succeeds", async () => {
     const code = "123456";
     const codeHash = hashCode(code);
@@ -129,7 +140,6 @@ describe("OTP Service — verifyOtp", () => {
       consumedAt: null,
       attempts: 0,
     });
-    otpUpdate.mockResolvedValue({});
     userUpdateMany.mockResolvedValue({ count: 1 });
 
     const result = await otpService.verifyOtp("test@example.com", code, "vendor_onboarding_email");
@@ -148,7 +158,6 @@ describe("OTP Service — verifyOtp", () => {
       consumedAt: null,
       attempts: 0,
     });
-    otpUpdate.mockResolvedValue({});
 
     await expect(
       otpService.verifyOtp("test@example.com", "999999", "vendor_onboarding_email"),
@@ -196,6 +205,24 @@ describe("OTP Service — verifyOtp", () => {
     ).rejects.toMatchObject({ statusCode: 429 });
   });
 
+  it("many guesses sent at the same moment still get only 5 tries", async () => {
+    otpFindFirst.mockResolvedValue({ id: "otp-1", email: "test@example.com", codeHash: hashCode("123456"), purpose: "vendor_onboarding_email", expiresAt: new Date(Date.now() + 600000), consumedAt: null, attempts: 0 });
+
+    const results = await Promise.allSettled(Array.from({ length: 40 }, (_, i) => otpService.verifyOtp("test@example.com", String(900000 + i), "vendor_onboarding_email")));
+    const codes = results.map((result) => (result.status === "rejected" ? (result.reason as { statusCode: number }).statusCode : 200));
+
+    expect(codes.filter((code) => code === 400)).toHaveLength(5);
+    expect(codes.filter((code) => code === 429)).toHaveLength(35);
+  });
+
+  it("the right code works once, even when it is sent twice at the same moment", async () => {
+    otpFindFirst.mockResolvedValue({ id: "otp-1", email: "test@example.com", codeHash: hashCode("123456"), purpose: "store_follow", expiresAt: new Date(Date.now() + 600000), consumedAt: null, attempts: 0 });
+
+    const results = await Promise.allSettled([1, 2].map(() => otpService.verifyOtp("test@example.com", "123456", "store_follow")));
+
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+  });
+
   it("new OTP invalidates old OTP (verified via sendOtp flow)", async () => {
     otpUpdateMany.mockResolvedValue({ count: 1 });
     otpCreate.mockResolvedValue({ id: "otp-2" });
@@ -235,7 +262,6 @@ describe("OTP Service — verifyOtp", () => {
       consumedAt: null,
       attempts: 0,
     });
-    otpUpdate.mockResolvedValue({});
     userUpdateMany.mockResolvedValue({ count: 1 });
 
     await otpService.verifyOtp("user@test.com", code, "vendor_onboarding_email");
@@ -249,7 +275,6 @@ describe("OTP Service — verifyOtp", () => {
   it.each(["guest_order_lookup", "store_follow"])("a code entered by a website visitor (%s) never marks an account as verified", async (purpose) => {
     const code = "654321";
     otpFindFirst.mockResolvedValue({ id: "otp-1", email: "user@test.com", codeHash: hashCode(code), purpose, expiresAt: new Date(Date.now() + 600000), consumedAt: null, attempts: 0 });
-    otpUpdate.mockResolvedValue({});
 
     await expect(otpService.verifyOtp("user@test.com", code, purpose)).resolves.toBe(true);
 

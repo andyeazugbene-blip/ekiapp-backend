@@ -11,6 +11,7 @@ import { notifyUserInAppAndEmail } from "../community-buy/community-buy-notices"
 import { sharePlaceLabel } from "../public-stores/share-results";
 import { LIVE_LISTING } from "../subscriptions/membership-rules";
 import { BUYER_COUNTED_ORDER_STATUSES } from "../vendors/vendor-offer-audience.service";
+import { homeCookCountry } from "./food-rules";
 import { type Input, requiredText } from "./input";
 
 const DAY = 86_400_000;
@@ -140,10 +141,14 @@ async function placesUsed(since: Date) {
 }
 
 export const adminNumbersService = {
-  async activation(rawDays: unknown) {
+  async activation(rawDays: unknown, rawCountry?: unknown) {
     const { days, since } = sinceFor(rawDays);
+    const inUse = await prisma.homeCookProfile.groupBy({ by: ["countryCode"], where: { vendor: notTest() } });
+    const countries = inUse.map((row) => ({ code: row.countryCode, name: homeCookCountry(row.countryCode)?.name ?? row.countryCode })).sort((a, b) => a.name.localeCompare(b.name));
+    const country = countries.find((entry) => entry.code === rawCountry)?.code ?? null;
+    const there = country ? { homeCookProfile: { countryCode: country } } : {};
     const rows = await prisma.vendorSellingCategory.findMany({
-      where: { category: "HOME_COOK", createdAt: { gte: since }, vendor: { closedAt: null, ...notTest() } },
+      where: { category: "HOME_COOK", createdAt: { gte: since }, vendor: { closedAt: null, ...there, ...notTest() } },
       select: { vendorId: true, createdAt: true, submittedAt: true, decidedAt: true, status: true, vendor: { select: { storeName: true } } }, orderBy: { createdAt: "asc" },
     });
     const stages = await stagesOf(rows);
@@ -160,13 +165,13 @@ export const adminNumbersService = {
     });
 
     // Handbook 11 Measurement: free selling at day 60, and still paying at day 90. Always over every kitchen old enough, not only this range.
-    const old = await prisma.vendorSellingCategory.findMany({ where: { category: "HOME_COOK", createdAt: { lte: new Date(Date.now() - 60 * DAY) }, vendor: notTest() }, select: { vendorId: true, createdAt: true } });
+    const old = await prisma.vendorSellingCategory.findMany({ where: { category: "HOME_COOK", createdAt: { lte: new Date(Date.now() - 60 * DAY) }, vendor: { ...there, ...notTest() } }, select: { vendorId: true, createdAt: true } });
     const later = await prisma.order.groupBy({ by: ["vendorId"], where: { vendorId: { in: old.map((row) => row.vendorId) }, ...counted, ...cooked, ...notTest() }, _max: { createdAt: true } });
     const lastOrder = new Map(later.map((row) => [row.vendorId, row._max.createdAt]));
     const day90 = old.filter((row) => row.createdAt.getTime() <= Date.now() - 90 * DAY).map((row) => row.vendorId);
     const paying = await prisma.vendorSubscription.count({ where: { vendorId: { in: day90 }, status: "ACTIVE", sellerPlan: { monthlyPriceCents: { gt: 0 } } } });
     const selling = old.filter((row) => (lastOrder.get(row.vendorId)?.getTime() ?? 0) >= row.createdAt.getTime() + 60 * DAY).length;
-    return { days, total: rows.length, steps, day60: { of: old.length, selling }, day90: { of: day90.length, paying } };
+    return { days, country, countries, total: rows.length, steps, day60: { of: old.length, selling }, day90: { of: day90.length, paying } };
   },
 
   async remind(vendorId: string, input: Input, adminId: string, request: Request) {

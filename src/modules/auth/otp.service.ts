@@ -119,16 +119,15 @@ export const otpService = {
       throw new AppError("Verification code has expired. Please request a new one.", 400);
     }
 
-    // Check max attempts
-    if (otp.attempts >= MAX_ATTEMPTS) {
-      throw new AppError("Too many attempts. Please request a new code.", 429);
-    }
-
-    // Increment attempts
-    await prisma.emailOtp.update({
-      where: { id: otp.id },
+    // Take one try before comparing, in one step, so many guesses sent at the
+    // same moment can't all be read as the first.
+    const tried = await prisma.emailOtp.updateMany({
+      where: { id: otp.id, consumedAt: null, attempts: { lt: MAX_ATTEMPTS } },
       data: { attempts: { increment: 1 } },
     });
+    if (tried.count === 0) {
+      throw new AppError("Too many attempts. Please request a new code.", 429);
+    }
 
     // Verify hash
     const inputHash = hashCode(code);
@@ -136,11 +135,14 @@ export const otpService = {
       throw new AppError("Invalid verification code", 400);
     }
 
-    // Mark as consumed
-    await prisma.emailOtp.update({
-      where: { id: otp.id },
+    // Mark as consumed. A code works once, even when it is sent twice at the same moment.
+    const used = await prisma.emailOtp.updateMany({
+      where: { id: otp.id, consumedAt: null },
       data: { consumedAt: new Date() },
     });
+    if (used.count === 0) {
+      throw new AppError("No active verification code found. Please request a new one.", 400);
+    }
 
     if (VISITOR_PURPOSES.includes(purpose)) return true;
 

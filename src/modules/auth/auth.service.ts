@@ -335,6 +335,22 @@ export const authService = {
       throw new AppError("Account temporarily locked. Try again later.", 423);
     }
 
+    // Take one try before comparing, in one step. Counting afterwards let many
+    // guesses sent at the same moment all be checked before the first one counted.
+    if (user.lockedUntil) {
+      await prisma.user.updateMany({ where: { id: user.id, lockedUntil: { lte: new Date() } }, data: { failedLoginAttempts: 0, lockedUntil: null } });
+    }
+    const { failedLoginAttempts: tries } = await prisma.user.update({
+      where: { id: user.id },
+      data: { failedLoginAttempts: { increment: 1 } },
+      select: { failedLoginAttempts: true },
+    });
+    const lock = () => prisma.user.update({ where: { id: user.id }, data: { lockedUntil: new Date(Date.now() + LOCKOUT_DURATION_MS) }, select: { id: true } });
+    if (tries > MAX_FAILED_ATTEMPTS) {
+      await lock();
+      throw new AppError("Account temporarily locked. Try again later.", 423);
+    }
+
     // An OAuth-only account (Google/Apple, no Eki password set) must fail
     // the same generic "Invalid credentials" as a wrong password — never a
     // distinct error, which would let an attacker enumerate which accounts
@@ -342,17 +358,8 @@ export const authService = {
     const valid = user.password ? await bcrypt.compare(input.password, user.password) : false;
 
     if (!valid) {
-      // Increment failed attempts
-      const newAttempts = user.failedLoginAttempts + 1;
-      const shouldLock = newAttempts >= MAX_FAILED_ATTEMPTS;
-
-      await prisma.user.update({
-        where: { id: user.id },
-        data: {
-          failedLoginAttempts: newAttempts,
-          ...(shouldLock ? { lockedUntil: new Date(Date.now() + LOCKOUT_DURATION_MS) } : {}),
-        },
-      });
+      const shouldLock = tries >= MAX_FAILED_ATTEMPTS;
+      if (shouldLock) await lock();
 
       await writeAuditLogSafe({
         actorId: user.id,
@@ -360,7 +367,7 @@ export const authService = {
         entityType: "User",
         entityId: user.id,
         metadata: {
-          attempts: newAttempts,
+          attempts: tries,
           ip: meta?.ip ?? null,
           userAgent: meta?.userAgent ?? null,
         },
@@ -376,13 +383,11 @@ export const authService = {
     // Successful login: reset failed attempts, clear lockout, and opportunistic rehash.
     // user.password can't be null here — `valid` was only true above if it was checked against a real hash.
     const needsRehash = bcrypt.getRounds(user.password as string) < BCRYPT_ROUNDS;
-    if (user.failedLoginAttempts > 0 || user.lockedUntil || needsRehash) {
-      const data: Record<string, unknown> = { failedLoginAttempts: 0, lockedUntil: null };
-      if (needsRehash) {
-        data.password = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
-      }
-      await prisma.user.update({ where: { id: user.id }, data });
+    const data: Record<string, unknown> = { failedLoginAttempts: 0, lockedUntil: null };
+    if (needsRehash) {
+      data.password = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
     }
+    await prisma.user.update({ where: { id: user.id }, data });
 
     await writeAuditLogSafe({
       actorId: user.id,

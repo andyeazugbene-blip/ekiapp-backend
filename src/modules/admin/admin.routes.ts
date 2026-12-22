@@ -340,7 +340,9 @@ adminRouter.post(
   authenticate,
   requireRole("ADMIN"),
   asyncHandler(async (req, res) => {
-    if (env.nodeEnv === "production") {
+    // Two locks: a wrong NODE_ENV alone must never be able to empty a hosted database.
+    const localDatabase = /@(localhost|127\.0\.0\.1)[:/]/.test(process.env.DATABASE_URL ?? "");
+    if (env.nodeEnv === "production" || !localDatabase) {
       throw new AppError("Not found", 404);
     }
     await adminResetUsers(req, res);
@@ -644,6 +646,8 @@ adminRouter.get("/products", asyncHandler(requireAdminPermission("products.read"
 adminRouter.get("/products/:id", asyncHandler(requireAdminPermission("products.read")), asyncHandler(getProduct));
 adminRouter.get("/orders", asyncHandler(requireAdminPermission("orders.read")), asyncHandler(listOrders));
 adminRouter.get("/orders/:id", asyncHandler(requireAdminPermission("orders.read")), asyncHandler(getOrder));
+adminRouter.get("/orders/:id/notes", asyncHandler(requireAdminPermission("orders.read")), asyncHandler(listNotes("Order")));
+adminRouter.post("/orders/:id/notes", asyncHandler(requireAdminPermission("orders.mutate")), asyncHandler(addNote("Order")));
 adminRouter.get("/payments", asyncHandler(requireAdminPermission("orders.read")), asyncHandler(listPayments));
 adminRouter.get("/payments/:id", asyncHandler(requireAdminPermission("orders.read")), asyncHandler(getPayment));
 adminRouter.get("/wallet-transactions/:id", asyncHandler(requireAdminPermission("orders.read")), asyncHandler(getWalletTransaction));

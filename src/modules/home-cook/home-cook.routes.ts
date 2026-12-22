@@ -556,7 +556,7 @@ adminHomeCookRouter.post("/kitchens/:vendorId/decision", canReview, asyncHandler
 }));
 
 adminHomeCookRouter.get("/activation", asyncHandler(requireAdminPermission("analytics.read")), asyncHandler(async (request, response) => {
-  response.json(await adminNumbersService.activation(request.query.days));
+  response.json(await adminNumbersService.activation(request.query.days, request.query.country));
 }));
 adminHomeCookRouter.post("/activation/:vendorId/remind", canReview, asyncHandler(async (request, response) => {
   response.json(await adminNumbersService.remind(String(request.params.vendorId), body(request), userId(request), request));

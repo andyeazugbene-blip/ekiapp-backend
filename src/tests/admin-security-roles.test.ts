@@ -8,7 +8,7 @@ import type { NextFunction, Request, Response } from "express";
 
 vi.mock("../lib/prisma", () => {
   const prisma = {
-    adminTwoFactor: { findUnique: vi.fn(), update: vi.fn() },
+    adminTwoFactor: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn(async () => ({ count: 1 })) },
     auditLog: { create: vi.fn() },
     adminRole: { findUnique: vi.fn(), create: vi.fn() },
     adminRoleAssignment: { findMany: vi.fn(), create: vi.fn(), count: vi.fn(), deleteMany: vi.fn(), upsert: vi.fn() },

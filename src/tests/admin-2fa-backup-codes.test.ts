@@ -20,6 +20,7 @@ const TEST_BCRYPT_ROUNDS = 4;
 vi.mock("../lib/prisma", () => ({
   prisma: {
     adminTwoFactor: {
+      updateMany: vi.fn(async () => ({ count: 1 })),
       findUnique: vi.fn(),
       upsert: vi.fn(),
       update: vi.fn(),
@@ -231,13 +232,26 @@ describe("Admin 2FA Backup Codes", () => {
 
       await require2fa(req, createMockRes() as unknown as Response, next);
 
-      // The middleware should have called update with backupCodes shrunk by 1
-      const updateCall = mockedPrisma.adminTwoFactor.update.mock.calls.find(
-        (c) => Array.isArray((c[0] as { data: { backupCodes?: string[] } }).data?.backupCodes),
-      );
+      // The stored codes shrink by one, and only while this code is still there.
+      const calls = mockedPrisma.adminTwoFactor.updateMany.mock.calls as unknown as [{ where: unknown; data: { backupCodes?: string[] } }][];
+      const updateCall = calls.find((c) => Array.isArray(c[0].data?.backupCodes));
+      expect(updateCall?.[0].where).toMatchObject({ backupCodes: { has: record.backupCodes[0] } });
       expect(updateCall).toBeDefined();
       const stored = (updateCall![0] as { data: { backupCodes: string[] } }).data.backupCodes;
       expect(stored).toHaveLength(1);
+    });
+
+    it("refuses every code, even a right one, after too many wrong ones", async () => {
+      const record = await setupRecord(["cafe0001"]);
+      mockedPrisma.adminTwoFactor.findUnique.mockResolvedValue(record as never);
+      // The first call clears a wait that has ended (none here); the second finds no tries left.
+      mockedPrisma.adminTwoFactor.updateMany.mockResolvedValueOnce({ count: 0 } as never).mockResolvedValueOnce({ count: 0 } as never);
+
+      const next = vi.fn() as unknown as NextFunction;
+      await require2fa(createMockReq({ headers: { "x-2fa-code": "cafe0001" } }), createMockRes() as unknown as Response, next);
+
+      const err = (next as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0];
+      expect(err).toMatchObject({ statusCode: 429, code: "2FA_LOCKED" });
     });
 
     it("rejects a reused backup code", async () => {

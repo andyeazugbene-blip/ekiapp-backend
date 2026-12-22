@@ -83,16 +83,32 @@ export const app = express();
 app.set("trust proxy", 1);
 
 // Hide the default `X-Powered-By: Express` header on every response.
-// Helmet does this for routes it runs on, but the bypass below for
-// /api/docs and public HTML pages skips the default CSP path, so we set it
-// at the app level to cover both paths in one place.
+// Set once here, so it doesn't depend on which security header rules a page gets below.
 app.disable("x-powered-by");
 
-// Security headers. CSP must be relaxed on /api/docs and server-rendered
-// public HTML pages that use inline scripts.
+// Security headers. The API's own pages (/api/docs) bring their own scripts, and
+// server-rendered public pages use inline scripts, so each has its own rules.
 const publicHtmlPaths = new Set(["/", "/sell", "/sell/profit-calculator", "/find-order", "/help", "/support", "/privacy", "/terms", "/account-deletion", "/refund-policy", "/cookie-policy", "/subscription-policy", "/acceptable-use", "/vendor-agreement", "/vendor/subscription", "/vendor", "/cart", "/checkout", "/business-portal"]);
-const swaggerAndPublicPagePaths = (req: { path: string }) =>
-  req.path === "/api/docs" || req.path.startsWith("/store") || req.path.startsWith("/invite/") || req.path.startsWith("/community-buy/") || req.path.startsWith("/receipt/") || publicHtmlPaths.has(req.path);
+const isPublicPage = (req: { path: string }) =>
+  req.path.startsWith("/store") || req.path.startsWith("/invite/") || req.path.startsWith("/community-buy/") || req.path.startsWith("/receipt/") || publicHtmlPaths.has(req.path);
+
+// Stores and site pages show text that sellers wrote. If a mistake ever let some
+// of it run as code, it still couldn't load an outside script, call another site,
+// or put the page inside someone else's.
+const publicPageHelmet = helmet({
+  contentSecurityPolicy: {
+    directives: {
+      "script-src": ["'self'", "'unsafe-inline'"],
+      "script-src-attr": ["'unsafe-inline'"],
+      "style-src": ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+      "font-src": ["'self'", "data:", "https://fonts.gstatic.com"],
+      "img-src": ["'self'", "data:", "blob:", "https:"],
+      "connect-src": ["'self'"],
+    },
+  },
+  crossOriginEmbedderPolicy: false,
+  crossOriginResourcePolicy: false,
+});
 
 // Private pages opened from a signed link run their own inline scripts and show
 // uploaded photos. They hold order details, so everything else stays closed:
@@ -103,7 +119,11 @@ const privateLinkHelmet = helmet({
 });
 
 app.use((req, res, next) => {
-  if (swaggerAndPublicPagePaths(req)) {
+  if (isPublicPage(req)) {
+    publicPageHelmet(req, res, next);
+    return;
+  }
+  if (req.path === "/api/docs") {
     helmet({
       contentSecurityPolicy: false,
       crossOriginEmbedderPolicy: false,

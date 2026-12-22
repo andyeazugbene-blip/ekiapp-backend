@@ -5,6 +5,7 @@ import { authenticator } from "otplib";
 vi.mock("../lib/prisma", () => ({
   prisma: {
     adminTwoFactor: {
+      updateMany: vi.fn(async () => ({ count: 1 })),
       findUnique: vi.fn(),
       upsert: vi.fn(),
       update: vi.fn(),

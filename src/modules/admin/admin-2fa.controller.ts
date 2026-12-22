@@ -6,6 +6,7 @@ import { authenticator } from "otplib";
 
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
+import { checkAdminCode } from "../../shared/utils/admin-code";
 import { recordAudit } from "../../shared/utils/audit";
 
 const BACKUP_CODE_COUNT = 10;
@@ -62,8 +63,7 @@ export async function verify2fa(request: Request, response: Response): Promise<v
     throw new AppError("2FA is already enabled", 409);
   }
 
-  const valid = authenticator.check(code, record.secret);
-  if (!valid) {
+  if (!(await checkAdminCode(record, code, { backup: false }))) {
     throw new AppError("Invalid TOTP code", 401);
   }
 
@@ -118,16 +118,8 @@ export async function disable2fa(request: Request, response: Response): Promise<
     throw new AppError("2FA is not enabled", 400);
   }
 
-  // Try TOTP first
-  const totpValid = authenticator.check(code, record.secret);
-
-  if (!totpValid) {
-    // Try backup codes
-    const backupValid = await tryBackupCode(record.id, record.backupCodes, code);
-    if (!backupValid) {
-      throw new AppError("Invalid code", 401);
-    }
-  }
+  const kind = await checkAdminCode(record, code, { backup: true });
+  if (!kind) throw new AppError("Invalid code", 401);
 
   await prisma.adminTwoFactor.update({
     where: { userId },
@@ -144,7 +136,7 @@ export async function disable2fa(request: Request, response: Response): Promise<
     entityId: userId,
     beforeState: { enabled: true },
     afterState: { enabled: false },
-    reason: totpValid ? "verified_via_totp" : "verified_via_backup_code",
+    reason: kind === "app" ? "verified_via_totp" : "verified_via_backup_code",
     request,
   });
 
@@ -168,8 +160,7 @@ export async function regenerateBackupCodes(request: Request, response: Response
     throw new AppError("2FA is not enabled", 400);
   }
 
-  const valid = authenticator.check(code, record.secret);
-  if (!valid) {
+  if (!(await checkAdminCode(record, code, { backup: false }))) {
     throw new AppError("Invalid TOTP code", 401);
   }
 
@@ -198,23 +189,4 @@ export async function regenerateBackupCodes(request: Request, response: Response
     backupCodes: rawBackupCodes,
     warning: "Previous backup codes are now invalid. Store these securely.",
   });
-}
-
-// ─── Helpers ──────────────────────────────────────────────────────────────
-
-async function tryBackupCode(recordId: string, hashedCodes: string[], code: string): Promise<boolean> {
-  for (let i = 0; i < hashedCodes.length; i++) {
-    const match = await bcrypt.compare(code, hashedCodes[i]);
-    if (match) {
-      // Remove used backup code
-      const updated = [...hashedCodes];
-      updated.splice(i, 1);
-      await prisma.adminTwoFactor.update({
-        where: { id: recordId },
-        data: { backupCodes: updated },
-      });
-      return true;
-    }
-  }
-  return false;
 }

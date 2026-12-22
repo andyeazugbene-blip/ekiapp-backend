@@ -3051,7 +3051,7 @@ a{color:inherit;text-decoration:none}
   </main>
 </div></div>
 <script>
-const API='https://ekiapp-backend.vercel.app';let T='',storeSlug='',currency='EUR';
+const API='';let T='',storeSlug='',currency='EUR';
 const weekDays=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 
 function $(id){return document.getElementById(id)}
@@ -3086,8 +3086,8 @@ async function loadDashboard(){
     const d=await r.json();const data=d.dashboard||d||{};storeSlug=data.storeSlug||'';
     const e=data.earnings||{};currency=e.currency||'EUR';
     $('tabContentDashboard').innerHTML=
-      '<h2 class="greeting">'+(data.greeting||'Welcome back')+'</h2>'+
-      '<p class="greeting-store">'+(data.storeName||'Your store')+'</p>'+
+      '<h2 class="greeting">'+esc(data.greeting||'Welcome back')+'</h2>'+
+      '<p class="greeting-store">'+esc(data.storeName||'Your store')+'</p>'+
       renderAlerts(data.alerts)+
       '<div class="stats-grid">'+
         '<div class="stat-card"><div class="stat-label">Sales Today</div><div class="stat-value">'+(e.salesToday?fmt(e.salesToday,e.currency):'—')+'</div><div class="stat-sub">Live</div></div>'+
@@ -3100,7 +3100,7 @@ async function loadDashboard(){
         '<div class="insight-item"><div class="icon">📦</div><h4>'+data.insights.totalOrders+' Orders</h4><p>'+data.insights.totalProducts+' active products</p></div>'+
       '</div></div></div>':'');
     updatePhonePreview(data);
-  }catch(e){$('tabContentDashboard').innerHTML='<div class="msg err" style="display:block">'+e.message+'</div>'}
+  }catch(e){$('tabContentDashboard').innerHTML='<div class="msg err" style="display:block">'+esc(e.message)+'</div>'}
 }
 function updatePhonePreview(data){
   var name=data.storeName||'Your Store';var e=data.earnings||{};
@@ -3148,7 +3148,7 @@ async function loadAnalytics(){
       '</div></div></div>':'')+
       '<div style="text-align:center;padding:12px;color:#6b7280;font-size:11px">Data updates in real time as orders come in.</div>';
     updatePhoneAnalytics(s,f,c,tp);
-  }catch(e){$('tabContentAnalytics').innerHTML='<div class="msg err" style="display:block">'+e.message+'</div>'}
+  }catch(e){$('tabContentAnalytics').innerHTML='<div class="msg err" style="display:block">'+esc(e.message)+'</div>'}
 }
 
 function funnelStep(icon,label,value,max){
@@ -3259,15 +3259,16 @@ h2{font-size:16px;font-weight:800;margin:0 0 12px}.field{margin-bottom:12px}.fie
 <button class="btn" id="placeOrder">Place Order</button></div></div></div></div>
 <script>
 var cart=JSON.parse(localStorage.getItem('eki_cart')||'[]');
+function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]})}
 function loadCart(){var h='',s=0;if(!cart.length){document.getElementById('cartItems').innerHTML='<div style="color:#999;padding:16px 0;text-align:center">Cart empty — <a href="/store" style="color:#164F3F;font-weight:700">Browse stores</a></div>';document.getElementById('totalArea').innerHTML='';return}
-for(var i=0;i<cart.length;i++){var item=cart[i];h+='<div class="item"><div class="item-img"></div><div class="item-info"><div class="item-name">'+item.title+'</div><div class="item-qty">Qty: '+(item.qty||1)+'</div></div><div class="item-price">'+fmt((item.price||0)*(item.qty||1),item.currency)+'</div></div>';s+=(item.price||0)*(item.qty||1)}
+for(var i=0;i<cart.length;i++){var item=cart[i];h+='<div class="item"><div class="item-img"></div><div class="item-info"><div class="item-name">'+esc(item.title)+'</div><div class="item-qty">Qty: '+esc(item.qty||1)+'</div></div><div class="item-price">'+fmt((item.price||0)*(item.qty||1),item.currency)+'</div></div>';s+=(item.price||0)*(item.qty||1)}
 document.getElementById('cartItems').innerHTML=h;document.getElementById('totalArea').innerHTML='<div style="font-weight:800;font-size:18px;color:#164F3F;padding-top:10px;border-top:1px solid #eee;margin-top:6px">Total: '+fmt(s,cart[0]?cart[0].currency:'EUR')+'</div>'}
 function fmt(n,c){try{return new Intl.NumberFormat('en-GB',{style:'currency',currency:c||'EUR'}).format(n/100)}catch{return(c||'€')+' '+(n/100).toFixed(2)}}
 loadCart();
 function $(id){var e=document.getElementById(id);return e?e.value:''}
 document.getElementById('placeOrder').addEventListener('click',async function(){if(!cart.length)return;var data={items:cart.map(function(i){return{productId:i.id,quantity:i.qty||1,storeSlug:i.storeSlug}}),deliveryAddress:($('caddr')+', '+$('ccity')+', '+$('czip')+', '+$('ccountry')).trim(),deliveryCountry:$('ccountry'),email:$('cemail'),name:$('cfn')+' '+$('cln')};if(!data.email||!$('caddr').trim()){alert('Enter email and address');return}
 this.disabled=true;this.textContent='Processing...';var em=document.getElementById('errorMsg');em.style.display='none'
-try{var r=await fetch('https://ekiapp-backend.vercel.app/api/public/stores/guest-checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});var d=await r.json();if(!r.ok)throw new Error(d.message||'Checkout failed');
+try{var r=await fetch('/api/public/stores/guest-checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});var d=await r.json();if(!r.ok)throw new Error(d.message||'Checkout failed');
 if(d.checkoutUrl){window.location.assign(d.checkoutUrl);return}
 localStorage.removeItem('eki_cart');alert('Order placed!');cart.length=0;loadCart()}catch(err){em.textContent=err.message;em.style.display='block'}
 finally{this.disabled=false;this.textContent='Place Order'}
