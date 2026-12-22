@@ -774,9 +774,23 @@ model Checkout {
   /// One key per "Pay" attempt on the web store, so a repeat finds this checkout.
   attemptKey            String?       @unique
   stripeSessionId       String?
+  gift                  OrderGift?
 
   @@index([buyerId])
   @@index([status])
+}
+
+/// Everything bought in one payment is for someone else. They see the food, never the price.
+model OrderGift {
+  id             String   @id @default(cuid())
+  checkoutId     String   @unique
+  recipientName  String
+  // For the cook or driver on the day. Eki never messages the recipient.
+  recipientPhone String?
+  fromName       String
+  note           String?
+  createdAt      DateTime @default(now())
+  checkout       Checkout @relation(fields: [checkoutId], references: [id], onDelete: Cascade)
 }
 
 model OrderItem {
@@ -5452,6 +5466,8 @@ model FoodIncident {
   description  String
   status       FoodIncidentStatus @default(OPEN)
   buyersToldAt DateTime?
+  // What Eki told buyers, so someone who got the food as a gift sees it too.
+  buyersMessage String?
   adminNote    String?
   resolvedAt   DateTime?
   resolvedById String?

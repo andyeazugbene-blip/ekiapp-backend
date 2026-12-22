@@ -202,8 +202,10 @@ export const emailTemplates = {
     appInvite?: { offer: string | null; url: string };
     /** Home Cook: when and where the food changes hands. */
     handover?: { label: string; when: string; address: string | null; note: string | null } | null;
+    /** The food is for someone else: the page the payer sends them. It has no prices. */
+    gift?: { recipientName: string; url: string } | null;
   }): { subject: string; html: string } {
-    const handover = params.handover;
+    const { handover, gift } = params;
     return {
       subject: `🧾 Payment received — ${params.orderNumber}`,
       html: baseLayout(`
@@ -221,6 +223,11 @@ export const emailTemplates = {
           <p style="color: #111827; font-weight: 700; margin: 0 0 6px;">${escapeHtml(handover.label)}: ${escapeHtml(handover.when)}</p>
           ${handover.address ? `<p style="color: #374151; margin: 0 0 6px;">${escapeHtml(handover.address)}</p>` : ""}
           ${handover.note ? `<p style="color: #374151; margin: 0; white-space: pre-wrap;">${escapeHtml(handover.note)}</p>` : ""}
+        </div>` : ""}
+        ${gift ? `<div style="border: 1px solid #2D6654; border-radius: 12px; padding: 20px; margin: 16px 0;">
+          <p style="color: #111827; font-weight: 700; margin: 0 0 6px;">Your gift for ${escapeHtml(gift.recipientName)}</p>
+          <p style="color: #374151; margin: 0 0 6px;">Send them this page. It shows the food, allergens, time and code, and no prices. We don't contact them.</p>
+          <p style="margin: 0; overflow-wrap: anywhere;"><a href="${gift.url}" style="color: #2D6654; font-weight: 600;">${gift.url}</a></p>
         </div>` : ""}
         <p style="color: #6b7280; font-size: 14px;">${handover ? "The cook is getting your food ready for this time." : "The vendor will prepare your order and notify you when it ships."}${params.trackUrl ? "" : " You can track your order status in the app."}</p>
         ${params.trackUrl ? `<a href="${params.trackUrl}" style="display: inline-block; background: #2D6654; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; margin: 8px 0 16px;">Track my order</a>

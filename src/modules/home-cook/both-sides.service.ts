@@ -7,6 +7,7 @@ import { AppError } from "../../shared/errors/app-error";
 import { recordAudit } from "../../shared/utils/audit";
 import { partLine } from "../products/kit-contents";
 import { readKitParts } from "../products/kit-stock";
+import { packingNote } from "../public-stores/gifts";
 import { vendorMarketsService } from "../vendors/vendor-markets.service";
 import { BUYER_COUNTED_ORDER_STATUSES } from "../vendors/vendor-offer-audience.service";
 import { localDay } from "./home-cook-eligibility";
@@ -42,7 +43,7 @@ export async function todayList(userId: string, now = new Date()) {
   const localTime = (at: Date) => `${localDay(at, profile.timeZone)} ${clock.format(at)}`;
   const [packs, cooked, visits, events] = await Promise.all([
     sellsFoodstuffs(vendor.sellingCategories)
-      ? prisma.order.findMany({ where: { vendorId: vendor.id, ...PACKED, status: { in: [...TO_PACK] } }, select: { id: true, orderNumber: true, createdAt: true, buyer: { select: { name: true } }, items: { select: { quantity: true, productTitle: true, kitParts: true } } }, orderBy: { createdAt: "asc" }, take: 200 })
+      ? prisma.order.findMany({ where: { vendorId: vendor.id, ...PACKED, status: { in: [...TO_PACK] } }, select: { id: true, orderNumber: true, createdAt: true, buyer: { select: { name: true } }, checkout: { select: { gift: true } }, items: { select: { quantity: true, productTitle: true, kitParts: true } } }, orderBy: { createdAt: "asc" }, take: 200 })
       : [],
     ordersFor(vendor.id, date),
     prisma.serviceBooking.findMany({ where: { vendorId: vendor.id, kind: "PRIVATE_CHEF", status: "BOOKED", date: dayToDate(date) }, select: { id: true, occasion: true, fromTime: true, guests: true, area: true, buyer: { select: { name: true } } } }),
@@ -51,12 +52,12 @@ export async function todayList(userId: string, now = new Date()) {
   const first = (name: string) => name.split(" ")[0] || "Buyer";
   const items: TodayItem[] = [
     ...packs.map((order): TodayItem => ({
-      key: order.id, kind: "PACK", open: { type: "ORDER", id: order.id }, title: order.orderNumber, who: first(order.buyer.name), at: localTime(order.createdAt), until: null, ready: false,
-      lines: order.items.flatMap((item) => [`${item.quantity} × ${item.productTitle}`, ...readKitParts(item.kitParts).map((part) => `   ${partLine({ ...part, quantity: part.quantity * item.quantity })}`)]),
+      key: order.id, kind: "PACK", open: { type: "ORDER", id: order.id }, title: order.orderNumber, who: first(order.checkout?.gift?.recipientName ?? order.buyer.name), at: localTime(order.createdAt), until: null, ready: false,
+      lines: order.items.flatMap((item) => [`${item.quantity} × ${item.productTitle}`, ...readKitParts(item.kitParts).map((part) => `   ${partLine({ ...part, quantity: part.quantity * item.quantity })}`)]).concat(order.checkout?.gift ? [packingNote(order.checkout.gift)] : []),
     })),
     ...cooked.sure.filter((order) => order.status !== "DONE").map((order): TodayItem => ({
       key: order.id, kind: "COOK", open: { type: order.kind === "EKI" ? "ORDER" : "OUTSIDE_ORDER", id: order.id }, title: order.number, who: order.buyer, at: `${date} ${order.from}`, until: order.to || null, ready: order.status === "READY",
-      lines: order.lines.map((line) => `${line.quantity} × ${[line.title, line.size, ...line.choices.map((choice) => choice.label)].filter(Boolean).join(", ")}`),
+      lines: order.lines.map((line) => `${line.quantity} × ${[line.title, line.size, ...line.choices.map((choice) => choice.label)].filter(Boolean).join(", ")}`).concat(order.kind === "EKI" && order.notes ? [order.notes] : []),
     })),
     ...visits.map((visit): TodayItem => ({ key: visit.id, kind: "VISIT", open: { type: "BOOKING", id: visit.id }, title: visit.occasion, who: first(visit.buyer.name), at: `${date} ${visit.fromTime}`, until: null, ready: false, lines: [`${visit.guests} guests, ${visit.area}`] })),
     ...events.map((event): TodayItem => ({ key: event.id, kind: "EVENT", open: { type: "EVENT", id: event.id }, title: event.experience.product.title, who: "", at: `${date} ${event.fromTime}`, until: event.toTime, ready: false, lines: [`${event._count.tickets} booked`] })),

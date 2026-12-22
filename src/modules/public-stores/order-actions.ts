@@ -15,7 +15,7 @@ export const ORDER_ACTION_STYLES = `<style>
     .oa label{display:block;margin-bottom:12px;font-size:13px;font-weight:600;color:#111827}
     .oa select,.oa textarea{display:block;width:100%;min-height:48px;margin-top:4px;padding:10px 12px;border:1px solid #cbd8ce;border-radius:8px;background:#fff;font:inherit;font-size:16px}
     .oa textarea{min-height:96px;resize:vertical}
-    .oa-note{margin:12px 0 0;font-size:14px;color:#374151}
+    .oa-note{margin:12px 0 0;font-size:14px;color:#374151;overflow-wrap:anywhere}
     .oa-note:empty{display:none}
     .oa-note.is-error{color:#b42318}
     .oa details summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-size:14px;font-weight:700;color:#134f3b}

@@ -10,6 +10,7 @@ import { releaseVendorEarnings } from "../../shared/utils/wallet-release";
 import { notificationsService } from "../notifications/notifications.service";
 import { communicationService } from "../communications/communication.service";
 import { returnStock } from "../products/kit-stock";
+import { giftOfOrder, payerGift, sellerGift } from "../public-stores/gifts";
 import { executeOrderRefund } from "../admin/admin-refunds.controller";
 import { buyerHandoverOf, handoverOf } from "../home-cook/meal-handover";
 import { handoverService } from "../home-cook/handover.service";
@@ -124,7 +125,7 @@ export const ordersService = {
       throw new AppError("Forbidden", 403);
     }
 
-    return Object.assign(order, { handover: await buyerHandoverOf(order), dateChange: await openChangeFor(order) });
+    return Object.assign(order, { handover: await buyerHandoverOf(order), dateChange: await openChangeFor(order), gift: payerGift(await giftOfOrder(order.id), order.status) });
   },
 
   async listVendorOrders(
@@ -189,7 +190,7 @@ export const ordersService = {
       throw new AppError("Order not found", 404);
     }
 
-    return Object.assign(order, { handover: await handoverOf(order) });
+    return Object.assign(order, { handover: await handoverOf(order), gift: sellerGift(await giftOfOrder(order.id), order.status) });
   },
 
   async updateVendorOrderStatus(

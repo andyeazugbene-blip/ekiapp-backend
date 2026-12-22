@@ -28,6 +28,7 @@ import { discountOn, holdSellerDiscount } from "../growth/seller-discounts";
 import { sellerPermissionService } from "../communications/seller-permission.service";
 import { launchSettingsService } from "../admin/launch-settings.service";
 import { createGuestAccount } from "./guest-account";
+import { assertGiftsOn, saveGift, type GiftInput } from "./gifts";
 import { orderTrackPath, orderTrackUrl } from "./order-track-link";
 import { cancelUnpaidCheckout, releaseUnpaidCheckout } from "./unpaid-checkout";
 import { kitContents } from "../products/kit-contents";
@@ -107,6 +108,8 @@ export interface PublicStoreCheckoutInput {
   newBuyerProof?: string;
   /** The page showed the first-order offer in the total, so the checkout must not quietly charge more. */
   newBuyerShown?: boolean;
+  /** Set when the food is for someone else. */
+  gift?: GiftInput | null;
 }
 
 function normalizeStoreSlugKey(value: string): string {
@@ -1257,6 +1260,7 @@ export const publicStoresService = {
       return { ...item, checkoutAmount: Math.max(0, item.totalAmount - itemDiscount), itemDiscount };
     });
 
+    await assertGiftsOn(input.gift);
     const saveSellerEmailOptIn = input.sellerEmailOptIn === true && await launchSettingsService.isOn("SELLER_EMAIL_PERMISSION");
 
     const place = () => prisma.$transaction(async (tx) => {
@@ -1297,6 +1301,8 @@ export const publicStoresService = {
         },
         select: { id: true },
       });
+
+      await saveGift(tx, checkout.id, input.gift);
 
       const mealOrders = kitchen
         ? await createMealOrders(tx, { kitchen, groups: mealGroups, checkoutId: checkout.id, buyer, currency, deliveryAddress })

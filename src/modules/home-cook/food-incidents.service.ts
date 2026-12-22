@@ -19,6 +19,15 @@ async function reached(incident: Pick<FoodIncident, "vendorId" | "productId" | "
     select: { id: true, orderNumber: true, status: true, buyer: { select: { name: true, email: true, phone: true } } }, orderBy: { createdAt: "asc" }, take: 1000,
   });
 }
+/** What Eki told buyers about this order's food, for someone who got it as a gift. */
+export async function warningsFor(order: { id: string; vendorId: string | null; fulfilOn: Date | null; items: { productId: string }[] }): Promise<string[]> {
+  if (!order.vendorId) return [];
+  const told = await prisma.foodIncident.findMany({
+    where: { vendorId: order.vendorId, buyersToldAt: { not: null }, buyersMessage: { not: null }, OR: [{ date: null, orderId: order.id }, ...(order.fulfilOn ? [{ date: order.fulfilOn, OR: [{ productId: null }, { productId: { in: order.items.map((item) => item.productId) } }] }] : [])] },
+    select: { buyersMessage: true }, orderBy: { createdAt: "asc" }, take: 5,
+  });
+  return told.map((incident) => incident.buyersMessage!);
+}
 const outside = (incident: Pick<FoodIncident, "vendorId" | "productId" | "date">) =>
   incident.date ? prisma.kitchenManualOrder.findMany({ where: { vendorId: incident.vendorId, date: incident.date, cancelledAt: null, payment: { not: "LINK" } }, select: { reference: true, buyerName: true, buyerContact: true, lines: true } })
     .then((rows) => rows.filter((row) => !incident.productId || (row.lines as { productId?: string }[]).some((line) => line.productId === incident.productId))) : Promise.resolve([]);
@@ -90,7 +99,7 @@ export const foodIncidentsService = {
     if (action !== "NOTE" && incident.status === "RESOLVED") throw new AppError("This report is already closed", 409);
     let told = 0;
     if (action === "TELL_BUYERS") {
-      const claimed = await prisma.foodIncident.updateMany({ where: { id, buyersToldAt: null }, data: { buyersToldAt: new Date(), status: "CONTACTED" } });
+      const claimed = await prisma.foodIncident.updateMany({ where: { id, buyersToldAt: null }, data: { buyersToldAt: new Date(), buyersMessage: note, status: "CONTACTED" } });
       if (claimed.count === 0) throw new AppError("These buyers were already told", 409);
       const orders = await reached(incident);
       for (const order of orders) await tellBuyer(order.id, { title: "Important: please don't eat this food", body: note, dedupeKey: `food-incident:${id}:${order.id}` });

@@ -15,6 +15,7 @@ import { readOrderTrackToken } from "./order-track-link";
 import type { OpenDateChange } from "../home-cook/kitchen-changes.service";
 import { ORDER_ACTION_STYLES, renderOrderActions } from "./order-actions";
 import { APP_INVITE_STYLES, renderConfirmationInvite, renderTrackInvite } from "./app-invite";
+import { GIFT_JS, payerGiftSection, renderGiftFields } from "./gift-page";
 import { renderReviewSection } from "./review-widget";
 import { APP_PASS_JS, loadWebStoreFeatures, renderMadeWithEki, renderAppBar, renderFollow, renderNewBuyerBanner, renderNewBuyerCard, renderSellerPermission, WIDGET_STYLES, type WebStoreFeatures } from "./page-widgets";
 import { NO_INDEX, productHead, publicOrigin, scriptJson, storeHead } from "./public-seo";
@@ -1684,8 +1685,9 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
                 <label class="field field-full"><span>Email</span><input name="email" type="email" autocomplete="email" required /></label>
               </div>
             </div>
+            ${features.gifts ? renderGiftFields() : ""}
             <div class="form-card" id="address-card">
-              <p class="section-label">Delivery address</p>
+              <p class="section-label" id="address-title">Delivery address</p>
               <div class="grid-2">
                 <label class="field field-full"><span>Street address</span><input name="streetAddress" autocomplete="street-address" required /></label>
                 <label class="field"><span>City</span><input name="city" autocomplete="address-level2" required /></label>
@@ -1809,6 +1811,7 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
         document.getElementById('summary-discount').textContent = '-' + money(amount);
       }
       var form = document.getElementById('checkout-form');
+${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
       var itemsWrap = document.getElementById('checkout-items');
       function readCart(){
         try { var parsed = JSON.parse(localStorage.getItem(cartKey) || '[]'); return Array.isArray(parsed) ? parsed : []; }
@@ -1943,6 +1946,8 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
           sellerEmailOptIn: formData.get('sellerEmailOptIn') === 'yes',
           items: cart
         };
+        var gift = readGift();
+        if(gift) payload.gift = gift;
         if(appPass) payload.appToken = appPass;
         if(newBuyerOff() > 0){ payload.newBuyerShown = true; if(proof) payload.newBuyerProof = proof; }
         if(mealLines().length) payload.meals = mealLines();
@@ -2120,7 +2125,7 @@ function renderUnpaidPage(store: PublicStore): string {
 </html>`;
 }
 
-function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder, ended: "cancelled" | "refunded" | null, features: WebStoreFeatures, change: OpenDateChange | null, token: string, review = ""): string {
+function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder, ended: "cancelled" | "refunded" | null, features: WebStoreFeatures, change: OpenDateChange | null, token: string, review = "", gift = ""): string {
   const steps = statusSteps(order).map((step) => `
     <div class="step${step.complete ? " complete" : ""}${step.active ? " active" : ""}">
       <div class="step-dot">${step.complete ? "✓" : ""}</div>
@@ -2199,6 +2204,7 @@ function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder, end
           ${ended ? "" : `<p class="section-label">Order Status</p>
           <div class="timeline-simple">${steps}</div>`}
 
+          ${gift}
           ${ended ? "" : renderHandover(order) + renderOrderActions(order.handover, change, order.items.map((item) => ({ id: item.productId, name: item.name })), token)}
           ${review}
           <p class="section-label"${order.handover ? ` style="margin-top:24px"` : ""}>Your Order</p>
@@ -2438,6 +2444,8 @@ export async function getPublicStoreConfirmedPage(request: Request, response: Re
     if (paid) {
       const pot = await renderFillThePot(slug, orders.map((order) => order.id)).catch(() => "");
       if (pot) page = page.replace("We'll email your receipt.</p>", `We'll email your receipt.</p>${pot}`);
+      const gift = await payerGiftSection(orders[0].id, true).catch(() => "");
+      if (gift) page = page.replace("We'll email your receipt.</p>", () => `We'll email your receipt.</p>${gift}`);
     }
     response.status(200).send(page.replace("</body>", renderRatesInit(rates, orders[0].currency) + (await renderMadeWithEki(store)) + "</body>"));
   } catch (error) {
@@ -2474,7 +2482,7 @@ export async function getPrivateTrackPage(request: Request, response: Response):
       }
     }
     const { store, order, ended, dateChange } = await publicStoresService.getStoreOrderById(orderId);
-    const page = renderTrackPage(store, order, ended, await loadWebStoreFeatures(store), dateChange, String(request.params.token), ended ? "" : await renderReviewSection(orderId, String(request.params.token)));
+    const page = renderTrackPage(store, order, ended, await loadWebStoreFeatures(store), dateChange, String(request.params.token), ended ? "" : await renderReviewSection(orderId, String(request.params.token)), ended || order.status === "delivered" ? "" : await payerGiftSection(orderId).catch(() => ""));
     response.status(200).send(page.replace("</body>", renderRatesInit(await getExchangeRates(), order.currency) + (await renderMadeWithEki(store)) + "</body>"));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode ?? 500;

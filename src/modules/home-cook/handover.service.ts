@@ -5,6 +5,7 @@ import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
 import { releaseVendorEarnings } from "../../shared/utils/wallet-release";
 import { EVENT_NAMES, eventsService } from "../events/events.service";
+import { firstName, giftOfOrder } from "../public-stores/gifts";
 import { tellBuyer, tellCook } from "./buyer-messages";
 import { localDay } from "./home-cook-eligibility";
 import { requireKitchen } from "./home-cook-setup.service";
@@ -125,8 +126,8 @@ export const handoverService = {
     if (order.fulfilment !== "COLLECTION" || !order.fulfilOn || dateToDay(order.fulfilOn) !== today) throw new AppError("You can use this on your collection day.", 409, undefined, "TOO_EARLY");
     const told = await prisma.order.updateMany({ where: { id: order.id, OR: [{ buyerArrivedAt: null }, { buyerArrivedAt: { lt: new Date(Date.now() - 5 * 60_000) } }] }, data: { buyerArrivedAt: new Date() } });
     if (told.count === 1) {
-      const buyer = await prisma.user.findUnique({ where: { id: order.buyerId }, select: { name: true } });
-      await tellCook(order.vendorId!, { title: `${buyer?.name?.split(" ")[0] || "Your buyer"} is outside`, body: `Collecting order ${order.orderNumber}.`, orderId: order.id });
+      const [gift, buyer] = await Promise.all([giftOfOrder(order.id), prisma.user.findUnique({ where: { id: order.buyerId }, select: { name: true } })]);
+      await tellCook(order.vendorId!, { title: `${firstName(gift?.recipientName ?? buyer?.name ?? "") || "Your buyer"} is outside`, body: `Collecting order ${order.orderNumber}.`, orderId: order.id });
     }
     return { told: true };
   },

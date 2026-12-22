@@ -24,6 +24,7 @@ import { stripeIdentityService } from "../verification/stripe-identity.service";
 import { communicationService } from "../communications/communication.service";
 import { ledgerService } from "../ledger/ledger.service";
 import { returnStock } from "../products/kit-stock";
+import { giftOfOrder, payerGift } from "../public-stores/gifts";
 import { renewalsService } from "../regular-deliveries/renewals.service";
 import { campaignContributionsService } from "../community-buy/campaign-contributions.service";
 import { campaignAuthorisationService } from "../community-buy/campaign-authorisation.service";
@@ -1619,6 +1620,7 @@ class StripeWebhookService {
               trackUrl: placedOnWeb ? orderTrackUrl(order.id) : undefined,
               appInvite,
               handover: await handoverOf(orderForEmail),
+              gift: payerGift(await giftOfOrder(order.id), "PAID"),
             });
             await enqueueEmail({
               to: buyer.email,

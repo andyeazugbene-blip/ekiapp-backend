@@ -29,12 +29,14 @@ import {
   getPublicPoll,
   votePublicPoll,
 } from "./public-stores.controller";
+import { postGiftArrived } from "./gift-page";
 import { postPay } from "./pay-page";
 import { getTicketCalendar, postBookingAction, postBookingCode, postBookingRequest, postSessionCheckout, postTicketAction } from "./booking-pages";
 
 /** Private links: whoever holds the signed token may act on that one order or payment. Mounted at /api/public. */
 export const privateLinksRouter = Router();
 privateLinksRouter.post("/orders/:token/actions", paymentsRateLimiter, asyncHandler(postOrderAction));
+privateLinksRouter.post("/gifts/:token/arrived", paymentsRateLimiter, asyncHandler(postGiftArrived));
 privateLinksRouter.post("/orders/:token/review", paymentsRateLimiter, asyncHandler(postWebReview));
 privateLinksRouter.post("/pay/:token", paymentsRateLimiter, optionalAuthenticate, asyncHandler(postPay));
 privateLinksRouter.post("/bookings/:token/:action", paymentsRateLimiter, asyncHandler(postBookingAction));

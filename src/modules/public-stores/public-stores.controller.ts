@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 
 import { buyerOrderAction } from "../home-cook/buyer-order-actions";
+import { readGift } from "./gifts";
 import { readOrderTrackToken } from "./order-track-link";
 import { AppError } from "../../shared/errors/app-error";
 import type { PublicStoreEventType, TrackPublicStoreEventInput } from "./public-stores.types";
@@ -175,6 +176,7 @@ function parseCheckoutBody(body: unknown) {
     appToken: typeof raw.appToken === "string" && raw.appToken.length <= 400 ? raw.appToken : undefined,
     newBuyerProof: typeof raw.newBuyerProof === "string" && raw.newBuyerProof.length <= 800 ? raw.newBuyerProof : undefined,
     newBuyerShown: raw.newBuyerShown === true,
+    gift: readGift(raw.gift),
     items,
     meals,
   };

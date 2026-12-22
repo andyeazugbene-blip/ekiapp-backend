@@ -13,18 +13,21 @@ export interface WebStoreFeatures {
   welcome: string | null;
   /** The seller's first-order offer, only while it is really open. */
   newBuyer: PublicOffer | null;
+  /** Food can be bought for someone else. */
+  gifts: boolean;
 }
 
 export async function loadWebStoreFeatures(store: Pick<PublicStore, "isTest" | "vendorId">): Promise<WebStoreFeatures> {
-  const [follow, sellerEmail, appPrompts] = await Promise.all([
+  const [follow, sellerEmail, appPrompts, gifts] = await Promise.all([
     launchSettingsService.isOn("STORE_FOLLOW"),
     launchSettingsService.isOn("SELLER_EMAIL_PERMISSION"),
     launchSettingsService.isOn("WEB_APP_PROMPTS"),
+    launchSettingsService.isOn("HOME_COOK"),
   ]);
   const welcome = appPrompts && !store.isTest ? await appWelcomeService.offerText(store.vendorId) : null;
   // A web follow needs a real email, and demo stores take no real people.
   const newBuyer = store.isTest ? null : await newBuyerOfferService.publicOffer(store.vendorId);
-  return { follow: follow && !store.isTest, sellerEmail, appPrompts, welcome, newBuyer };
+  return { follow: follow && !store.isTest, sellerEmail, appPrompts, welcome, newBuyer, gifts };
 }
 
 const offerDetails = (offer: PublicOffer): string => [offer.minimum ? `On orders of ${offer.minimum} or more.` : "", offer.everything ? "" : `Covers: ${offer.covers}.`, `Until ${offer.until}.`].filter(Boolean).join(" ");
