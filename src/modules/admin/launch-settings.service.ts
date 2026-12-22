@@ -344,6 +344,16 @@ export const LAUNCH_SETTINGS = {
     kind: "toggle",
     source: "Home Cook handbook, 19 Dec 2026, F07: gift cards for eligible meals and bookings only",
   },
+  SHARE_RESULTS: {
+    group: "Growth",
+    label: "Share results for sellers",
+    help: "On: sellers see how many visits and orders each shared link brought, by place (WhatsApp, Instagram, QR code). The page keeps the place, not the person, until the browser is closed. Off: nothing is counted.",
+    default: 1,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    source: "Home Cook handbook, 19 Dec 2026, section 8: link and QR analytics that show which shares bring orders",
+  },
 } as const satisfies Record<string, SettingDefinition>;
 
 export type LaunchSettingKey = keyof typeof LAUNCH_SETTINGS;

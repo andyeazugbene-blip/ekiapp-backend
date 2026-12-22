@@ -61,6 +61,8 @@ import {
   redirectToFindOrder,
 } from "./modules/public-stores/public-stores.page";
 import { getKitchenSheets } from "./modules/home-cook/kitchen-sheets.page";
+import { getQrCardPage } from "./modules/public-stores/qr-card";
+import { rememberShare } from "./modules/public-stores/share-results";
 import { getPayPage } from "./modules/public-stores/pay-page";
 import { getGiftCardShop } from "./modules/public-stores/gift-card-shop";
 import { getGiftPage } from "./modules/public-stores/gift-page";
@@ -259,6 +261,7 @@ app.get("/cart", (req, res, next) => {
 app.get("/store", (req, res, next) => {
   Promise.resolve(getPublicStoreDirectoryPage(req, res)).catch(next);
 });
+app.use((req, res, next) => { void rememberShare(req, res, next); });
 app.get("/store/:slug/product/:productId", (req, res, next) => {
   Promise.resolve(getPublicStoreProductPage(req, res)).catch(next);
 });
@@ -278,6 +281,9 @@ app.get("/sell/from/:slug", (req, res, next) => {
     const code = vendor && !vendor.isSuspended && !vendor.isTest ? vendor.user.referralCode : null;
     res.redirect(302, code ? `/invite/${encodeURIComponent(code)}?intent=sell&ref=1&from=${encodeURIComponent(vendor!.storeSlug)}` : "/sell");
   })()).catch(next);
+});
+app.get("/store/:slug/card/qr", (req, res, next) => {
+  Promise.resolve(getQrCardPage(req, res)).catch(next);
 });
 app.get("/store/:slug/card/wrapped", (req, res, next) => {
   Promise.resolve(getWrappedCardPage(req, res)).catch(next);

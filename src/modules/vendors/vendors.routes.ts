@@ -33,6 +33,7 @@ import {
   getVendorDashboard,
   getVendorEarnings,
 } from "./vendors-dashboard.controller";
+import { getShareResults } from "../public-stores/share-results";
 import { getVendorAnalytics } from "./vendors-analytics.controller";
 import { getMyReadiness, getMyStorePreview } from "./vendor-store-preview.controller";
 import { getVendorRevenue } from "./vendors-revenue.controller";
@@ -96,6 +97,7 @@ vendorsRouter.get(
   asyncHandler(requireSellerPlanFeature("analytics")),
   asyncHandler(getVendorRevenue),
 );
+vendorsRouter.get("/me/share-results", requireVendorProfileOrAdmin(), asyncHandler(getShareResults));
 vendorsRouter.get("/me/public-store-analytics", requireVendorProfileOrAdmin(), asyncHandler(getVendorPublicStoreAnalytics));
 vendorsRouter.get("/me/buyers", requireVendorProfileOrAdmin(), asyncHandler(listVendorBuyers));
 vendorsRouter.get("/me/offers/audience", requireVendorProfileOrAdmin(), asyncHandler(previewVendorOfferAudience));

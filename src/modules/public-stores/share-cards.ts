@@ -217,7 +217,7 @@ export function renderCardPage(card: CookingDayCard, format: CardFormat, base: s
   });
 }
 
-export function renderSvgSharePage(page: { storeName: string; storeSlug: string; heading: string; label: string; note: string; message: string; svg: string; photoBox: { x: number; y: number; w: number; h: number }; photo: string | null; format: CardFormat; base: string }): string {
+export function renderSvgSharePage(page: { storeName: string; storeSlug: string; heading: string; label: string; note: string; message: string; svg: string; photoBox: { x: number; y: number; w: number; h: number }; photo: string | null; format: CardFormat; base: string; tabs?: [string, string] }): string {
   const { svg, photoBox, format, base } = page;
   const card = { storeName: page.storeName, storeSlug: page.storeSlug, headline: page.label, photo: page.photo };
   const message = page.message;
@@ -229,7 +229,7 @@ export function renderSvgSharePage(page: { storeName: string; storeSlug: string;
     ${renderTopbar(`<a class="top-btn" href="${esc(storeUrl(card.storeSlug))}">Visit store</a>`)}
     <main class="card-page">
       <h1>${esc(page.heading)}</h1>
-      <div class="card-tabs">${tab("story", "Status and Stories")}${tab("feed", "Feed")}</div>
+      <div class="card-tabs">${tab("story", page.tabs?.[0] ?? "Status and Stories")}${tab("feed", page.tabs?.[1] ?? "Feed")}</div>
       <canvas id="card" width="${w}" height="${h}" class="card-preview" role="img" aria-label="${esc(page.label)}"></canvas>
       <div class="card-actions">
         <button type="button" id="share">Share image</button>

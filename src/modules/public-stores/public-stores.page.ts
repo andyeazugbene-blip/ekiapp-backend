@@ -1726,6 +1726,7 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
           <h3>Order Summary</h3>
           <div id="checkout-meals"></div>
           <div id="checkout-items"></div>
+          <p id="mixed-note" hidden style="margin:12px 0;padding:12px 14px;border-radius:12px;background:#FFF6E0;color:#282828;font-size:14px;line-height:1.5">Your foodstuff and meals arrive separately. Each part shows its own date and method.</p>
           <div class="summary-line" id="summary-discount-row" style="display:none"><span id="summary-discount-label">Coupon</span><span id="summary-discount">-</span></div>
           <div class="summary-line"><span>Subtotal</span><span id="summary-subtotal">—</span></div>
           <div class="summary-line"><span id="summary-delivery-label">Delivery</span><span id="summary-delivery">—</span></div>
@@ -1869,6 +1870,7 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
         var mealDelivery = quote ? quote.groups.reduce(function(sum, group){ return sum + group.deliveryFeeInCents; }, 0) : 0;
         fitForm(cart.length > 0);
         if(giftBox) giftBox.hidden = !mealLines().length;
+        document.getElementById('mixed-note').hidden = !(cart.length && mealLines().length);
         // The welcome offer goes on the first meal order; the server checks it again.
         var mealOff = quote && quote.groups.length ? (welcome ? welcomeOff(quote.groups[0].subtotalInCents) : newBuyerOff()) : 0;
         if(!cart.length && mealLines().length){

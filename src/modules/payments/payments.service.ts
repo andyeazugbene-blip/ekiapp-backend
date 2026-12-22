@@ -25,6 +25,7 @@ import { enqueueEmail } from "../../lib/email-queue";
 import { emailTemplates } from "../../lib/email-templates";
 import { notificationsService } from "../notifications/notifications.service";
 import { communicationService } from "../communications/communication.service";
+import { assertGiftsOn, saveGift } from "../public-stores/gifts";
 import { assertVendorsPurchasable } from "../products/seller-readiness";
 import { takeStock, returnStock } from "../products/kit-stock";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
@@ -449,6 +450,7 @@ class PaymentsService {
       );
     }
 
+    await assertGiftsOn(payload.gift);
     const business = await businessBuyer(buyerId, vendorGroups.map((group) => group.vendorId));
 
     // ─── Step 3: Atomic DB transaction (stock + checkout + orders) ─────────
@@ -528,6 +530,7 @@ class PaymentsService {
         },
         select: { id: true },
       });
+      await saveGift(tx, checkout.id, payload.gift);
 
       // Create one Order per vendor
       const orderIds: string[] = [];

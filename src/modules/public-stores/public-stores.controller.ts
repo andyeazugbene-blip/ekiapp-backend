@@ -1,3 +1,4 @@
+import { logger } from "../../lib/logger";
 import { readGiftCardCode } from "./gift-card-box";
 import type { Request, Response } from "express";
 
@@ -5,6 +6,7 @@ import { buyerOrderAction } from "../home-cook/buyer-order-actions";
 import { readGift } from "./gifts";
 import { readOrderTrackToken } from "./order-track-link";
 import { AppError } from "../../shared/errors/app-error";
+import { countAppVisit, shareOf } from "./share-results";
 import type { PublicStoreEventType, TrackPublicStoreEventInput } from "./public-stores.types";
 import { parseMealLines } from "../home-cook/meal-basket.service";
 import { publicStoresService } from "./public-stores.service";
@@ -232,6 +234,8 @@ export async function trackPublicStoreEvent(request: Request, response: Response
   const slug = parseSlug(request);
   const input = parseTrackEventInput(request.body);
   const analytics = await publicStoresService.recordEvent(slug, input, request.user?.id);
+  // Browsers name the site they are on. The app doesn't, and its visits are counted here.
+  if (input.event === "open" && !request.get("origin")) await countAppVisit(slug, input.source).catch((error: unknown) => logger.warn("Could not count an app visit", { slug, error: String(error) }));
   response.status(200).json({ analytics });
 }
 
@@ -267,7 +271,7 @@ export async function createPublicStoreCheckoutSession(request: Request, respons
   const parsed = parseCheckoutBody(request.body);
   // The Eki app opens this page with a short-lived pass, so the order lands in the app account.
   const input = { ...parsed, signedInUserId: request.user?.id ?? appWelcomeService.readHandoff(parsed.appToken) ?? undefined };
-  const result = await publicStoresService.createGuestCheckoutSession(slug, input);
+  const result = await publicStoresService.createGuestCheckoutSession(slug, { ...input, share: shareOf(request) });
   response.status(201).json(result);
 }
 

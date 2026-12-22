@@ -1,3 +1,4 @@
+import type { GiftInput } from "../public-stores/gifts";
 import type { KitPartSnapshot } from "../products/kit-stock";
 
 export type CreatePaymentIntentItemInput = {
@@ -20,6 +21,8 @@ export type CreatePaymentIntentFromCartInput = {
   sellerDiscountStores?: string[];
   /** Trade prices the buyer was shown, in minor units, by product. */
   shownTradePrices?: Record<string, number>;
+  /** Set when the food is for someone else. */
+  gift?: GiftInput | null;
   promoCode?: string;
   promoVendorId?: string;
   /** Buyer's chosen checkout currency. A cart may hold products in

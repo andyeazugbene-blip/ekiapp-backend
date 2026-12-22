@@ -8,10 +8,11 @@ import { stripe } from "../../lib/stripe";
 import { AppError } from "../../shared/errors/app-error";
 import { holdGiftCard } from "../gift-cards/gift-card-payment";
 import { closeIfGiftCardChanged, remainderLine, settleWithGiftCard } from "./gift-card-settle";
+import { shareForStore, shareOf } from "./share-results";
 import { ensureGuestBuyer, resumeCheckoutAttempt, type CheckoutSessionResult, type PublicStoreCheckoutInput } from "./public-stores.service";
 import { releaseUnpaidCheckout } from "./unpaid-checkout";
 
-export type AgreedBuyer = Pick<PublicStoreCheckoutInput, "signedInUserId" | "email" | "phone" | "firstName" | "lastName" | "country"> & { giftCardCode?: string };
+export type AgreedBuyer = Pick<PublicStoreCheckoutInput, "signedInUserId" | "email" | "phone" | "firstName" | "lastName" | "country"> & { giftCardCode?: string; share?: ReturnType<typeof shareOf> };
 
 export interface AgreedPayment {
   /** Where the buyer lands after paying. */
@@ -49,11 +50,13 @@ export async function startAgreedPayment(input: AgreedPayment): Promise<Checkout
   const earlier = await resumeCheckoutAttempt(input.attemptKey, input.vendorIds ?? [vendor.id], base, vendor.storeSlug);
   if (earlier) return earlier;
   const buyer = await ensureGuestBuyer(input.buyer);
+  const slugs = input.vendorIds ? (await prisma.vendor.findMany({ where: { id: { in: input.vendorIds } }, select: { storeSlug: true } })).map((row) => row.storeSlug) : [vendor.storeSlug];
+  const shareSource = shareForStore(input.buyer.share, slugs);
 
   const place = () => prisma.$transaction(async (tx) => {
     const checkout = await tx.checkout.create({
       data: {
-        buyerId: buyer.id, totalAmount: totalInCents, currency, status: "PENDING", attemptKey: input.attemptKey,
+        buyerId: buyer.id, totalAmount: totalInCents, currency, status: "PENDING", attemptKey: input.attemptKey, shareSource,
         metadata: { source: "public_store", kind: input.source, storeSlug: vendor.storeSlug, buyerEmail: buyer.email, buyerPhone: input.buyer.phone, deliveryAddress: input.deliveryAddress ?? "", returnPath: input.returnPath },
       },
       select: { id: true },

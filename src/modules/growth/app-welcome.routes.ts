@@ -5,6 +5,7 @@ import { appPassRateLimiter, authRateLimiter, emailCodeRateLimiter } from "../..
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
 import { asyncHandler } from "../../shared/utils/async-handler";
+import { launchSettingsService } from "../admin/launch-settings.service";
 import { authService } from "../auth/auth.service";
 import { priceBasket } from "../supply/trade-prices";
 import { appWelcomeService } from "./app-welcome.service";
@@ -68,7 +69,7 @@ webOrdersRouter.get("/discounts", authenticate, asyncHandler(async (request: Req
     const first = await newBuyerOfferService.pickForAccount(userId(request), vendor.id, vendor.currency);
     if (first && !first.cookingDayId) items.push({ vendorId: vendor.id, label: first.label, terms: { ...first.terms, currency: first.currency }, expiresAt: first.expiresAt.toISOString(), productIds: first.productIds, minOrderMinor: first.minOrderMinor });
   }
-  response.json({ items });
+  response.json({ items, giftsOn: await launchSettingsService.isOn("HOME_COOK") });
 }));
 webOrdersRouter.post("/handoff", authenticate, asyncHandler(async (request: Request, response: Response) => {
   response.json(appWelcomeService.handoffToken(userId(request)));

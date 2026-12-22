@@ -6,6 +6,7 @@ import { AppError } from "../../shared/errors/app-error";
 import { dateToDay } from "../home-cook/kitchen-calendar";
 import { stallsService } from "../home-cook/stalls.service";
 import type { AgreedBuyer } from "./agreed-payment";
+import { shareOf } from "./share-results";
 import { fact, headers, page } from "./group-pages";
 import { deadlineIn, longDay, menuMoney, TERMS_LINKS } from "./menu-widgets";
 import { asPick, pickData, pickInput, PICKER_SCRIPT, PICKER_STYLES, renderPickItem } from "./meal-picker";
@@ -98,7 +99,7 @@ export function readBuyer(request: Request): AgreedBuyer {
   };
   const email = read("email", "Email", 254).toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new AppError("Enter a valid email", 400);
-  return { signedInUserId: request.user?.id, email, phone: read("phone", "Phone", 40), firstName: read("firstName", "First name", 60), lastName: read("lastName", "Last name", 60), country: "", giftCardCode: readGiftCardCode(body.giftCardCode) };
+  return { signedInUserId: request.user?.id, email, phone: read("phone", "Phone", 40), firstName: read("firstName", "First name", 60), lastName: read("lastName", "Last name", 60), country: "", giftCardCode: readGiftCardCode(body.giftCardCode), share: shareOf(request) };
 }
 
 export async function postStallOrder(request: Request, response: Response): Promise<void> {

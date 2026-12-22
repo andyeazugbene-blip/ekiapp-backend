@@ -328,6 +328,7 @@ enum OAuthProvider {
 }
 
 model Vendor {
+  shareVisits ShareVisitCount[]
   id                              String                    @id @default(cuid())
   userId                          String                    @unique
   storeName                       String                    @unique
@@ -801,11 +802,25 @@ model Checkout {
   /// One key per "Pay" attempt on the web store, so a repeat finds this checkout.
   attemptKey            String?       @unique
   stripeSessionId       String?
+  /// Where the link the buyer opened was shared: whatsapp, qr, instagram.
+  shareSource           String?
   gift                  OrderGift?
   giftCardPayments      GiftCardPayment[]
 
   @@index([buyerId])
   @@index([status])
+}
+
+/// How often links a seller shared were opened, per place and day. Nothing about the visitor.
+model ShareVisitCount {
+  id       String   @id @default(cuid())
+  vendorId String
+  place    String
+  day      DateTime @db.Date
+  visits   Int      @default(0)
+  vendor   Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@unique([vendorId, place, day])
 }
 
 /// Everything bought in one payment is for someone else. They see the food, never the price.

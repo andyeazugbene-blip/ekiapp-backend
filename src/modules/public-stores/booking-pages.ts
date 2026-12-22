@@ -10,6 +10,7 @@ import { blockersFor } from "../home-cook/home-cook-eligibility";
 import { loadKitchen } from "../home-cook/home-cook-setup.service";
 import { dateToDay } from "../home-cook/kitchen-calendar";
 import { createGuestAccount } from "./guest-account";
+import { shareOf } from "./share-results";
 import { giftCardBox, readGiftCardCode } from "./gift-card-box";
 import { TERMS_LINKS } from "./menu-widgets";
 import { readOrderTrackToken } from "./order-track-link";
@@ -570,7 +571,7 @@ export async function getInvitePage(request: Request, response: Response): Promi
 export async function postSessionCheckout(request: Request, response: Response): Promise<void> {
   const input = body(request);
   const result = await experiencesService.buy(String(request.params.id ?? ""), input, {
-    signedInUserId: undefined, email: emailOf(input.email), phone: text(input.phone, "Phone", 40), firstName: text(input.firstName, "First name", 60), lastName: text(input.lastName, "Last name", 60), country: "", giftCardCode: readGiftCardCode(input.giftCardCode),
+    signedInUserId: undefined, email: emailOf(input.email), phone: text(input.phone, "Phone", 40), firstName: text(input.firstName, "First name", 60), lastName: text(input.lastName, "Last name", 60), country: "", giftCardCode: readGiftCardCode(input.giftCardCode), share: shareOf(request),
   }, typeof input.invite === "string" ? input.invite : null);
   response.status(201).json({ checkoutUrl: result.checkoutUrl });
 }

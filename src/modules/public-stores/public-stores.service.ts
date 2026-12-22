@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { shareForStore } from "./share-results";
 import { giftCardPaidOn, holdGiftCard } from "../gift-cards/gift-card-payment";
 import { giftCardPaidUrl, readGiftCardPaid, remainderLine, settleWithGiftCard } from "./gift-card-settle";
 import { PROMO_HOLD_MINUTES, releaseUnusedRedemption } from "../promos/promos.service";
@@ -116,6 +117,8 @@ export interface PublicStoreCheckoutInput {
   gift?: GiftInput | null;
   /** Pays for the meals in this basket, never for foodstuff. */
   giftCardCode?: string;
+  /** Where the link the buyer opened was shared. */
+  share?: { place: string; stores: string[] } | null;
 }
 
 function normalizeStoreSlugKey(value: string): string {
@@ -253,7 +256,7 @@ function parseEventMetadata(metadata: Prisma.JsonValue | null): Omit<ParsedStore
   };
 }
 
-async function findVendorBySlug(slug: string): Promise<VendorStoreRecord> {
+export async function findVendorBySlug(slug: string): Promise<VendorStoreRecord> {
   const exactVendor = await prisma.vendor.findUnique({
     where: { storeSlug: slug },
     select: {
@@ -1305,6 +1308,7 @@ export const publicStoresService = {
           currency,
           status: "PENDING",
           attemptKey: input.attemptKey ?? null,
+          shareSource: shareForStore(input.share, [vendor.storeSlug]),
           metadata: {
             source: "public_store",
             storeSlug: vendor.storeSlug,
