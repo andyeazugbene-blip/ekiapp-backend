@@ -19,6 +19,8 @@ import { foodIncidentsService } from "./food-incidents.service";
 import { handoverService } from "./handover.service";
 import { homeCookReviewService } from "./home-cook-review.service";
 import { homeCookSetupService } from "./home-cook-setup.service";
+import { collectionPointsService } from "./collection-points.service";
+import { groupDeliveriesService } from "./group-deliveries.service";
 import { kitchenChangesService } from "./kitchen-changes.service";
 import { kitchenPrepService } from "./kitchen-prep.service";
 import { kitchenScheduleService } from "./kitchen-schedule.service";
@@ -262,6 +264,42 @@ homeCookRouter.get("/me/outside-orders/:id", asyncHandler(async (request, respon
 }));
 homeCookRouter.post("/me/outside-orders/:id/actions", asyncHandler(async (request, response) => {
   response.json(await manualOrdersService.update(userId(request), String(request.params.id), body(request)));
+}));
+
+// ---------- Stage 10: group collection points and group deliveries ----------
+homeCookRouter.get("/me/cooking-days/:id/points", asyncHandler(async (request, response) => {
+  response.json(await collectionPointsService.forDay(userId(request), request.params.id));
+}));
+homeCookRouter.post("/me/points", asyncHandler(async (request, response) => {
+  response.status(201).json(await collectionPointsService.save(userId(request), null, body(request)));
+}));
+homeCookRouter.get("/me/points/:id", asyncHandler(async (request, response) => {
+  response.json(await collectionPointsService.get(userId(request), String(request.params.id)));
+}));
+homeCookRouter.put("/me/points/:id", asyncHandler(async (request, response) => {
+  response.json(await collectionPointsService.save(userId(request), String(request.params.id), body(request)));
+}));
+homeCookRouter.post("/me/points/:id/status", asyncHandler(async (request, response) => {
+  response.json(await collectionPointsService.setStatus(userId(request), String(request.params.id), body(request).status));
+}));
+homeCookRouter.delete("/me/points/:id", asyncHandler(async (request, response) => {
+  await collectionPointsService.remove(userId(request), String(request.params.id));
+  response.status(204).send();
+}));
+homeCookRouter.get("/me/groups", asyncHandler(async (request, response) => {
+  response.json(await groupDeliveriesService.list(userId(request)));
+}));
+homeCookRouter.get("/me/groups/:kind/:id", asyncHandler(async (request, response) => {
+  response.json(await groupDeliveriesService.get(userId(request), request.params.kind, String(request.params.id)));
+}));
+homeCookRouter.post("/me/groups/:kind/:id/packed", asyncHandler(async (request, response) => {
+  response.json(await groupDeliveriesService.setPacked(userId(request), request.params.kind, String(request.params.id), body(request)));
+}));
+homeCookRouter.post("/me/groups/:kind/:id/confirm", asyncHandler(async (request, response) => {
+  response.json(await groupDeliveriesService.confirm(userId(request), request.params.kind, String(request.params.id)));
+}));
+homeCookRouter.post("/me/groups/:kind/:id/stop", asyncHandler(async (request, response) => {
+  response.json(await groupDeliveriesService.stop(userId(request), request.params.kind, String(request.params.id)));
 }));
 
 homeCookRouter.get("/me/changes/preview", asyncHandler(async (request, response) => {

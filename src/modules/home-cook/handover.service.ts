@@ -72,7 +72,7 @@ export const handoverService = {
       const collecting = handover.kind === "COLLECTION";
       await tellBuyer(order.id, {
         title: collecting ? "Your food is ready" : "Your food is on its way",
-        body: collecting ? `${handover.label}: ${handover.when}.${handover.address ? `\n${handover.address}` : ""}${handover.note ? `\n${handover.note}` : ""}\n\nShow the code on your order page when you get there.` : `Expected ${handover.when}. Have the code on your order page ready.`,
+        body: collecting ? `${handover.label}: ${handover.when}.${handover.place ? `\n${handover.place}` : ""}${handover.address ? `\n${handover.address}` : ""}${handover.note ? `\n${handover.note}` : ""}\n\nShow the code on your order page when you get there.` : `Expected ${handover.when}. Have the code on your order page ready.`,
         button: "See my order and code",
       });
     }

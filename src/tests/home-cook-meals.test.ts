@@ -116,7 +116,7 @@ describe("kitchen calendar", () => {
 describe("basket input and publishing", () => {
   const line = { mealId: "p", sizeId: "m", optionIds: ["chicken"], quantity: 1, date: "2026-12-23", from: "12:00", fulfilment: "COLLECTION" };
   it("reads a basket and drops any price the browser sends", () => {
-    expect(parseMealLines([{ ...line, unitInCents: 1, note: "  no pepper " }])[0]).toEqual({ ...line, note: "no pepper", cookingDayId: null });
+    expect(parseMealLines([{ ...line, unitInCents: 1, note: "  no pepper " }])[0]).toEqual({ ...line, note: "no pepper", cookingDayId: null, pointId: null, group: null });
     expect(parseMealLines(undefined)).toEqual([]);
   });
   it("refuses odd quantities, dates and ways to get the food", () => {

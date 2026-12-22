@@ -2,11 +2,13 @@ import type { HomeCookMethod, Meal, OrderFulfilment, Prisma } from "@prisma/clie
 
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
+import { isPointOpen, pointUse, publicPoints } from "./collection-points.service";
 import { isTakingOrders } from "./cooking-days.service";
+import { assertGroupOpen, groupsInBasket, type GroupRow } from "./group-orders.service";
 import { blockersFor, localDay } from "./home-cook-eligibility";
 import type { Kitchen } from "./home-cook-setup.service";
 import { asList, asObject, clockText, dayText, oneOf, optionalText, requiredText, wholeNumber } from "./input";
-import { coversPostcode, dateToDay, dayLimit, dayToDate, emptyUse, left, openDates, openWindows, tightest } from "./kitchen-calendar";
+import { coversPostcode, dateToDay, dayLimit, dayToDate, emptyUse, left, momentOf, openDates, openWindows, tightest } from "./kitchen-calendar";
 import { readWindows } from "./kitchen-schedule-rows";
 import { loadDateRules, loadSchedule, loadUse } from "./kitchen-use";
 import { fromPrice, priceSelection, readChoices } from "./meal-options";
@@ -24,6 +26,10 @@ export interface MealLineInput {
   date: string;
   from: string;
   fulfilment: OrderFulfilment;
+  /** Collected somewhere other than the kitchen. */
+  pointId?: string | null;
+  /** The shared link of a group order. Its day, time and place replace whatever the browser sent. */
+  group?: string | null;
 }
 
 export function parseMealLines(value: unknown): MealLineInput[] {
@@ -39,6 +45,8 @@ export function parseMealLines(value: unknown): MealLineInput[] {
       date: dayText(line.date, "Date"),
       from: clockText(line.from, "Time"),
       fulfilment: oneOf(line.fulfilment, "way to get your food", ["COLLECTION", "LOCAL_DELIVERY"] as const),
+      pointId: optionalText(line.pointId, "Collection point", 60),
+      group: optionalText(line.group, "Group order", 200),
     };
   });
 }
@@ -67,7 +75,10 @@ export interface MealGroup {
   fulfilment: OrderFulfilment;
   lines: PricedMealLine[];
   subtotalInCents: number;
+  /** Delivery, or the fee of a collection point. */
   deliveryFeeInCents: number;
+  point?: { id: string; name: string } | null;
+  groupOrder?: { id: string; organiserName: string } | null;
 }
 
 type PricedMeal = Pick<Meal, "productId" | "sizes" | "groups" | "allergens" | "mayContain" | "ingredients" | "prepacked" | "storage" | "useBy" | "version"> & { product: { title: string } };
@@ -107,8 +118,16 @@ export interface MenuViewer { early?: () => Promise<boolean> }
 
 const opensAtText = (at: Date, timeZone: string) => new Intl.DateTimeFormat("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit", timeZone }).format(at);
 
-export async function priceMealBasket(kitchen: Kitchen, lines: MealLineInput[], postcode: string | null, now = new Date(), viewer: MenuViewer = {}): Promise<MealGroup[]> {
+export async function priceMealBasket(kitchen: Kitchen, sent: MealLineInput[], postcode: string | null, now = new Date(), viewer: MenuViewer = {}): Promise<MealGroup[]> {
   const { vendor, profile, place } = kitchen;
+  const shared = await groupsInBasket(prisma, vendor.id, sent.flatMap((line) => line.group ?? []));
+  for (const group of shared.values()) assertGroupOpen(group, now);
+  const lines = sent.map((line): MealLineInput => {
+    const group = line.group ? shared.get(line.group) : null;
+    return group ? { ...line, cookingDayId: group.cookingDayId, date: dateToDay(group.date), from: group.fromTime, fulfilment: group.fulfilment, pointId: group.collectionPointId } : line;
+  });
+  const pointIds = lines.flatMap((line) => line.pointId ?? []);
+  const points = pointIds.length > 0 ? await prisma.collectionPoint.findMany({ where: { vendorId: vendor.id, id: { in: pointIds } } }) : [];
   const meals = await prisma.meal.findMany({
     where: { vendorId: vendor.id, status: "LIVE", productId: { in: lines.map((line) => line.mealId) } },
     include: { product: { select: { title: true, currency: true } }, cookingDays: { select: { cookingDayId: true } } },
@@ -132,13 +151,16 @@ export async function priceMealBasket(kitchen: Kitchen, lines: MealLineInput[], 
     if (!meal.soldBy.includes(method)) throw gone(`Choose a cooking day for ${title}.`);
     if (blockersFor(method, kitchen.eligibility).length > 0) throw gone("This kitchen isn't taking orders right now.", "KITCHEN_CLOSED");
     if (meal.useBy && dateToDay(meal.useBy) < line.date) throw gone(`${title} has to be collected or delivered by ${niceDay(dateToDay(meal.useBy), place.rules.dateLocale)}.`);
-    const window = (day ? readWindows(day.windows) : schedule?.input.windows ?? []).find((entry) => entry.from === line.from);
-    if (!window) throw gone(`Choose another time for ${title}.`, "MEAL_TIME_UNAVAILABLE");
+    const point = line.pointId ? points.find((entry) => entry.id === line.pointId) : null;
+    if (line.pointId && (!point || !day || point.cookingDayId !== day.id || line.fulfilment !== "COLLECTION")) throw gone("That collection point isn't available any more. Choose another way to get your food.", "FULFILMENT_UNAVAILABLE");
+    const together = line.group ? shared.get(line.group)! : null;
+    const window = point ? { from: point.fromTime, to: point.toTime } : (day ? readWindows(day.windows) : schedule?.input.windows ?? []).find((entry) => entry.from === line.from);
+    if (!window || window.from !== line.from) throw gone(`Choose another time for ${title}.`, "MEAL_TIME_UNAVAILABLE");
     if (line.date < today) throw gone(`Choose a new date for ${title}.`, "MEAL_TIME_UNAVAILABLE");
 
     const priceLine = priceMealLine(meal, method, place.rules.allergenList, line);
-    const key = [day?.id ?? "", line.date, line.from, line.fulfilment].join("|");
-    const group: MealGroup = groups.get(key) ?? { key, method, cookingDayId: day?.id ?? null, cookingDayName: day?.name ?? null, date: line.date, from: window.from, to: window.to, fulfilment: line.fulfilment, lines: [], subtotalInCents: 0, deliveryFeeInCents: 0 };
+    const key = [day?.id ?? "", line.date, line.from, line.fulfilment, ...(point || together ? [point?.id ?? "", together?.id ?? ""] : [])].join("|");
+    const group: MealGroup = groups.get(key) ?? { key, method, cookingDayId: day?.id ?? null, cookingDayName: day?.name ?? null, date: line.date, from: window.from, to: window.to, fulfilment: line.fulfilment, lines: [], subtotalInCents: 0, deliveryFeeInCents: 0, point: point ? { id: point.id, name: point.name } : null, groupOrder: together ? { id: together.id, organiserName: together.organiserName } : null };
     // Ready-made food picked up with cooked-to-order food follows the cooking.
     if (group.method === "READY_MADE") group.method = method;
     group.lines.push(priceLine);
@@ -150,14 +172,20 @@ export async function priceMealBasket(kitchen: Kitchen, lines: MealLineInput[], 
   const areas = result.some((group) => group.fulfilment === "LOCAL_DELIVERY") ? await prisma.kitchenDeliveryArea.findMany({ where: { vendorId: vendor.id }, orderBy: { feeInCents: "asc" } }) : [];
   for (const group of result) {
     const day = days.find((entry) => entry.id === group.cookingDayId);
+    if (group.point) {
+      group.deliveryFeeInCents = points.find((entry) => entry.id === group.point?.id)?.feeInCents ?? 0;
+      continue;
+    }
     if (group.fulfilment === "COLLECTION") {
       if (!schedule?.row.collectionOn || (day && !day.collection)) throw gone("Collection isn't available for this date. Choose delivery.", "FULFILMENT_UNAVAILABLE");
       continue;
     }
     if (!schedule?.row.deliveryOn || (day && !day.delivery)) throw gone("Delivery isn't available for this date. Choose collection.", "FULFILMENT_UNAVAILABLE");
-    if (!postcode) throw new AppError(`Add your ${place.rules.words.postcode.toLowerCase()} to check delivery`, 400, undefined, "POSTCODE_NEEDED");
-    const covering = areas.filter((area) => area.postcodes.some((code) => coversPostcode(code, postcode, profile.countryCode)));
-    if (covering.length === 0) throw gone(`This kitchen doesn't deliver to ${postcode.toUpperCase()}.`, "DELIVERY_AREA_NOT_COVERED");
+    const together: GroupRow | undefined = group.groupOrder ? [...shared.values()].find((entry) => entry.id === group.groupOrder?.id) : undefined;
+    const goesTo = together ? together.postcode : postcode;
+    if (!goesTo) throw new AppError(`Add your ${place.rules.words.postcode.toLowerCase()} to check delivery`, 400, undefined, "POSTCODE_NEEDED");
+    const covering = areas.filter((area) => area.postcodes.some((code) => coversPostcode(code, goesTo, profile.countryCode)));
+    if (covering.length === 0) throw gone(`This kitchen doesn't deliver to ${together ? "this group's address" : goesTo.toUpperCase()}.`, "DELIVERY_AREA_NOT_COVERED");
     const area = covering.find((entry) => group.subtotalInCents >= entry.minOrderInCents);
     if (!area) {
       const minOrderInCents = Math.min(...covering.map((entry) => entry.minOrderInCents));
@@ -185,6 +213,12 @@ export async function assertRoom(client: Client, kitchen: Kitchen, groups: MealG
   const use = await loadUse(client, vendor.id, from, to);
   const days = await client.cookingDay.findMany({ where: { vendorId: vendor.id, id: { in: groups.map((group) => group.cookingDayId).filter((id): id is string => id !== null) } }, include: { meals: true } });
   if (schedule?.input.paused) throw gone("This kitchen has paused new orders.", "KITCHEN_CLOSED");
+  const pointIds = groups.flatMap((group) => group.point?.id ?? []);
+  const points = pointIds.length > 0 ? await client.collectionPoint.findMany({ where: { vendorId: vendor.id, id: { in: pointIds } } }) : [];
+  const placesTaken = await pointUse(client, pointIds);
+  const togetherIds = groups.flatMap((group) => group.groupOrder?.id ?? []);
+  const shared = togetherIds.length > 0 ? await client.groupOrder.findMany({ where: { vendorId: vendor.id, id: { in: togetherIds } }, include: { cookingDay: true, collectionPoint: true } }) : [];
+  for (const group of shared) assertGroupOpen(group, now);
 
   for (const group of groups) {
     const used = use.get(group.date) ?? emptyUse();
@@ -196,7 +230,14 @@ export async function assertRoom(client: Client, kitchen: Kitchen, groups: MealG
     if (group.cookingDayId) {
       const day = days.find((entry) => entry.id === group.cookingDayId);
       if (!day || !isTakingOrders(day, now)) throw gone(`Orders for ${when} have closed.`, "DATE_FULL");
-      windows = openWindows(group.date, readWindows(day.windows), used, now, profile.timeZone);
+      if (group.point) {
+        const point = points.find((entry) => entry.id === group.point?.id);
+        if (!point || !isPointOpen(point, day, now) || momentOf(group.date, point.fromTime, profile.timeZone) <= now) throw gone(`Orders for ${group.point.name} have closed. Choose another way to get your food.`, "FULFILMENT_UNAVAILABLE");
+        const taken = placesTaken.get(point.id) ?? 0;
+        if (left(point.maxOrders, taken) === 0) throw gone(`${point.name} is full. Choose another way to get your food.`, "FULFILMENT_UNAVAILABLE");
+        placesTaken.set(point.id, taken + 1);
+        windows = [{ from: point.fromTime, to: point.toTime }];
+      } else windows = openWindows(group.date, readWindows(day.windows), used, now, profile.timeZone);
       const roomForDay = left(day.maxPortions, used.byCookingDay[day.id]);
       if (roomForDay !== null && portions > roomForDay) throw roomForDay === 0 ? full() : gone(`Only ${roomForDay} left for ${when}.`, "NOT_ENOUGH_LEFT");
       const wanted = new Map<string, { title: string; portions: number }>();
@@ -220,7 +261,8 @@ export async function assertRoom(client: Client, kitchen: Kitchen, groups: MealG
     const roomInKitchen = left(dayLimit(schedule?.input ?? null, rules.get(group.date)), used.portions);
     if (portions > 0 && roomInKitchen !== null && portions > roomInKitchen) throw roomInKitchen === 0 ? full() : gone(`Only ${roomInKitchen} left for ${when}.`, "NOT_ENOUGH_LEFT");
     used.portions += portions;
-    used.byWindow[group.from] = (used.byWindow[group.from] ?? 0) + 1;
+    // A collection point has its own limit and doesn't use up the kitchen's times.
+    if (!group.point) used.byWindow[group.from] = (used.byWindow[group.from] ?? 0) + 1;
   }
 }
 
@@ -262,8 +304,10 @@ export async function publicMenu(kitchen: Kitchen, now = new Date(), viewer: Men
   const earlyAccess = methods.includes("COOKING_DAY") && !paused && hidden.length > 0
     ? { opensAt: new Date(Math.min(...hidden.map((day) => (day.publicFrom as Date).getTime()))).toISOString(), opensAtText: opensAtText(new Date(Math.min(...hidden.map((day) => (day.publicFrom as Date).getTime()))), profile.timeZone) }
     : null;
-  const cookingDays = methods.includes("COOKING_DAY") && !paused
-    ? dayRows.filter((day) => !hidden.includes(day)).flatMap((day) => {
+  const shownDays = methods.includes("COOKING_DAY") && !paused ? dayRows.filter((day) => !hidden.includes(day)) : [];
+  const pointsByDay = await publicPoints(shownDays, profile.timeZone, now);
+  const cookingDays = shownDays.length > 0
+    ? shownDays.flatMap((day) => {
         const date = dateToDay(day.date);
         const used = use.get(date) ?? emptyUse();
         const room = tightest(left(day.maxPortions, used.byCookingDay[day.id]), left(dayLimit(schedule.input, rules.get(date)), used.portions));
@@ -273,9 +317,11 @@ export async function publicMenu(kitchen: Kitchen, now = new Date(), viewer: Men
           .map((entry) => ({ mealId: entry.productId, portionsLeft: tightest(room, left(entry.maxPortions, used.byCookingDayMeal[`${day.id}:${entry.productId}`])) }));
         const collection = day.collection && schedule.row.collectionOn;
         const delivery = day.delivery && schedule.row.deliveryOn;
-        if (windows.length === 0 || meals.length === 0 || (!collection && !delivery)) return [];
+        const points = pointsByDay.get(day.id) ?? [];
+        const atKitchen = windows.length > 0 && (collection || delivery);
+        if (meals.length === 0 || (!atKitchen && points.length === 0)) return [];
         const earlyUntil = day.publicFrom && day.publicFrom > now ? day.publicFrom : null;
-        return [{ id: day.id, date, name: day.name, orderBy: day.orderBy, windows, collection, delivery, portionsLeft: room, meals, minPortions: day.minPortions, portionsOrdered: used.byCookingDay[day.id] ?? 0, earlyUntil }];
+        return [{ id: day.id, date, name: day.name, orderBy: day.orderBy, windows: atKitchen ? windows : [], collection: atKitchen && collection, delivery: atKitchen && delivery, points, portionsLeft: room, meals, minPortions: day.minPortions, portionsOrdered: used.byCookingDay[day.id] ?? 0, earlyUntil }];
       })
     : [];
   const orderDates = methods.includes("MADE_TO_ORDER") ? openDates({ schedule: schedule.input, ...open }) : [];

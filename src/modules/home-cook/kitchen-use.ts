@@ -27,14 +27,14 @@ export const readLines = (value: Prisma.JsonValue): PricedMealLine[] => value as
 export async function loadUse(client: Client, vendorId: string, from: string, to: string): Promise<Map<string, DayUse>> {
   const orders = await client.order.findMany({
     where: { vendorId, fulfilOn: { gte: dayToDate(from), lte: dayToDate(to) }, status: { notIn: RELEASED } },
-    select: { fulfilOn: true, fulfilFrom: true, cookingDayId: true, items: { select: { productId: true, portions: true } } },
+    select: { fulfilOn: true, fulfilFrom: true, cookingDayId: true, collectionPointId: true, items: { select: { productId: true, portions: true } } },
   });
   const manual = await client.kitchenManualOrder.findMany({
     where: { vendorId, date: { gte: dayToDate(from), lte: dayToDate(to) }, ...openManual(new Date()) },
     select: { date: true, fromTime: true, cookingDayId: true, lines: true },
   });
   const byDay = new Map<string, DayUse>();
-  const taken = [...orders, ...manual.map((row) => ({ fulfilOn: row.date, fulfilFrom: row.fromTime, cookingDayId: row.cookingDayId, items: readLines(row.lines) }))];
+  const taken = [...orders, ...manual.map((row) => ({ fulfilOn: row.date, fulfilFrom: row.fromTime, cookingDayId: row.cookingDayId, collectionPointId: null, items: readLines(row.lines) }))];
   for (const order of taken) {
     if (!order.fulfilOn) continue;
     const day = dateToDay(order.fulfilOn);
@@ -42,7 +42,7 @@ export async function loadUse(client: Client, vendorId: string, from: string, to
     byDay.set(day, use);
     const portions = order.items.reduce((sum, item) => sum + item.portions, 0);
     use.portions += portions;
-    if (order.fulfilFrom) use.byWindow[order.fulfilFrom] = (use.byWindow[order.fulfilFrom] ?? 0) + 1;
+    if (order.fulfilFrom && !order.collectionPointId) use.byWindow[order.fulfilFrom] = (use.byWindow[order.fulfilFrom] ?? 0) + 1;
     if (!order.cookingDayId) continue;
     use.byCookingDay[order.cookingDayId] = (use.byCookingDay[order.cookingDayId] ?? 0) + portions;
     for (const item of order.items) {

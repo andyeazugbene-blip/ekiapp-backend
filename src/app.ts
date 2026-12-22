@@ -63,6 +63,7 @@ import {
 import { getKitchenSheets } from "./modules/home-cook/kitchen-sheets.page";
 import { getPayPage } from "./modules/public-stores/pay-page";
 import { getGiftPage } from "./modules/public-stores/gift-page";
+import { getJoinGroupPage, getOrganiserPage, getPointPage, getStartGroupPage } from "./modules/public-stores/group-pages";
 import { getBookingPage, getExperiencePage, getInvitePage } from "./modules/public-stores/booking-pages";
 import { apiRouter } from "./routes";
 import { getReceiptPage } from "./modules/public-site/receipts-page";
@@ -87,7 +88,7 @@ const swaggerAndPublicPagePaths = (req: { path: string }) =>
 // Private pages opened from a signed link run their own inline scripts and show
 // uploaded photos. They hold order details, so everything else stays closed:
 // no outside scripts, and nothing on the page can send data to another site.
-const PRIVATE_LINK_PAGES = ["/track/", "/gift/", "/pay/", "/booking/", "/kitchen-sheets/"];
+const PRIVATE_LINK_PAGES = ["/track/", "/gift/", "/group/", "/group-organiser/", "/pay/", "/booking/", "/kitchen-sheets/"];
 const privateLinkHelmet = helmet({
   contentSecurityPolicy: { directives: { "script-src": ["'self'", "'unsafe-inline'"], "script-src-attr": ["'unsafe-inline'"], "img-src": ["'self'", "data:", "https:"], "connect-src": ["'self'"] } },
 });
@@ -289,6 +290,12 @@ app.get("/store/:slug/card/season/:id", (req, res, next) => {
 app.get("/store/:slug/season/:id", (req, res, next) => {
   Promise.resolve(getSeasonPage(req, res)).catch(next);
 });
+app.get("/store/:slug/group", (req, res, next) => {
+  Promise.resolve(getStartGroupPage(req, res)).catch(next);
+});
+app.get("/store/:slug/collect/:pointId", (req, res, next) => {
+  Promise.resolve(getPointPage(req, res)).catch(next);
+});
 app.get("/store/:slug/poll/:pollId", (req, res, next) => {
   Promise.resolve(getPublicPollPage(req, res)).catch(next);
 });
@@ -312,6 +319,12 @@ app.get("/track/:token", (req, res, next) => {
 });
 app.get("/gift/:token", (req, res, next) => {
   Promise.resolve(getGiftPage(req, res)).catch(next);
+});
+app.get("/group/:token", (req, res, next) => {
+  Promise.resolve(getJoinGroupPage(req, res)).catch(next);
+});
+app.get("/group-organiser/:token", (req, res, next) => {
+  Promise.resolve(getOrganiserPage(req, res)).catch(next);
 });
 app.get("/pay/:token", (req, res, next) => {
   Promise.resolve(getPayPage(req, res)).catch(next);

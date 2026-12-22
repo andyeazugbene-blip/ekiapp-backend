@@ -129,7 +129,7 @@ export function renderMealBasketScript(store: PublicStore, menu: PublicMenu | nu
         picked.forEach(function(option){ option.allergens.forEach(function(name){ if(allergens.indexOf(name) === -1) allergens.push(name); }); });
         return { ok:ok, title:meal.title, image:meal.image, unit:unit, choices:names.join(', '), allergens:allergens.join(', ') };
       }
-      function same(a, b){ return ['mealId','sizeId','cookingDayId','date','from','fulfilment','note'].every(function(field){ return (a[field] || '') === (b[field] || ''); }) && a.optionIds.slice().sort().join() === b.optionIds.slice().sort().join(); }
+      function same(a, b){ return ['mealId','sizeId','cookingDayId','date','from','fulfilment','note','pointId','group'].every(function(field){ return (a[field] || '') === (b[field] || ''); }) && a.optionIds.slice().sort().join() === b.optionIds.slice().sort().join(); }
       function add(line){
         var lines = read();
         var twin = lines.find(function(entry){ return same(entry, line); });
@@ -141,7 +141,7 @@ export function renderMealBasketScript(store: PublicStore, menu: PublicMenu | nu
       function groups(){
         var found = {};
         read().forEach(function(line, index){
-          var id = [line.date, line.from, line.fulfilment, line.cookingDayId || ''].join('|');
+          var id = [line.date, line.from, line.fulfilment, line.cookingDayId || '', line.pointId || '', line.group || ''].join('|');
           (found[id] = found[id] || { id:id, first:line, lines:[] }).lines.push({ line:line, index:index });
         });
         return Object.keys(found).sort().map(function(id){ return found[id]; });
@@ -149,7 +149,7 @@ export function renderMealBasketScript(store: PublicStore, menu: PublicMenu | nu
       function heading(group){
         var line = group.first;
         var dayName = line.cookingDayId && data.days.find(function(entry){ return entry.id === line.cookingDayId; });
-        return '<h3>' + safe(day(line.date)) + ', ' + safe(line.from) + ' to ' + safe(line.to) + '</h3><p>' + safe(line.fulfilment === 'COLLECTION' ? data.collection : 'Delivery') + (dayName && dayName.name ? ' · ' + safe(dayName.name) : '') + '</p>';
+        return '<h3>' + safe(day(line.date)) + ', ' + safe(line.from) + ' to ' + safe(line.to) + '</h3><p>' + safe(line.pointName ? 'Collect at ' + line.pointName : line.fulfilment === 'COLLECTION' ? data.collection : 'Delivery') + (line.groupName ? ' · ' + safe(line.groupName) + "\'s group order" : '') + (dayName && dayName.name ? ' · ' + safe(dayName.name) : '') + '</p>';
       }
       /** Draws the meals, one box for each time food is handed over. */
       function mount(box, small){
@@ -176,16 +176,16 @@ export function renderMealBasketScript(store: PublicStore, menu: PublicMenu | nu
         draw();
       }
       /** What the server is asked for: no names or prices, only choices. */
-      function lines(){ return read().map(function(line){ return { mealId:line.mealId, sizeId:line.sizeId, optionIds:line.optionIds, quantity:line.quantity, note:line.note || null, cookingDayId:line.cookingDayId || null, date:line.date, from:line.from, fulfilment:line.fulfilment }; }); }
+      function lines(){ return read().map(function(line){ return { mealId:line.mealId, sizeId:line.sizeId, optionIds:line.optionIds, quantity:line.quantity, note:line.note || null, cookingDayId:line.cookingDayId || null, date:line.date, from:line.from, fulfilment:line.fulfilment, pointId:line.pointId || null, group:line.group || null }; }); }
       return { read:read, write:write, add:add, count:count, total:total, money:money, day:day, safe:safe, mount:mount, lines:lines, data:data, clearKey:key };
     })();
   </script>`;
 }
 
-function deadline(at: Date, menu: PublicMenu): string {
+export function deadline(at: Date, menu: PublicMenu): string {
   return new Intl.DateTimeFormat(menu.kitchen.dateLocale, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: menu.kitchen.timeZone }).format(at);
 }
-const longDay = (date: string, locale: string): string => new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
+export const longDay = (date: string, locale: string): string => new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
 
 export const TERMS_LINKS = `<a href="/refund-policy" style="text-decoration:underline">Cancellations and refunds</a> · <a href="/terms" style="text-decoration:underline">Terms</a>`;
 
@@ -221,6 +221,8 @@ export function renderMenuSection(store: PublicStore, menu: PublicMenu): string 
             ${menu.paused || meal.soldOut ? `<p class="meal-off">${menu.paused ? "Not taking orders" : "Sold out"}</p>` : `<p class="meal-price">${meal.sizes.length > 1 ? "From " : ""}${esc(menuMoney(meal.fromPriceInCents, menu.currency, dateLocale))}</p>`}
           </div>
         </a></li>`).join("");
+  const points = menu.cookingDays.flatMap((day) => day.points.map((point) => ({ day, point })));
+  const canGroup = !menu.paused && !store.isTest && (menu.cookingDays.some((day) => !day.earlyUntil) || menu.orderDates.length > 0 || menu.readyDates.length > 0);
   const ways = [
     menu.collection ? `${words.collection}: ${menu.collection.area ?? "address shown after you pay"}` : null,
     menu.delivery ? `Local delivery: ${menu.delivery.areas.map((area) => `${area.name} (${area.feeInCents === 0 ? "free" : menuMoney(area.feeInCents, menu.currency, dateLocale)})`).join(", ")}` : null,
@@ -232,9 +234,11 @@ export function renderMenuSection(store: PublicStore, menu: PublicMenu): string 
         : next ? `<p class="menu-note"><strong>${esc(next.name ?? "Next cooking day")}: ${esc(longDay(next.date, dateLocale))}</strong><br />Order by ${esc(deadline(next.orderBy, menu))}${next.minPortions ? `<br />${next.portionsOrdered >= next.minPortions ? "Going ahead: enough orders are in." : `Cooks if ${next.minPortions} portions are ordered by then (${next.portionsOrdered} so far). If not, you're refunded in full.`}` : ""}</p>` : ""}
       <div class="section-head"><h2>Choose your meal</h2><span class="muted">${esc(cuisines.join(", "))}</span></div>
       <ul class="meals">${cards}</ul>
+      ${canGroup ? `<p class="menu-note"><strong>Ordering for family, work or an event?</strong><br />Share one link. Everyone chooses and pays for their own food. <a href="/store/${encodeURIComponent(store.storeSlug)}/group" style="font-weight:700;text-decoration:underline">Start a group order</a></p>` : ""}
       <div class="kitchen-facts">
         <h3>How you get your food</h3>
         ${ways.map((way) => `<p>${esc(way)}</p>`).join("")}
+        ${points.map(({ day, point }) => `<p>${esc(longDay(day.date, dateLocale))}: <a href="/store/${encodeURIComponent(store.storeSlug)}/collect/${encodeURIComponent(point.id)}" style="font-weight:700;text-decoration:underline">collect at ${esc(point.name)}</a>${point.area ? `, ${esc(point.area)}` : ""}</p>`).join("")}
         <p>Cooked by ${esc(menu.kitchen.name)}${businessAddress ? `, ${esc(businessAddress)}` : ""}</p>
         <p>Every meal lists its allergens. Check them before you order.</p>
         <p>${TERMS_LINKS}</p>

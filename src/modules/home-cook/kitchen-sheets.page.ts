@@ -40,7 +40,7 @@ function label(entry: MealLabel): string {
     ${entry.madeOn ? `<p>Made ${esc(day(entry.madeOn))}${entry.batch ? ` · Batch ${esc(entry.batch)}` : ""}</p>` : ""}
     ${row("Storage", entry.storage)}${row("Heating", entry.heating)}
     <p>${esc(entry.kitchen)}${entry.address ? `, ${esc(entry.address)}` : ""}</p>
-    <p>${esc(entry.order)} · ${esc(entry.buyer)} · ${esc(entry.position)}</p>
+    <p>${esc(entry.order)} · ${esc(entry.buyer)} · ${esc(entry.position)}</p>${entry.place ? `<p><strong>${esc(entry.place)}</strong></p>` : ""}
   </article>`;
 }
 
@@ -51,7 +51,7 @@ function describe(line: PrepOrder["lines"][number]): string {
 
 const orderRows = (orders: PrepOrder[]): string => orders.map((order) => `<tr>
       <td><span class="box"></span></td>
-      <td>${esc(order.from)} to ${esc(order.to)}<br />${order.fulfilment === "COLLECTION" ? "Collects" : `Deliver: ${esc(order.address ?? "")}`}</td>
+      <td>${esc(order.from)} to ${esc(order.to)}<br />${order.fulfilment === "COLLECTION" ? (order.place ? `Collects: ${esc(order.place)}` : "Collects") : `Deliver: ${esc(order.address ?? "")}${order.place ? `<br />${esc(order.place)}` : ""}`}</td>
       <td><strong>${esc(order.buyer)}</strong><br />${esc(order.number)}</td>
       <td>${order.lines.map(describe).join("<br />")}${order.notes ? `<br />${esc(order.notes)}` : ""}</td>
     </tr>`).join("");

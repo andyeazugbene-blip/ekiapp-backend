@@ -999,8 +999,8 @@ export const publicStoresService = {
     const groups = await priceMealBasket(kitchen, lines, postcode, new Date(), { early: () => earlyFor(vendor.id, who) });
     return {
       currency: kitchen.vendor.currency,
-      groups: groups.map(({ key, cookingDayName, date, from, to, fulfilment, subtotalInCents, deliveryFeeInCents, lines: priced }) => ({
-        key, cookingDayName, date, from, to, fulfilment, subtotalInCents, deliveryFeeInCents,
+      groups: groups.map(({ key, cookingDayName, date, from, to, fulfilment, subtotalInCents, deliveryFeeInCents, point, lines: priced }) => ({
+        key, cookingDayName, date, from, to, fulfilment, subtotalInCents, deliveryFeeInCents, pointName: point?.name ?? null,
         lines: priced.map((line) => ({ mealId: line.productId, title: mealLineTitle(line), quantity: line.quantity, unitInCents: line.unitInCents, totalInCents: line.totalInCents })),
       })),
       totalInCents: groups.reduce((sum, group) => sum + group.subtotalInCents + group.deliveryFeeInCents, 0),
@@ -1500,7 +1500,7 @@ export const publicStoresService = {
               },
             })),
             ...(group.deliveryFeeInCents > 0
-              ? [{ quantity: 1, price_data: { currency, unit_amount: group.deliveryFeeInCents, product_data: { name: "Local delivery", description: `${group.date}, ${group.from} to ${group.to}` } } }]
+              ? [{ quantity: 1, price_data: { currency, unit_amount: group.deliveryFeeInCents, product_data: { name: group.point ? `Collection point fee: ${group.point.name}` : "Local delivery", description: `${group.date}, ${group.from} to ${group.to}` } } }]
               : []),
           ]),
         ],

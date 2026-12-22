@@ -80,7 +80,8 @@ export async function createMealOrders(
         sellerDiscountAmount: group.sellerDiscountInCents ?? 0,
         sellerDiscountLabel: group.sellerDiscountLabel ?? null,
         currency,
-        deliveryAddress: group.fulfilment === "LOCAL_DELIVERY" ? input.deliveryAddress : null,
+        // A group's address stays on the group, so it can't be read from an order nobody paid for.
+        deliveryAddress: group.fulfilment === "LOCAL_DELIVERY" && !group.groupOrder ? input.deliveryAddress : null,
         guestLinkPending: buyer.guestLinkPending,
         mealMethod: group.method,
         fulfilment: group.fulfilment,
@@ -88,6 +89,8 @@ export async function createMealOrders(
         fulfilFrom: group.from,
         fulfilTo: group.to,
         cookingDayId: group.cookingDayId,
+        collectionPointId: group.point?.id ?? null,
+        groupOrderId: group.groupOrder?.id ?? null,
         items: {
           create: group.lines.map((line) => ({
             productId: line.productId,

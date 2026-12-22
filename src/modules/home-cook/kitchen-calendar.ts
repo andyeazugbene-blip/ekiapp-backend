@@ -5,6 +5,8 @@ import { localDay } from "./home-cook-eligibility";
 /** Dates, collection times and what is left on a day. No database here, so every rule can be tested alone. */
 export interface TimeWindow { from: string; to: string; maxOrders: number | null }
 
+/** "18:00", as a clock in the kitchen shows it. */
+export const clockAt = (moment: Date, timeZone: string): string => new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(moment);
 export const addDays = (day: string, count: number): string => {
   const date = new Date(`${day}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + count);

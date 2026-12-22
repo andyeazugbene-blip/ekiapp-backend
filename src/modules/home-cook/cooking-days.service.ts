@@ -8,14 +8,13 @@ import { membershipTrialService } from "../subscriptions/membership-trial.servic
 import { earlyAccessService, tellFollowersQuietly } from "../growth/early-access.service";
 import { requireKitchen } from "./home-cook-setup.service";
 import { asList, asObject, clockText, dayText, oneOf, optionalText, optionalWholeNumber, requiredText, type Input } from "./input";
-import { dateToDay, dayToDate, emptyUse, left, momentOf, parseWindows } from "./kitchen-calendar";
+import { addDays, clockAt, dateToDay, dayToDate, emptyUse, left, momentOf, parseWindows } from "./kitchen-calendar";
 import { readWindows } from "./kitchen-schedule-rows";
 import { loadSchedule, loadUse } from "./kitchen-use";
 
-const INCLUDE = { meals: { include: { meal: { include: { product: { select: { title: true, images: true } } } } } } } satisfies Prisma.CookingDayInclude;
+const INCLUDE = { meals: { include: { meal: { include: { product: { select: { title: true, images: true } } } } } }, points: { where: { status: { not: "CANCELLED" } }, select: { id: true, name: true, fromTime: true, toTime: true, status: true, orderBy: true }, orderBy: { fromTime: "asc" } } } satisfies Prisma.CookingDayInclude;
 type CookingDayRow = Prisma.CookingDayGetPayload<{ include: typeof INCLUDE }>;
 
-const clockAt = (moment: Date, timeZone: string): string => new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(moment);
 
 async function own(vendorId: string, id: string): Promise<CookingDayRow> {
   const row = await prisma.cookingDay.findFirst({ where: { id, vendorId }, include: INCLUDE });
@@ -52,6 +51,7 @@ async function views(vendorId: string, timeZone: string, rows: CookingDayRow[]) 
       windows: readWindows(row.windows),
       collection: row.collection,
       delivery: row.delivery,
+      points: row.points.map((point) => ({ id: point.id, name: point.name, from: point.fromTime, to: point.toTime, status: point.status })),
       meals: row.meals.map((entry) => ({
         mealId: entry.productId,
         title: entry.meal.product.title,
@@ -124,6 +124,12 @@ export const cookingDaysService = {
       const day = existing ? await tx.cookingDay.update({ where: { id: existing.id }, data }) : await tx.cookingDay.create({ data: { ...data, vendorId: vendor.id } });
       await tx.cookingDayMeal.deleteMany({ where: { cookingDayId: day.id } });
       await tx.cookingDayMeal.createMany({ data: meals.map((meal) => ({ ...meal, cookingDayId: day.id })) });
+      // Nobody has ordered when a day moves, so its collection points move with it.
+      const moved = existing ? Math.round((day.date.getTime() - existing.date.getTime()) / 86_400_000) : 0;
+      for (const point of moved === 0 ? [] : existing?.points ?? []) {
+        const orderBy = momentOf(addDays(localDay(point.orderBy, profile.timeZone), moved), clockAt(point.orderBy, profile.timeZone), profile.timeZone);
+        await tx.collectionPoint.update({ where: { id: point.id }, data: { orderBy } });
+      }
       return day;
     });
     if (existing?.status === "OPEN") await this.assertReady(vendor.id, saved.id);
@@ -135,8 +141,10 @@ export const cookingDaysService = {
     const schedule = await loadSchedule(prisma, vendorId);
     const missing: string[] = [];
     if (!day.meals.some((entry) => entry.meal.status === "LIVE")) missing.push("Add a meal that is live");
-    if (readWindows(day.windows).length === 0) missing.push("Add a collection or delivery time");
-    if (!day.collection && !day.delivery) missing.push("Choose collection or delivery");
+    // A day can be handed over only at collection points, away from the kitchen.
+    const elsewhere = day.points.some((point) => point.status === "OPEN");
+    if (readWindows(day.windows).length === 0 && !elsewhere) missing.push("Add a collection or delivery time");
+    if (!day.collection && !day.delivery && !elsewhere) missing.push("Choose collection, delivery or a group collection point");
     if (day.collection && !schedule?.row.collectionOn) missing.push("Set up collection");
     if (day.delivery && !schedule?.row.deliveryOn) missing.push("Set up delivery");
     if (day.orderBy <= new Date()) missing.push("Choose an order deadline that hasn't passed");

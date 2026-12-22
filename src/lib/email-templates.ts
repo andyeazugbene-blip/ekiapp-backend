@@ -201,7 +201,7 @@ export const emailTemplates = {
     /** Web orders only: one line inviting to the app, with the seller's welcome offer when on. */
     appInvite?: { offer: string | null; url: string };
     /** Home Cook: when and where the food changes hands. */
-    handover?: { label: string; when: string; address: string | null; note: string | null } | null;
+    handover?: { label: string; when: string; address: string | null; place?: string | null; group?: string | null; note: string | null } | null;
     /** The food is for someone else: the page the payer sends them. It has no prices. */
     gift?: { recipientName: string; url: string } | null;
   }): { subject: string; html: string } {
@@ -221,6 +221,8 @@ export const emailTemplates = {
         </div>
         ${handover ? `<div style="border: 1px solid #e5e7eb; border-radius: 12px; padding: 20px; margin: 16px 0;">
           <p style="color: #111827; font-weight: 700; margin: 0 0 6px;">${escapeHtml(handover.label)}: ${escapeHtml(handover.when)}</p>
+          ${handover.group ? `<p style="color: #374151; margin: 0 0 6px;">Part of ${escapeHtml(handover.group)}</p>` : ""}
+          ${handover.place ? `<p style="color: #374151; font-weight: 600; margin: 0 0 6px;">${escapeHtml(handover.place)}</p>` : ""}
           ${handover.address ? `<p style="color: #374151; margin: 0 0 6px;">${escapeHtml(handover.address)}</p>` : ""}
           ${handover.note ? `<p style="color: #374151; margin: 0; white-space: pre-wrap;">${escapeHtml(handover.note)}</p>` : ""}
         </div>` : ""}

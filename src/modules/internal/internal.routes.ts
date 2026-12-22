@@ -3,6 +3,7 @@ import { handoverService } from "../home-cook/handover.service";
 import { kitchenChangesService } from "../home-cook/kitchen-changes.service";
 import { bookingsService } from "../home-cook/bookings.service";
 import { decideCookingDays } from "../home-cook/cooking-day-minimum";
+import { groupOrdersService } from "../home-cook/group-orders.service";
 import { experiencesService } from "../home-cook/experiences.service";
 import { membershipTrialService } from "../subscriptions/membership-trial.service";
 import { demandService } from "../home-cook/demand.service";
@@ -433,6 +434,7 @@ const jobs: [string, string, () => Promise<Record<string, unknown>>][] = [
   ["demand-search-cleanup", "Searches: delete anything older than 90 days", () => demandSearches.cleanUp()],
   ["loyalty-stamps", "Loyalty: stamps for finished orders, take back refunded ones", () => loyaltyService.sweep()],
   ["app-welcome-reminders", "App invite: the one day-7 reminder, only with the store's email permission", () => sendAppWelcomeReminders()],
+  ["home-cook-old-groups", "Home Cook: clear names and addresses from old group orders", () => groupOrdersService.forget()],
   ["home-cook-handover", "Home Cook: pay handed-over orders", () => handoverService.settle()],
   ["escrow-sweep", "escrow timeout/auto-release sweep", runEscrowSweep],
   ["escrow-balance-check", "escrow balance check", runEscrowBalanceCheck],

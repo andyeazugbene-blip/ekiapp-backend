@@ -1,7 +1,8 @@
 import type { PublicMenu } from "../home-cook/meal-basket.service";
-import { menuMoney, renderMealBasketScript, TERMS_LINKS, type MenuMeal } from "./menu-widgets";
+import { longDay, menuMoney, renderMealBasketScript, TERMS_LINKS, type MenuMeal } from "./menu-widgets";
 import { esc, renderAlertWidget } from "./page-widgets";
 import type { DishKit } from "../home-cook/kits.service";
+import type { MealLock } from "./group-pages";
 import { waitlistWording } from "../home-cook/demand.service";
 import { scriptJson } from "./public-seo";
 import type { PublicStore } from "./public-stores.types";
@@ -22,14 +23,15 @@ function groupHint(group: Choice): string {
 }
 
 /** Everything the page's script needs to offer real dates, times and prices for this meal. */
-function orderData(menu: PublicMenu, meal: MenuMeal) {
+function orderData(menu: PublicMenu, meal: MenuMeal, lock: MealLock | null) {
   const regular = meal.readyMade ? menu.readyDates.filter((entry) => !meal.useBy || entry.date <= meal.useBy) : meal.madeToOrder ? menu.orderDates : [];
   const days = menu.cookingDays.flatMap((day) => {
     const entry = day.meals.find((other) => other.mealId === meal.id);
     if (!entry || entry.portionsLeft === 0) return [];
-    return [{ cookingDayId: day.id, name: day.name, date: day.date, orderBy: day.orderBy, left: entry.portionsLeft, minimum: day.minPortions && day.portionsOrdered < day.minPortions ? { needed: day.minPortions, ordered: day.portionsOrdered } : null, windows: day.windows, collection: day.collection, delivery: day.delivery }];
+    return [{ cookingDayId: day.id, name: day.name, date: day.date, orderBy: day.orderBy, left: entry.portionsLeft, minimum: day.minPortions && day.portionsOrdered < day.minPortions ? { needed: day.minPortions, ordered: day.portionsOrdered } : null, windows: day.windows, collection: day.collection, delivery: day.delivery, points: day.points }];
   });
-  const plain = regular.map((entry) => ({ cookingDayId: null, name: days.length === 0 ? null : meal.readyMade ? "Ready to go" : "Cooked for you", date: entry.date, orderBy: null, left: null, minimum: null, windows: entry.windows, collection: menu.collection !== null, delivery: menu.delivery !== null }));
+  const plain = regular.map((entry) => ({ cookingDayId: null, name: days.length === 0 ? null : meal.readyMade ? "Ready to go" : "Cooked for you", date: entry.date, orderBy: null, left: null, minimum: null, windows: entry.windows, collection: menu.collection !== null, delivery: menu.delivery !== null, points: [] as typeof menu.cookingDays[number]["points"] }));
+  const dates = [...days, ...plain].sort((a, b) => a.date.localeCompare(b.date));
   return {
     id: meal.id,
     title: meal.title,
@@ -41,7 +43,13 @@ function orderData(menu: PublicMenu, meal: MenuMeal) {
     postcodeWord: menu.kitchen.words.postcode,
     area: menu.collection?.area ?? null,
     areas: menu.delivery?.areas ?? [],
-    dates: [...days, ...plain].sort((a, b) => a.date.localeCompare(b.date)),
+    // Joining a group, or opened from a collection point: one day, one time and one place.
+    dates: !lock ? dates : dates.filter((entry) => lock.open && entry.cookingDayId === lock.cookingDayId && entry.date === lock.date).map((entry) => ({
+      ...entry, windows: entry.windows.filter((window) => window.from === lock.from),
+      collection: entry.collection && !lock.pointId && lock.fulfilment === "COLLECTION", delivery: entry.delivery && !lock.pointId && lock.fulfilment === "LOCAL_DELIVERY",
+      points: entry.points.filter((point) => point.id === lock.pointId),
+    })).filter((entry) => entry.points.length > 0 || (entry.windows.length > 0 && (entry.collection || entry.delivery))),
+    group: lock?.group ?? null, groupName: lock?.groupName ?? null, groupDelivery: lock?.deliveryText ?? null, back: lock?.back ?? null,
   };
 }
 
@@ -70,11 +78,12 @@ function renderKitOffer(store: PublicStore, menu: PublicMenu, kit: DishKit): str
 }
 
 /** B03: size, choices, date, time and how to get it, then one button. */
-export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuMeal, appPrompts = false, kit: DishKit | null = null): string {
+export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuMeal, appPrompts = false, kit: DishKit | null = null, lock: MealLock | null = null): string {
+  const data = orderData(menu, meal, lock);
   const locale = menu.kitchen.dateLocale;
   const price = (cents: number) => esc(menuMoney(cents, menu.currency, locale));
   const storeHref = `/store/${encodeURIComponent(store.storeSlug)}`;
-  const closed = menu.paused || meal.soldOut;
+  const closed = menu.paused || meal.soldOut || (lock !== null && data.dates.length === 0);
   const firstSize = meal.sizes.find((size) => size.available);
   const sizes = meal.sizes.length < 2 ? "" : `<fieldset><legend>Choose your size</legend>
           ${meal.sizes.map((size) => `<label class="pick"><input type="radio" name="size" value="${esc(size.id)}"${size.available ? "" : " disabled"}${size === firstSize ? " checked" : ""} /><span class="pick-text">${esc(size.label)}${size.available ? "" : "<small>Sold out</small>"}</span><b>${price(size.priceInCents)}</b></label>`).join("")}
@@ -84,7 +93,8 @@ export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuM
         </fieldset>`).join("");
 
   return `<div class="meal-page">
-      <a class="meal-back" href="${storeHref}#meals">← ${esc(store.storeName)}</a>
+      <a class="meal-back" href="${lock ? esc(lock.back) : `${storeHref}#meals`}">← ${esc(lock ? lock.backLabel : store.storeName)}</a>
+      ${lock ? `<p class="menu-note"><strong>${esc(lock.heading)}</strong><br />${esc(longDay(lock.date, locale))}, ${esc(lock.from)} to ${esc(lock.to)}. You choose and pay for your own food.</p>` : ""}
       ${meal.images[0] ? `<img class="meal-hero" src="${esc(meal.images[0])}" alt="${esc(meal.title)}" />` : ""}
       <h1>${esc(meal.title)}</h1>
       <p class="meal-lead"><strong>${meal.sizes.length > 1 ? "From " : ""}${price(meal.fromPriceInCents)}</strong></p>
@@ -95,19 +105,19 @@ export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuM
       </div>
       ${meal.ingredients ? `<details><summary>Ingredients</summary><p>${esc(meal.ingredients)}</p></details>` : ""}
       ${meal.storage ? `<p class="hint">${STORAGE_WORDS[meal.storage]}.${meal.useBy ? ` Use by ${esc(new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${meal.useBy}T00:00:00Z`)))}.` : ""}</p>` : ""}
-      ${closed ? `<p class="menu-note is-closed">${menu.paused ? "This kitchen isn't taking new orders right now." : "This meal is sold out."}</p>
-      ${menu.paused || store.isTest ? "" : renderAlertWidget({ slug: store.storeSlug, kind: "WAITLIST", id: meal.id, heading: "Tell me when it's back", wording: waitlistWording(store.storeName, meal.title), button: "Email me once", done: "You're on the list." })}
+      ${closed ? `<p class="menu-note is-closed">${menu.paused ? "This kitchen isn't taking new orders right now." : meal.soldOut ? "This meal is sold out." : lock?.open ? "This meal isn't available for this day." : "This group order has closed."}</p>
+      ${menu.paused || store.isTest || !meal.soldOut ? "" : renderAlertWidget({ slug: store.storeSlug, kind: "WAITLIST", id: meal.id, heading: "Tell me when it's back", wording: waitlistWording(store.storeName, meal.title), button: "Email me once", done: "You're on the list." })}
       ${appPrompts && !store.isTest ? `<p class="hint">App followers hear first when ${esc(store.storeName)} opens the next cooking day. <a href="/get-app">Follow in the app</a></p>` : ""}
       <p><a class="meal-back" href="${storeHref}#meals">See the rest of the menu →</a></p>` : `<form id="meal-form" novalidate>
         ${sizes}${groups}
         <fieldset><legend>When do you want it?</legend><div id="meal-dates"></div></fieldset>
-        <fieldset id="meal-times-box" hidden><legend>What time?</legend><div class="slots" id="meal-times"></div></fieldset>
         <fieldset id="meal-ways-box" hidden><legend>How will you get it?</legend><div id="meal-ways"></div>
           <div id="meal-delivery" hidden>
             <div class="check-row"><label>Your ${esc(menu.kitchen.words.postcode.replace(/^P/, "p"))}<input type="text" id="meal-postcode" autocomplete="postal-code" maxlength="12" /></label><button type="button" id="meal-check">Check delivery</button></div>
             <p class="say" id="meal-delivery-say" role="status"></p>
           </div>
         </fieldset>
+        <fieldset id="meal-times-box" hidden><legend>What time?</legend><div class="slots" id="meal-times"></div></fieldset>
         <fieldset><legend>Notes for the cook</legend><p class="hint">Optional. Allergies? Check the list above first.</p>
           <textarea id="meal-note" maxlength="300" placeholder="Less spicy, please" aria-label="Notes for the cook"></textarea></fieldset>
         <fieldset><legend>How many?</legend><div class="count"><button type="button" id="meal-less" aria-label="One less">−</button><span id="meal-count" aria-live="polite">1</span><button type="button" id="meal-more" aria-label="One more">+</button></div></fieldset>
@@ -118,10 +128,10 @@ export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuM
     ${closed ? "" : `<div class="meal-bar"><div class="meal-bar-inner">
       <p class="say" id="meal-say" role="alert"></p>
       <button type="submit" form="meal-form" id="meal-add">Add to order</button>
-      <div id="meal-added" hidden><a class="big" href="${storeHref}/cart">View your order</a><a class="plain" href="${storeHref}#meals">Add something else</a></div>
+      <div id="meal-added" hidden><a class="big" href="${storeHref}/cart">View your order</a><a class="plain" href="${lock ? esc(lock.back) : `${storeHref}#meals`}">Add something else</a></div>
     </div></div>
     ${renderMealBasketScript(store, menu)}
-    <script>${mealPageScript(store, orderData(menu, meal))}</script>`}`;
+    <script>${mealPageScript(store, data)}</script>`}`;
 }
 
 function mealPageScript(store: PublicStore, data: ReturnType<typeof orderData>): string {
@@ -176,16 +186,25 @@ function mealPageScript(store: PublicStore, data: ReturnType<typeof orderData>):
           }).join('') + (meal.dates.length > shown.length ? '<button type="button" class="link-btn" id="meal-more-dates">Show more dates</button>' : '');
         }
         function drawRest(){
-          byId('meal-times-box').hidden = !chosen; byId('meal-ways-box').hidden = !chosen;
-          if(!chosen) return;
-          if(!chosen.windows.some(function(entry){ return entry.from === from; })) from = chosen.windows.length === 1 ? chosen.windows[0].from : null;
-          byId('meal-times').innerHTML = chosen.windows.map(function(entry){ return pick('time', entry.from, entry.from === from, entry.from + ' to ' + entry.to, ''); }).join('');
+          byId('meal-ways-box').hidden = !chosen;
+          if(!chosen){ byId('meal-times-box').hidden = true; return; }
           var ways = [];
           if(chosen.collection) ways.push(['COLLECTION', meals.data.collection, (meal.area ? meal.area + '. ' : '') + 'You get the full address after you pay.']);
-          if(chosen.delivery) ways.push(['LOCAL_DELIVERY', 'Local delivery', meal.areas.map(function(area){ return area.name + ' ' + (area.feeInCents ? meals.money(area.feeInCents) : 'free'); }).join(', ')]);
+          chosen.points.forEach(function(point){ ways.push(['POINT:' + point.id, 'Collect at ' + point.name, [point.area, point.from + ' to ' + point.to, point.feeInCents ? meals.money(point.feeInCents) + ' for each order' : 'No fee', 'Order by ' + deadline(point.orderBy), point.minOrders && point.orders < point.minOrders ? 'Goes ahead if ' + point.minOrders + ' people order (' + point.orders + ' so far), or full refund' : null, point.left !== null && point.left <= 10 ? point.left + ' places left' : null].filter(Boolean).join(' · ')]); });
+          if(chosen.delivery) ways.push(['LOCAL_DELIVERY', meal.group ? 'Delivered to ' + meal.groupName + "'s address" : 'Local delivery', meal.group ? meal.groupDelivery : meal.areas.map(function(area){ return area.name + ' ' + (area.feeInCents ? meals.money(area.feeInCents) : 'free'); }).join(', ')]);
           if(!ways.some(function(entry){ return entry[0] === way; })) way = ways.length === 1 ? ways[0][0] : null;
           byId('meal-ways').innerHTML = ways.map(function(entry){ return pick('way', entry[0], entry[0] === way, entry[1], entry[2]); }).join('');
-          byId('meal-delivery').hidden = way !== 'LOCAL_DELIVERY';
+          drawTimes();
+        }
+        function point(){ return chosen && way && way.indexOf('POINT:') === 0 ? chosen.points.find(function(entry){ return 'POINT:' + entry.id === way; }) : null; }
+        // A collection point has its own time; everything else uses the kitchen's.
+        function times(){ var at = point(); return at ? [{ from:at.from, to:at.to }] : chosen.windows; }
+        function drawTimes(){
+          var open = times();
+          if(!open.some(function(entry){ return entry.from === from; })) from = open.length === 1 ? open[0].from : null;
+          byId('meal-times-box').hidden = open.length === 0;
+          byId('meal-times').innerHTML = open.map(function(entry){ return pick('time', entry.from, entry.from === from, entry.from + ' to ' + entry.to, ''); }).join('');
+          byId('meal-delivery').hidden = way !== 'LOCAL_DELIVERY' || Boolean(meal.group);
         }
         function problem(){
           for(var i = 0; i < meal.groups.length; i++){
@@ -193,13 +212,13 @@ function mealPageScript(store: PublicStore, data: ReturnType<typeof orderData>):
             if(count < group.min) return { text: group.min === 1 ? 'Choose your ' + group.name.toLowerCase() + '.' : group.name + ': choose at least ' + group.min + '.', at: form.querySelector('[data-group="' + group.id + '"]') };
           }
           if(!chosen) return { text:'Choose a date.', at:byId('meal-dates') };
-          if(!from) return { text:'Choose a time.', at:byId('meal-times-box') };
           if(!way) return { text:'Choose how you will get your food.', at:byId('meal-ways-box') };
+          if(!from) return { text:'Choose a time.', at:byId('meal-times-box') };
           if(meal.stock !== null && quantity > meal.stock) return { text:'Only ' + meal.stock + ' left.', at:byId('meal-count') };
           return null;
         }
         function line(){
-          return { mealId:meal.id, title:meal.title, sizeId:size().id, optionIds:picked().map(function(option){ return option.id; }), quantity:quantity, note:byId('meal-note').value.trim() || null, cookingDayId:chosen.cookingDayId, date:chosen.date, from:from, to:chosen.windows.find(function(entry){ return entry.from === from; }).to, fulfilment:way };
+          return { mealId:meal.id, title:meal.title, sizeId:size().id, optionIds:picked().map(function(option){ return option.id; }), quantity:quantity, note:byId('meal-note').value.trim() || null, cookingDayId:chosen.cookingDayId, date:chosen.date, from:from, to:times().find(function(entry){ return entry.from === from; }).to, fulfilment:point() ? 'COLLECTION' : way, pointId:point() ? point().id : null, pointName:point() ? point().name : null, group:meal.group, groupName:meal.groupName };
         }
         function stop(found){ say(found.text); if(found.at) found.at.scrollIntoView({ block:'center', behavior:'smooth' }); }
 
@@ -207,7 +226,7 @@ function mealPageScript(store: PublicStore, data: ReturnType<typeof orderData>):
           var input = event.target;
           if(input.name === 'date'){ chosen = (showAll ? meal.dates : meal.dates.slice(0, FIRST))[Number(input.value)]; drawRest(); }
           if(input.name === 'time') from = input.value;
-          if(input.name === 'way'){ way = input.value; byId('meal-delivery').hidden = way !== 'LOCAL_DELIVERY'; }
+          if(input.name === 'way'){ way = input.value; drawTimes(); }
           // "One, if you want" works like a choice you can also take back.
           if(input.type === 'checkbox' && input.checked){
             var group = meal.groups.find(function(entry){ return 'group-' + entry.id === input.name; });
@@ -228,7 +247,7 @@ function mealPageScript(store: PublicStore, data: ReturnType<typeof orderData>):
           if(found){ box.textContent = found.text; return; }
           try { localStorage.setItem('eki_postcode', postcode); } catch (_error) {}
           box.classList.remove('is-error'); box.textContent = 'Checking...';
-          var wanted = line(); delete wanted.title; delete wanted.to;
+          var wanted = line(); delete wanted.title; delete wanted.to; delete wanted.pointName; delete wanted.groupName;
           fetch('/api/public/stores/' + encodeURIComponent(slug) + '/menu/quote', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ meals:[wanted], postcode:postcode }) })
             .then(function(response){ return response.json().then(function(answer){
               if(!response.ok) throw new Error(answer.message);

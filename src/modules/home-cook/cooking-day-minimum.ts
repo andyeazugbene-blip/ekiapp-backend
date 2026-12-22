@@ -1,6 +1,7 @@
 import { logger } from "../../lib/logger";
 import { prisma } from "../../lib/prisma";
 import { tellBuyer, tellCook } from "./buyer-messages";
+import { decideCollectionPoints } from "./collection-points.service";
 import { kitchenChangesService } from "./kitchen-changes.service";
 import { RELEASED } from "./kitchen-use";
 import { AWAITING_HANDOVER } from "./meal-handover";
@@ -21,6 +22,8 @@ async function paidPortions(cookingDayId: string): Promise<number> {
  * the first to claim the day decides it, so it happens once.
  */
 export async function decideCookingDays(where: { vendorId?: string } = {}, now = new Date()): Promise<{ wentAhead: number; cancelled: number }> {
+  // Points close first, so a day counts only the orders that are really still on.
+  await decideCollectionPoints(where, now);
   const due = await prisma.cookingDay.findMany({
     where: { ...where, status: "OPEN", minPortions: { not: null }, decidedAt: null, orderBy: { lte: now } },
     include: { vendor: { select: { id: true, userId: true, storeName: true } } },

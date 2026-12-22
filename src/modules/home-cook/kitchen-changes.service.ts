@@ -21,6 +21,7 @@ export const CHANGE_REASONS = ["UNWELL", "EQUIPMENT", "INGREDIENTS", "EMERGENCY"
 const ORDER_SELECT = {
   id: true, orderNumber: true, status: true, totalAmount: true, currency: true, fulfilment: true, fulfilOn: true, fulfilFrom: true, fulfilTo: true, checkoutId: true,
   buyer: { select: { name: true } },
+  collectionPoint: { select: { name: true } },
   items: { select: { productTitle: true, quantity: true } },
   kitchenChanges: { where: { outcome: "WAITING" as const }, select: { id: true } },
 } satisfies Prisma.OrderSelect;
@@ -117,12 +118,14 @@ export async function openChangeFor(order: Pick<Order, "id" | "vendorId" | "fulf
 
 export const kitchenChangesService = {
   /** K05, first half: who this touches and what goes back. Nothing changes here. */
-  async preview(userId: string, query: { date?: unknown; orderId?: unknown }) {
+  async preview(userId: string, query: { date?: unknown; orderId?: unknown; orderIds?: unknown }) {
     const { vendor } = await requireKitchen(userId);
-    const orderIds = typeof query.orderId === "string" && query.orderId ? [query.orderId] : [];
+    // One order, or the orders of a whole group delivery.
+    const asked = typeof query.orderIds === "string" ? query.orderIds : typeof query.orderId === "string" ? query.orderId : "";
+    const orderIds = asList(asked.split(",").filter(Boolean), "Orders", 500).map((id) => requiredText(id, "Order", 60));
     const date = orderIds.length > 0 ? "" : dayText(query.date, "Date");
     const { orders, manual, finished } = await affected(vendor.id, date, orderIds);
-    if (orderIds.length > 0 && orders.length === 0) throw new AppError("This order can't be changed any more.", 409, undefined, "ORDER_ENDED");
+    if (orderIds.length > 0 && orders.length === 0) throw new AppError(orderIds.length === 1 ? "This order can't be changed any more." : "There are no orders left to change.", 409, undefined, "ORDER_ENDED");
     const day = date || dateToDay(orders[0].fulfilOn!);
     const paid = orders.filter((order) => order.status !== "PENDING");
     return {
@@ -188,7 +191,7 @@ export const kitchenChangesService = {
       const until = new Intl.DateTimeFormat("en-GB", { weekday: "long", hour: "2-digit", minute: "2-digit", timeZone: profile.timeZone }).format(move.answerBy);
       await Promise.all(orders.filter((order) => order.status !== "PENDING").map((order) => tellBuyer(order.id, {
         title: `${vendor.storeName} needs to change your date`, button: "Choose what to do",
-        body: `The cook can't make your order for ${from}.\n\nNew date offered: ${to}.${words}\n\nSay yes, or get all your money back. If you don't answer by ${until}, we refund you automatically.`,
+        body: `The cook can't make your order for ${from}.\n\nNew date offered: ${to}.${order.collectionPoint ? ` The place stays the same: ${order.collectionPoint.name}.` : ""}${words}\n\nSay yes, or get all your money back. If you don't answer by ${until}, we refund you automatically.`,
       })));
     }
     await this.runRefunds(change.id, userId);
@@ -207,6 +210,8 @@ export const kitchenChangesService = {
         title: "Your order was cancelled", status: "CANCELLED", dedupeKey: `kitchen-change-told:${row.id}`,
         body: row.change.reason === "NOT_ENOUGH_ORDERS"
           ? `Not enough orders came in for ${from}, so this cooking day won't go ahead. We're sending all your money back to the card you paid with. Banks usually take 5 to 10 days to show it.`
+          : row.change.reason === "NOT_ENOUGH_AT_POINT"
+          ? `${row.change.message ?? "Not enough orders came in for your collection point."} We're sending all your money back to the card you paid with. Banks usually take 5 to 10 days to show it.`
           : `The cook can't make your order for ${from}. We're sending all your money back to the card you paid with. Banks usually take 5 to 10 days to show it.${row.change.message ? `\n\nFrom the cook: ${row.change.message}` : ""}`,
       });
     }

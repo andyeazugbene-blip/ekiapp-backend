@@ -62,6 +62,7 @@ function renderOrder(order: GiftOrderView, from: string): string {
   return `${warnings}<section class="oa">
       <h2>${esc(order.status)}</h2>
       ${handover ? `<p>${esc(handover.label)}: <strong>${esc(handover.when)}</strong></p>` : ""}
+      ${handover?.place && order.address ? `<p><strong>${esc(handover.place)}</strong></p>` : ""}
       ${order.address ? `<p>${esc(order.address)}</p>` : ""}
       ${handover?.note && !order.done ? `<p>${esc(handover.note)}</p>` : ""}
       ${handover?.code ? `<p style="margin-bottom:0">Your ${handover.kind === "COLLECTION" ? "collection" : "delivery"} code</p><strong class="oa-code">${esc(handover.code)}</strong><p>Show this when you get your food, not before.</p>` : ""}

@@ -30,6 +30,7 @@ import {
   votePublicPoll,
 } from "./public-stores.controller";
 import { postGiftArrived } from "./gift-page";
+import { postCloseGroup, postStartGroup } from "./group-pages";
 import { postPay } from "./pay-page";
 import { getTicketCalendar, postBookingAction, postBookingCode, postBookingRequest, postSessionCheckout, postTicketAction } from "./booking-pages";
 
@@ -37,6 +38,7 @@ import { getTicketCalendar, postBookingAction, postBookingCode, postBookingReque
 export const privateLinksRouter = Router();
 privateLinksRouter.post("/orders/:token/actions", paymentsRateLimiter, asyncHandler(postOrderAction));
 privateLinksRouter.post("/gifts/:token/arrived", paymentsRateLimiter, asyncHandler(postGiftArrived));
+privateLinksRouter.post("/groups/:token/close", paymentsRateLimiter, asyncHandler(postCloseGroup));
 privateLinksRouter.post("/orders/:token/review", paymentsRateLimiter, asyncHandler(postWebReview));
 privateLinksRouter.post("/pay/:token", paymentsRateLimiter, optionalAuthenticate, asyncHandler(postPay));
 privateLinksRouter.post("/bookings/:token/:action", paymentsRateLimiter, asyncHandler(postBookingAction));
@@ -64,6 +66,7 @@ publicStoresRouter.post("/:slug/new-buyer/quote", appPassRateLimiter, optionalAu
 publicStoresRouter.get("/:slug/polls/:pollId", optionalAuthenticate, asyncHandler(getPublicPoll));
 publicStoresRouter.post("/:slug/polls/:pollId/vote", pollVoteRateLimiter, optionalAuthenticate, asyncHandler(votePublicPoll));
 publicStoresRouter.post("/:slug/bookings", emailCodeRateLimiter, asyncHandler(postBookingRequest));
+publicStoresRouter.post("/:slug/groups", paymentsRateLimiter, asyncHandler(postStartGroup));
 publicStoresRouter.get("/:slug", asyncHandler(getPublicStore));
 publicStoresRouter.get("/:slug/products", asyncHandler(listPublicStoreProducts));
 publicStoresRouter.get("/:slug/promo/:code", asyncHandler(getPublicStorePromo));

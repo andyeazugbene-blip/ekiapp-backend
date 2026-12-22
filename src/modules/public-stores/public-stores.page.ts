@@ -16,6 +16,7 @@ import type { OpenDateChange } from "../home-cook/kitchen-changes.service";
 import { ORDER_ACTION_STYLES, renderOrderActions } from "./order-actions";
 import { APP_INVITE_STYLES, renderConfirmationInvite, renderTrackInvite } from "./app-invite";
 import { GIFT_JS, payerGiftSection, renderGiftFields } from "./gift-page";
+import { mealLock, type MealLock } from "./group-pages";
 import { renderReviewSection } from "./review-widget";
 import { APP_PASS_JS, loadWebStoreFeatures, renderMadeWithEki, renderAppBar, renderFollow, renderNewBuyerBanner, renderNewBuyerCard, renderSellerPermission, WIDGET_STYLES, type WebStoreFeatures } from "./page-widgets";
 import { NO_INDEX, productHead, publicOrigin, scriptJson, storeHead } from "./public-seo";
@@ -992,14 +993,14 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
 }
 
 /** One meal, with its choices, dates and allergens. */
-function renderMealPage(store: PublicStore, menu: PublicMenu, meal: MenuMeal, features: WebStoreFeatures, kit: DishKit | null): string {
+function renderMealPage(store: PublicStore, menu: PublicMenu, meal: MenuMeal, features: WebStoreFeatures, kit: DishKit | null, lock: MealLock | null): string {
   const shared = { ...meal, priceInCents: meal.fromPriceInCents, currency: menu.currency, category: null, stock: meal.soldOut || menu.paused ? 0 : 1 };
   return `${baseStyles(`${meal.title} | ${store.storeName}`, meal.description || meal.title, productHead(store, shared, `${publicOrigin()}${mealPath(store.storeSlug, meal.id)}`) + WIDGET_STYLES + MENU_STYLES)}
   <div class="shell">
     ${renderAppBar(store, features)}
     ${renderTopbar(`<a class="top-btn" id="meal-cart-button" href="/store/${encodeURIComponent(store.storeSlug)}/cart">View Cart</a>`)}
     <div class="container">${renderNewBuyerBanner(features)}</div>
-    ${renderMealBody(store, menu, meal, features.appPrompts, kit)}
+    ${renderMealBody(store, menu, meal, features.appPrompts, kit, lock)}
   </div>
 </body>
 </html>`;
@@ -1721,7 +1722,7 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
           <div id="checkout-items"></div>
           <div class="summary-line" id="summary-discount-row" style="display:none"><span id="summary-discount-label">Coupon</span><span id="summary-discount">-</span></div>
           <div class="summary-line"><span>Subtotal</span><span id="summary-subtotal">—</span></div>
-          <div class="summary-line"><span>Delivery</span><span id="summary-delivery">—</span></div>
+          <div class="summary-line"><span id="summary-delivery-label">Delivery</span><span id="summary-delivery">—</span></div>
           <div class="summary-total"><span>Total</span><span id="summary-total">—</span></div>
         </aside>
       </div>
@@ -1824,7 +1825,9 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
         catch (_error) { return (amount / 100).toFixed(2) + ' ' + String(currency || 'EUR').toUpperCase(); }
       }
       function mealLines(){ return meals ? meals.lines() : []; }
-      function delivers(){ return mealLines().some(function(line){ return line.fulfilment === 'LOCAL_DELIVERY'; }); }
+      function delivers(){ return mealLines().some(function(line){ return line.fulfilment === 'LOCAL_DELIVERY' && !line.group; }); }
+      /** A shared address or a collection point can have a fee, though this buyer types no address. */
+      function placeFees(){ return mealLines().some(function(line){ return line.pointId || line.group; }); }
       function show(text){
         var box = document.getElementById('checkout-say');
         box.textContent = text || '';
@@ -1864,7 +1867,8 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
           if(itemsWrap) itemsWrap.innerHTML = '';
           showDiscount(welcome ? welcome.label : newBuyer ? newBuyer.label : '', mealOff, meals.money);
           document.getElementById('summary-subtotal').textContent = meals.money(mealTotal);
-          document.getElementById('summary-delivery').textContent = !delivers() ? 'Free, you collect' : quote ? (mealDelivery ? meals.money(mealDelivery) : 'Free') : 'Add your address';
+          document.getElementById('summary-delivery').textContent = quote && mealDelivery ? meals.money(mealDelivery) : delivers() ? (quote ? 'Free' : 'Add your address') : placeFees() && !quote ? 'Checking...' : mealLines().every(function(line){ return line.fulfilment === 'COLLECTION'; }) ? 'Free, you collect' : 'Free';
+          document.getElementById('summary-delivery-label').textContent = quote && mealDelivery && quote.groups.every(function(group){ return group.fulfilment === 'COLLECTION'; }) ? 'Collection point fee' : 'Delivery';
           document.getElementById('summary-total').textContent = meals.money(mealTotal - mealOff + mealDelivery);
           setPayLabel(quote ? 'Pay ' + meals.money(mealTotal - mealOff + mealDelivery) : 'Pay Securely');
           return;
@@ -2081,6 +2085,8 @@ function renderHandover(order: PublicStoreTrackedOrder): string {
   if (!handover) return "";
   return `<div style="max-width:420px;margin:14px auto 0;padding:16px;border-radius:12px;background:#e4f2e8;color:#134f3b;text-align:left;font-size:14px;line-height:1.5">
         <strong style="display:block;font-size:15px">${escape(handover.label)}: ${escape(handover.when)}</strong>
+        ${handover.group ? `<span style="display:block">Part of ${escape(handover.group)}</span>` : ""}
+        ${handover.place ? `<span style="display:block;font-weight:700">${escape(handover.place)}</span>` : ""}
         ${handover.address ? `<span style="display:block">${escape(handover.address)}</span>` : ""}
         ${handover.note ? `<span style="display:block">${escape(handover.note)}</span>` : ""}
       </div>`;
@@ -2212,7 +2218,7 @@ function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder, end
             <h3>Items</h3>
             ${summaryItems}
             <div class="summary-line"><span>Subtotal</span><span>${escape(formatMoney(order.subtotal, order.currency))}</span></div>
-            <div class="summary-line"><span>Delivery</span><span>${order.handover?.kind === "COLLECTION" ? "You collect" : order.delivery === 0 ? "Free" : escape(formatMoney(order.delivery, order.currency))}</span></div>
+            <div class="summary-line"><span>${order.handover?.kind === "COLLECTION" && order.delivery > 0 ? "Collection point fee" : "Delivery"}</span><span>${order.handover?.kind === "COLLECTION" && order.delivery === 0 ? "You collect" : order.delivery === 0 ? "Free" : escape(formatMoney(order.delivery, order.currency))}</span></div>
             <div class="summary-line total"><span>Total</span><span>${escape(formatMoney(order.total, order.currency))}</span></div>
           </div>
 
@@ -2336,7 +2342,9 @@ export async function getPublicStoreMealPage(request: Request, response: Respons
       return;
     }
     const [features, kit] = await Promise.all([loadWebStoreFeatures(store), kitForDish(store.vendorId, meal.id).catch(() => null)]);
-    const page = renderMealPage(store, menu, meal, features, kit);
+    const lock = await mealLock(request, store, menu);
+    if (lock) response.setHeader("Cache-Control", "private, no-store");
+    const page = renderMealPage(store, menu, meal, features, kit, lock);
     response.status(200).send(page.replace("</body>", renderRatesInit(rates, menu.currency) + (await renderMadeWithEki(store)) + "</body>"));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode ?? 500;

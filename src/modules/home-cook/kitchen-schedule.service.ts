@@ -112,7 +112,7 @@ export const kitchenScheduleService = {
       loadSchedule(prisma, vendor.id),
       loadDateRules(prisma, vendor.id, from, to),
       loadUse(prisma, vendor.id, from, to),
-      prisma.cookingDay.findMany({ where: { vendorId: vendor.id, date: { gte: dayToDate(from), lte: dayToDate(to) } }, select: { id: true, date: true, name: true, status: true }, orderBy: { date: "asc" } }),
+      prisma.cookingDay.findMany({ where: { vendorId: vendor.id, date: { gte: dayToDate(from), lte: dayToDate(to) } }, select: { id: true, date: true, name: true, status: true, points: { where: { status: { not: "CANCELLED" } }, select: { name: true, fromTime: true, toTime: true }, orderBy: { fromTime: "asc" } } }, orderBy: { date: "asc" } }),
       prisma.order.groupBy({ by: ["fulfilOn"], where: { vendorId: vendor.id, fulfilOn: { gte: dayToDate(from), lte: dayToDate(to) }, status: { notIn: ["PENDING", "FAILED", "CANCELLED", "REFUNDED"] } }, _count: { _all: true } }),
     ]);
     const paid = new Map(orders.map((row) => [row.fulfilOn ? dateToDay(row.fulfilOn) : "", row._count._all]));
@@ -126,7 +126,7 @@ export const kitchenScheduleService = {
         limit: dayLimit(schedule?.input ?? null, rule),
         portions: use.get(date)?.portions ?? 0,
         orders: paid.get(date) ?? 0,
-        cookingDays: days.filter((day) => dateToDay(day.date) === date).map((day) => ({ id: day.id, name: day.name, status: day.status })),
+        cookingDays: days.filter((day) => dateToDay(day.date) === date).map((day) => ({ id: day.id, name: day.name, status: day.status, points: day.points.map((point) => ({ name: point.name, from: point.fromTime, to: point.toTime })) })),
       };
     });
     return { month, today: localDay(new Date(), profile.timeZone), paused: schedule?.input.paused ?? false, dates };

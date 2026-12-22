@@ -423,6 +423,8 @@ model Vendor {
   kitchenDeliveryAreas            KitchenDeliveryArea[]
   kitchenDateRules                KitchenDateRule[]
   cookingDays                     CookingDay[]
+  collectionPoints                CollectionPoint[]
+  groupOrders                     GroupOrder[]
   kitchenManualOrders KitchenManualOrder[]
   mealBatches MealBatch[]
   kitchenChanges KitchenChange[]
@@ -709,6 +711,12 @@ model Order {
   sellerDiscountLabel   String?
   cookingDayId          String?
   cookingDay            CookingDay?          @relation(fields: [cookingDayId], references: [id], onDelete: SetNull)
+  // Handed over somewhere other than the kitchen, or as part of a group. The place and address are read from there.
+  collectionPointId     String?
+  collectionPoint       CollectionPoint?     @relation(fields: [collectionPointId], references: [id], onDelete: SetNull)
+  groupOrderId          String?
+  groupOrder            GroupOrder?          @relation(fields: [groupOrderId], references: [id], onDelete: SetNull)
+  packedAt              DateTime?
   checkout              Checkout?            @relation(fields: [checkoutId], references: [id], onDelete: SetNull)
   buyer                 User                 @relation("BuyerOrders", fields: [buyerId], references: [id], onDelete: Restrict)
   deliveryZone          DeliveryZone?        @relation(fields: [deliveryZoneId], references: [id], onDelete: SetNull)
@@ -748,6 +756,8 @@ model Order {
   @@index([sellerPlanId])
   @@index([commissionTierId])
   @@index([vendorId, fulfilOn])
+  @@index([collectionPointId])
+  @@index([groupOrderId])
   @@index([createdAt])
   @@index([bookingId])
   @@index([sessionId])
@@ -5321,9 +5331,80 @@ model CookingDay {
   vendor      Vendor           @relation(fields: [vendorId], references: [id], onDelete: Cascade)
   meals       CookingDayMeal[]
   orders      Order[]
+  points      CollectionPoint[]
+  groups      GroupOrder[]
 
   @@index([vendorId, date])
   @@index([status, date])
+}
+
+enum GroupStatus {
+  OPEN
+  CLOSED
+  CANCELLED
+}
+
+/// One place away from the kitchen, such as a church or office, where a cooking day's orders are handed over.
+model CollectionPoint {
+  id           String       @id @default(cuid())
+  vendorId     String
+  cookingDayId String
+  name         String
+  area         String?
+  // Buyers see these two only after they pay.
+  address      String
+  note         String?
+  // Who said yes to using the place. Only the cook and Eki see this.
+  hostName     String
+  hostContact  String?
+  fromTime     String
+  toTime       String
+  orderBy      DateTime
+  maxOrders    Int?
+  // Without this many paid orders by orderBy, everyone collecting here gets their money back.
+  minOrders    Int?
+  // Charged once per order and kept on the order, so a later change never touches a paid one.
+  feeInCents   Int          @default(0)
+  status       GroupStatus  @default(OPEN)
+  decidedAt    DateTime?
+  goAhead      Boolean?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  vendor       Vendor       @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  cookingDay   CookingDay   @relation(fields: [cookingDayId], references: [id], onDelete: Cascade)
+  orders       Order[]
+  groups       GroupOrder[]
+
+  @@index([cookingDayId])
+  @@index([vendorId, createdAt])
+  @@index([status, orderBy])
+}
+
+/// A buyer's shared order. Everyone in it chooses and pays alone; the organiser is never charged for others.
+model GroupOrder {
+  id                String           @id @default(cuid())
+  vendorId          String
+  cookingDayId      String?
+  collectionPointId String?
+  organiserName     String
+  date              DateTime         @db.Date
+  fromTime          String
+  toTime            String
+  fulfilment        OrderFulfilment
+  // Kept here only, never copied to orders, so nobody sees it before they pay.
+  deliveryAddress   String?
+  postcode          String?
+  joinBy            DateTime
+  status            GroupStatus      @default(OPEN)
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  vendor            Vendor           @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  cookingDay        CookingDay?      @relation(fields: [cookingDayId], references: [id], onDelete: SetNull)
+  collectionPoint   CollectionPoint? @relation(fields: [collectionPointId], references: [id], onDelete: SetNull)
+  orders            Order[]
+
+  @@index([vendorId, date])
+  @@index([date])
 }
 
 model CookingDayMeal {

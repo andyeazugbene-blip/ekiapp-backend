@@ -39,6 +39,8 @@ export interface PrepOrder {
   to: string;
   fulfilment: "COLLECTION" | "LOCAL_DELIVERY";
   address: string | null;
+  /** Where or with whom it goes out when that isn't the buyer alone, such as "St Mary's Church". */
+  place: string | null;
   status: "TO_DO" | "READY" | "DONE";
   notes: string | null;
   lines: PrepLine[];
@@ -64,7 +66,7 @@ export async function ordersFor(vendorId: string, date: string): Promise<{ sure:
     prisma.order.findMany({
       // A party balance is the same food as its deposit, and chef visits and events are not cooked here.
       where: { vendorId, fulfilOn: dayToDate(date), fulfilment: { in: ["COLLECTION", "LOCAL_DELIVERY"] }, OR: [{ bookingPart: null }, { bookingPart: { not: "BALANCE" } }], status: { in: [...AWAITING_HANDOVER, "DELIVERED", "COMPLETED"] } },
-      include: { buyer: { select: { name: true } }, checkout: { select: { gift: true } }, items: { include: { product: { select: { title: true } } } } }, orderBy: [{ fulfilFrom: "asc" }, { createdAt: "asc" }], take: 1000,
+      include: { buyer: { select: { name: true } }, checkout: { select: { gift: true } }, collectionPoint: { select: { name: true } }, groupOrder: { select: { organiserName: true, deliveryAddress: true } }, items: { include: { product: { select: { title: true } } } } }, orderBy: [{ fulfilFrom: "asc" }, { createdAt: "asc" }], take: 1000,
     }),
     // A payment link that was paid shows as its Eki order, never twice.
     prisma.kitchenManualOrder.findMany({ where: { vendorId, date: dayToDate(date), cancelledAt: null }, orderBy: [{ fromTime: "asc" }, { createdAt: "asc" }], take: 1000 }),
@@ -72,7 +74,8 @@ export async function ordersFor(vendorId: string, date: string): Promise<{ sure:
   const linked = new Set(orders.map((order) => order.id));
   const sure = orders.map((order): PrepOrder => ({
     id: order.id, kind: "EKI", number: order.orderNumber, buyer: firstName(order.checkout?.gift?.recipientName ?? order.buyer.name) || "Buyer", from: order.fulfilFrom ?? "", to: order.fulfilTo ?? "",
-    fulfilment: order.fulfilment === "LOCAL_DELIVERY" ? "LOCAL_DELIVERY" : "COLLECTION", address: order.fulfilment === "LOCAL_DELIVERY" ? order.deliveryAddress : null,
+    fulfilment: order.fulfilment === "LOCAL_DELIVERY" ? "LOCAL_DELIVERY" : "COLLECTION", address: order.fulfilment === "LOCAL_DELIVERY" ? (order.groupOrder ? order.groupOrder.deliveryAddress : order.deliveryAddress) : null,
+    place: [order.collectionPoint?.name, order.groupOrder ? `${order.groupOrder.organiserName}'s group order` : null].filter(Boolean).join(", ") || null,
     status: order.status === "DELIVERED" || order.status === "COMPLETED" ? "DONE" : order.status === "DISPATCHED" ? "READY" : "TO_DO", notes: order.checkout?.gift ? packingNote(order.checkout.gift) : null,
     lines: order.items.map((item) => lineFrom(item.productId, order.bookingId ? item.productTitle : item.product.title, item.quantity, item.portions, item.buyerNote, item.mealSnapshot)),
   }));
@@ -80,12 +83,13 @@ export async function ordersFor(vendorId: string, date: string): Promise<{ sure:
   for (const row of manual) {
     if (row.payment === "LINK" && ((row.orderId && linked.has(row.orderId)) || !row.linkExpiresAt || row.linkExpiresAt < new Date())) continue;
     (row.payment === "PAID_OUTSIDE" ? sure : unpaid).push({
-      id: row.id, kind: "MANUAL", number: row.reference, buyer: row.buyerName, from: row.fromTime, to: row.toTime, fulfilment: row.fulfilment === "LOCAL_DELIVERY" ? "LOCAL_DELIVERY" : "COLLECTION", address: row.deliveryAddress,
+      id: row.id, kind: "MANUAL", number: row.reference, buyer: row.buyerName, from: row.fromTime, to: row.toTime, fulfilment: row.fulfilment === "LOCAL_DELIVERY" ? "LOCAL_DELIVERY" : "COLLECTION", address: row.deliveryAddress, place: null,
       status: row.doneAt ? "DONE" : "TO_DO", notes: row.notes,
       lines: readLines(row.lines).map((line) => lineFrom(line.productId, line.title, line.quantity, line.portions, line.note, line.snapshot)),
     });
   }
-  sure.sort((a, b) => a.from.localeCompare(b.from));
+  // Bags that leave together are listed and labelled together.
+  sure.sort((a, b) => a.from.localeCompare(b.from) || (a.place ?? "").localeCompare(b.place ?? ""));
   return { sure, unpaid };
 }
 
@@ -168,6 +172,7 @@ export interface MealLabel {
   address: string | null;
   order: string;
   buyer: string;
+  place: string | null;
   position: string;
 }
 
@@ -222,7 +227,7 @@ export async function labelsFor(vendorId: string, date: string): Promise<{ label
           title: line.title, variant: [line.size, ...line.choices.map((choice) => choice.label)].filter(Boolean).join(", "),
           allergens: line.allergens, mayContain: line.mayContain, ingredients: marked?.parts ?? null,
           batch: batch?.code ?? null, madeOn: batch ? dateToDay(batch.madeOn) : null, useBy, storage, heating: batch?.heating ?? null,
-          kitchen: vendor.storeName, address: profile?.buyerFacingAddress ?? null, order: order.number, buyer: order.buyer, position: `${position} of ${total}`,
+          kitchen: vendor.storeName, address: profile?.buyerFacingAddress ?? null, order: order.number, buyer: order.buyer, place: order.place, position: `${position} of ${total}`,
         });
       }
     }
