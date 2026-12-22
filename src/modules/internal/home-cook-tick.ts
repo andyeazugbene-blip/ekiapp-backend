@@ -14,8 +14,10 @@ import { logger, serializeError } from "../../lib/logger";
 import { prisma } from "../../lib/prisma";
 import { launchSettingsService } from "../admin/launch-settings.service";
 import { finishGiftCardRefunds } from "../gift-cards/gift-card-payment";
+import { cookInvitesService } from "../growth/cook-invites.service";
 import { campaignsService } from "../growth/campaigns.service";
 import { bookingsService } from "../home-cook/bookings.service";
+import { askForReposts } from "../home-cook/card-reposts";
 import { decideCookingDays } from "../home-cook/cooking-day-minimum";
 import { demandService } from "../home-cook/demand.service";
 import { experiencesService } from "../home-cook/experiences.service";
@@ -32,6 +34,8 @@ const TASKS: [string, () => Promise<Record<string, unknown>>][] = [
   ["Home Cook: cooking days that needed a minimum", () => decideCookingDays()],
   ["Home Cook: requests running out, balance reminders, booking refunds", () => bookingsService.sweep()],
   ["Home Cook: event minimums and finished events", () => experiencesService.sweep()],
+  ["Home Cook: ask sellers to repost a changed card", () => askForReposts()],
+  ["Home Cook: free months for inviting a cook", () => cookInvitesService.sweep()],
   ["Home Cook: regular meal boxes", () => mealPlansService.sweep()],
   ["Gift cards: refunds that were cut off", () => finishGiftCardRefunds()],
   ["Waitlists: tell waiting buyers once a meal is back", () => demandService.sweep()],

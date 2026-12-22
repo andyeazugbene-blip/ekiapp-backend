@@ -116,6 +116,7 @@ import { getAnalyticsGeography, getAnalyticsPayments } from "./admin-analytics-p
 import { getAdminRevenue } from "./admin-revenue.controller";
 import { campaignOperationsService } from "../community-buy/campaign-operations.service";
 import { firstSaleCampaignService } from "../growth/first-sale-campaign.service";
+import { cookInvitesService } from "../growth/cook-invites.service";
 import { vendorReferralsService } from "../growth/vendor-referrals.service";
 import { requireAuditReason } from "../../shared/utils/audit";
 import { membershipTrialService } from "../subscriptions/membership-trial.service";
@@ -376,7 +377,7 @@ adminRouter.post("/vendors/:id/membership/trial", asyncHandler(requireAdminPermi
   response.json(await membershipTrialService.adminExtend(String(request.params.id), request.body?.days, requireAuditReason(request.body?.reason), adminId, request));
 }));
 adminRouter.get("/growth/referral-credits", asyncHandler(requireAdminPermission("subscriptions.read")), asyncHandler(async (_request, response) => {
-  response.json(await vendorReferralsService.listForAdmin());
+  response.json({ ...(await vendorReferralsService.listForAdmin()), cookInvites: await cookInvitesService.listForAdmin() });
 }));
 adminRouter.post("/growth/referral-credits/release", asyncHandler(requireAdminPermission("subscriptions.mutate")), asyncHandler(require2fa), asyncHandler(async (request, response) => {
   const adminId = requireAdminUserId(request);
@@ -384,6 +385,9 @@ adminRouter.post("/growth/referral-credits/release", asyncHandler(requireAdminPe
 }));
 adminRouter.post("/growth/referral-credits/:id/reverse", asyncHandler(requireAdminPermission("subscriptions.mutate")), asyncHandler(require2fa), asyncHandler(async (request, response) => {
   response.json({ credit: await vendorReferralsService.reverse(requireAdminUserId(request), String(request.params.id), requireAuditReason(request.body?.reason)) });
+}));
+adminRouter.post("/growth/cook-invites/:id/credit", asyncHandler(requireAdminPermission("subscriptions.mutate")), asyncHandler(require2fa), asyncHandler(async (request, response) => {
+  response.json(await cookInvitesService.credit(requireAdminUserId(request), String(request.params.id), requireAuditReason(request.body?.reason)));
 }));
 adminRouter.get("/growth/first-sale-campaigns", asyncHandler(requireAdminPermission("subscriptions.read")), asyncHandler(async (_request, response) => {
   response.json({ items: await firstSaleCampaignService.listForAdmin() });

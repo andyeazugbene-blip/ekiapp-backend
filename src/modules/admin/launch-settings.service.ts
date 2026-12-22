@@ -80,6 +80,17 @@ export const LAUNCH_SETTINGS = {
     unit: "referrals",
     source: "Handbook 8.6",
   },
+  COOK_INVITE_MONTHS_PER_YEAR: {
+    group: "Vendor plan",
+    label: "Free months a year for inviting cooks",
+    help: "When a cook someone invited opens their kitchen, both get one free month of membership. This is the most months the inviting seller can earn in a year. 0 turns the reward off.",
+    default: 6,
+    min: 0,
+    max: 24,
+    kind: "number",
+    unit: "months",
+    source: "Home Cook handbook 9b",
+  },
   FIRST_SALE_ENGINE_ENABLED: {
     group: "First Sale Campaign",
     label: "First Sale Campaigns",

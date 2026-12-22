@@ -78,7 +78,7 @@ export const vendorReferralsService = {
       eventsService.emit({ name: EVENT_NAMES.referral_created, dedupeKey: createdKey, actorType: "vendor", actorId: vendorUserId, entityType: "Vendor", entityId: user.vendor.id, source: "vendor_app" });
     }
     const [referrals, credits, needed, months, completedSale] = await Promise.all([
-      prisma.referral.findMany({ where: { referrerId: vendorUserId }, orderBy: { createdAt: "desc" }, take: 100, select: { referredId: true, createdAt: true } }),
+      prisma.referral.findMany({ where: { referrerId: vendorUserId }, orderBy: { createdAt: "desc" }, take: 100, select: { id: true, referredId: true, createdAt: true } }),
       prisma.vendorReferralCredit.findMany({ where: { referrerId: vendorUserId }, select: { referredUserId: true, status: true } }),
       launchSettingsService.get("REFERRALS_FOR_FREE_MONTH"),
       adminPlatformSettingsService.getValue("VENDOR_REFERRAL_CREDIT_MONTHS"),
@@ -90,7 +90,9 @@ export const vendorReferralsService = {
     });
     const vendorByUser = new Map(referredVendors.map((v) => [v.userId, v]));
     const creditByUser = new Map(credits.map((c) => [c.referredUserId, c.status]));
-    const rows = referrals.map((r): { storeName: string | null; stage: ReferralStage; joinedAt: Date } => {
+    const { cookInvitesService } = await import("./cook-invites.service.js");
+    const invites = await cookInvitesService.forInviter(vendorUserId);
+    const rows = referrals.map((r): { storeName: string | null; stage: ReferralStage; joinedAt: Date; invite: string | null } => {
       const vendor = vendorByUser.get(r.referredId);
       const credit = creditByUser.get(r.referredId);
       const stage: ReferralStage = credit === "REVERSED" ? "Reversed"
@@ -98,7 +100,7 @@ export const vendorReferralsService = {
         : vendor && vendor._count.products > 0 ? "Store ready"
         : vendor?.verificationStatus === "VERIFIED" ? "Verified"
         : "Account created";
-      return { storeName: vendor?.storeName ?? null, stage, joinedAt: r.createdAt };
+      return { storeName: vendor?.storeName ?? null, stage, joinedAt: r.createdAt, invite: invites?.byReferral.get(r.id) ?? null };
     });
     const qualified = credits.filter((c) => c.status === "QUALIFIED").length;
     return {
@@ -110,6 +112,7 @@ export const vendorReferralsService = {
       monthsPerCredit: months ?? 0,
       creditsReadyForReview: Math.floor(qualified / needed),
       monthsReleased: credits.filter((c) => c.status === "RELEASED").length > 0 ? Math.floor(credits.filter((c) => c.status === "RELEASED").length / needed) * (months ?? 0) : 0,
+      cookInvites: invites ? { limit: invites.limit, used: invites.used } : null,
       referrals: rows,
     };
   },

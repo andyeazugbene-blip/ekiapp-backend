@@ -185,7 +185,7 @@ export const membershipTrialService = {
     return {
       kind,
       planName: limits.planName,
-      canStartTrial: kind === "FREE" && offered && !trial && !sub?.trialStartedAt,
+      canStartTrial: kind === "FREE" && offered && (!trial || trial.source === "REWARD") && !sub?.trialStartedAt,
       trialDays,
       trial: trial
         ? { startedAt: trial.startedAt, endsAt: trial.endsAt, endedAt: trial.endedAt, daysLeft, endingSoon: !!running && daysLeft <= 7, pausedCount: trial.pausedCount, keepChosen: !!trial.keepChosenAt }
@@ -211,11 +211,14 @@ export const membershipTrialService = {
       prisma.membershipTrial.findUnique({ where: { vendorId: vendor.id } }),
       prisma.vendorSubscription.findUnique({ where: { vendorId: vendor.id }, select: { trialStartedAt: true } }),
     ]);
-    if (existing || sub?.trialStartedAt) throw new AppError("Your business has already had its free trial.", 409, undefined, "TRIAL_USED");
+    // A free month from an invite doesn't use up the seller's own free trial.
+    const onlyReward = existing?.source === "REWARD" && existing.endsAt <= new Date();
+    if ((existing && !onlyReward) || sub?.trialStartedAt) throw new AppError("Your business has already had its free trial.", 409, undefined, "TRIAL_USED");
     const days = await launchSettingsService.get("VENDOR_TRIAL_DAYS");
     const now = new Date();
     try {
-      await prisma.membershipTrial.create({ data: { vendorId: vendor.id, startedAt: now, endsAt: new Date(now.getTime() + days * DAY_MS), source: "SELF" } });
+      if (onlyReward) await prisma.membershipTrial.update({ where: { vendorId: vendor.id }, data: { startedAt: now, endsAt: new Date(now.getTime() + days * DAY_MS), source: "SELF", endedAt: null, reminder7At: null, reminder1At: null, keepIds: [], keepChosenAt: null, pausedCount: 0 } });
+      else await prisma.membershipTrial.create({ data: { vendorId: vendor.id, startedAt: now, endsAt: new Date(now.getTime() + days * DAY_MS), source: "SELF" } });
     } catch (error) {
       if ((error as { code?: string }).code === "P2002") throw new AppError("Your business has already had its free trial.", 409, undefined, "TRIAL_USED");
       throw error;
@@ -329,6 +332,20 @@ export const membershipTrialService = {
   },
 
   /** Admin entitlement: start or extend a card-free trial. */
+  /** A month earned by inviting a cook, or by being invited. Added after any free time already running. */
+  async addRewardDays(vendorId: string, days: number, reason: string): Promise<Date> {
+    const now = new Date();
+    const existing = await prisma.membershipTrial.findUnique({ where: { vendorId } });
+    const from = existing && existing.endsAt > now ? existing.endsAt : now;
+    const endsAt = new Date(from.getTime() + days * DAY_MS);
+    if (existing) await prisma.membershipTrial.update({ where: { id: existing.id }, data: { endsAt, endedAt: null, reminder7At: null, reminder1At: null, extendedDays: existing.extendedDays + days } });
+    else await prisma.membershipTrial.create({ data: { vendorId, startedAt: now, endsAt, source: "REWARD", extendedDays: days } });
+    await recordAudit({ actorId: "system:cook-invites", action: "MEMBERSHIP_TRIAL_EXTENDED", entityType: "Vendor", entityId: vendorId, metadata: { days, endsAt: endsAt.toISOString(), reason } });
+    return endsAt;
+  },
+
+  isPaidMember: paidMember,
+
   async adminExtend(vendorId: string, days: unknown, reason: string, adminId: string, request?: Request) {
     const extra = typeof days === "number" && Number.isInteger(days) ? days : Number.NaN;
     if (!(extra >= 1 && extra <= 365)) throw new AppError("Days must be a whole number from 1 to 365", 400);

@@ -11,6 +11,7 @@ import { addFoodstuffs, bothSidesTotals, sidesReport, todayList } from "./both-s
 import { bookingsService, cancelForLateBalance } from "./bookings.service";
 import { chefService } from "./chef.service";
 import { cookTogetherService } from "./cook-together.service";
+import { cardShared } from "./card-reposts";
 import { cookingDaysService } from "./cooking-days.service";
 import { demandService } from "./demand.service";
 import { demandDashboard } from "./demand-dashboard.service";
@@ -160,6 +161,9 @@ homeCookRouter.post("/meals/:id/alert", asyncHandler(async (request, response) =
 }));
 homeCookRouter.delete("/meals/:id/alert", asyncHandler(async (request, response) => {
   response.json(await demandService.leaveWaitlist(userId(request), String(request.params.id)));
+}));
+homeCookRouter.post("/me/cooking-days/:id/shared", asyncHandler(async (request, response) => {
+  response.json(await cardShared(userId(request), String(request.params.id)));
 }));
 homeCookRouter.post("/me/cooking-days/:id/duplicate", asyncHandler(async (request, response) => {
   response.status(201).json(await cookingDaysService.duplicate(userId(request), String(request.params.id), body(request)));

@@ -358,6 +358,9 @@ export const referralsService = {
     const creditMonths = await adminPlatformSettingsService.getValue("VENDOR_REFERRAL_CREDIT_MONTHS");
     if (creditMonths == null) return { credited: false }; // not configured — never guess, never credit.
 
+    // Already rewarded when their kitchen opened, so the same invite doesn't count twice.
+    if ((await prisma.cookInviteReward.count({ where: { referralId: referral.id } })) > 0) return { credited: false };
+
     // Handbook 8.6: a duplicate business or payment method never earns a credit.
     const suspicious = await suspiciousReferralReason(referral.referrerId, vendor.userId);
     if (suspicious) {

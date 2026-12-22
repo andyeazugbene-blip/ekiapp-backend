@@ -4975,6 +4975,29 @@ enum VendorReferralCreditStatus {
   REVERSED
 }
 
+/// Handbook 9b loop 3: a free month for each seller when an invited kitchen opens. One row per seller.
+model CookInviteReward {
+  id                         String    @id @default(cuid())
+  referralId                 String
+  /// INVITER or INVITED
+  side                       String
+  vendorId                   String
+  /// PENDING, ADDED, OWED (a paying member, so an admin adds a credit), CREDITED, OVER_LIMIT or REFUSED
+  status                     String    @default("PENDING")
+  days                       Int       @default(0)
+  reason                     String?
+  amountMinor                Int?
+  currency                   String?
+  stripeBalanceTransactionId String?
+  decidedById                String?
+  createdAt                  DateTime  @default(now())
+  decidedAt                  DateTime?
+
+  @@unique([referralId, side])
+  @@index([vendorId, side, createdAt])
+  @@index([status, createdAt])
+}
+
 model VendorReferralCredit {
   id                         String                     @id @default(cuid())
   referralId                 String
@@ -5450,6 +5473,8 @@ model CookingDay {
   publicFrom  DateTime?
   /// Published while the seller had no membership or trial; counts toward the free monthly cooking days.
   freeDrop    Boolean          @default(false)
+  /// What the card said when the seller last shared it, so they can be asked to post a fresh one. Null if never shared.
+  sharedState String?
   // Cooks only if this many portions are paid by orderBy; otherwise everyone gets their money back.
   minPortions Int?
   decidedAt   DateTime?
