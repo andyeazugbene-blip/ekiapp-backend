@@ -1,5 +1,5 @@
 import type { PublicMenu } from "../home-cook/meal-basket.service";
-import { esc } from "./page-widgets";
+import { APP_PASS_JS, esc } from "./page-widgets";
 import { scriptJson } from "./public-seo";
 import type { PublicStore } from "./public-stores.types";
 
@@ -184,6 +184,25 @@ const longDay = (date: string, locale: string): string => new Intl.DateTimeForma
 export const TERMS_LINKS = `<a href="/refund-policy" style="text-decoration:underline">Cancellations and refunds</a> · <a href="/terms" style="text-decoration:underline">Terms</a>`;
 
 /** The Home Cook part of a store page. */
+/**
+ * Handbook AD09. Everyone else: when the next cooking day opens. Inside the Eki
+ * app, the page swaps the app's pass for a store cookie once and reloads, so a
+ * follower sees the day and can order.
+ */
+function renderEarlyAccess(store: PublicStore, menu: PublicMenu): string {
+  if (!menu.earlyAccess) return "";
+  return `<p class="menu-note">A new cooking day opens to everyone ${esc(menu.earlyAccess.opensAtText)}. Followers of ${esc(store.storeName)} in the Eki app can order now. <a href="/get-app" style="color:inherit;text-decoration:underline;font-weight:700">Get the app</a></p>
+      <script>(function(){ ${APP_PASS_JS}
+        var pass = ekiAppPass(); if(!pass) return;
+        var slug = ${scriptJson(store.storeSlug)}; var tried = 'eki_early_tried_' + slug;
+        try { if(sessionStorage.getItem(tried)) return; sessionStorage.setItem(tried, '1'); } catch (_error) { return; }
+        fetch('/api/public/stores/' + encodeURIComponent(slug) + '/early-pass', { method:'POST', credentials:'same-origin', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ appToken:pass }) })
+          .then(function(res){ return res.json(); })
+          .then(function(answer){ if(answer && answer.early) location.replace(location.pathname + '?early=' + Date.now() + location.hash); })
+          .catch(function(){});
+      })();</script>`;
+}
+
 export function renderMenuSection(store: PublicStore, menu: PublicMenu): string {
   const { dateLocale, words, businessAddress, cuisines } = menu.kitchen;
   const next = menu.cookingDays[0];
@@ -201,6 +220,8 @@ export function renderMenuSection(store: PublicStore, menu: PublicMenu): string 
     menu.delivery ? `Local delivery: ${menu.delivery.areas.map((area) => `${area.name} (${area.feeInCents === 0 ? "free" : menuMoney(area.feeInCents, menu.currency, dateLocale)})`).join(", ")}` : null,
   ].filter((way): way is string => way !== null);
   return `<section id="meals">
+      ${renderEarlyAccess(store, menu)}
+      ${menu.cookingDays.flatMap((day) => (day.earlyUntil ? [`<p class="menu-note"><strong>Early access for app followers</strong><br />${esc(day.name ? `${day.name}, ${longDay(day.date, dateLocale)}` : longDay(day.date, dateLocale))}. You can order now. It opens to everyone ${esc(deadline(day.earlyUntil, menu))}.</p>`] : [])).join("")}
       ${menu.paused ? `<p class="menu-note is-closed">This kitchen isn't taking new orders right now. Follow it to hear when it opens.</p>`
         : next ? `<p class="menu-note"><strong>${esc(next.name ?? "Next cooking day")}: ${esc(longDay(next.date, dateLocale))}</strong><br />Order by ${esc(deadline(next.orderBy, menu))}${next.minPortions ? `<br />${next.portionsOrdered >= next.minPortions ? "Going ahead: enough orders are in." : `Cooks if ${next.minPortions} portions are ordered by then (${next.portionsOrdered} so far). If not, you're refunded in full.`}` : ""}</p>` : ""}
       <div class="section-head"><h2>Choose your meal</h2><span class="muted">${esc(cuisines.join(", "))}</span></div>

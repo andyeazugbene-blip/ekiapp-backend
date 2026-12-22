@@ -12,7 +12,8 @@ import { MENU_STYLES, mealPath, renderMealBasketScript, renderMenuSection, rende
 import { readOrderTrackToken } from "./order-track-link";
 import type { OpenDateChange } from "../home-cook/kitchen-changes.service";
 import { ORDER_ACTION_STYLES, renderOrderActions } from "./order-actions";
-import { loadWebStoreFeatures, renderMadeWithEki, renderAppBar, renderFollow, renderSellerPermission, WIDGET_STYLES, type WebStoreFeatures } from "./page-widgets";
+import { APP_INVITE_STYLES, renderConfirmationInvite, renderTrackInvite } from "./app-invite";
+import { APP_PASS_JS, loadWebStoreFeatures, renderMadeWithEki, renderAppBar, renderFollow, renderSellerPermission, WIDGET_STYLES, type WebStoreFeatures } from "./page-widgets";
 import { NO_INDEX, productHead, publicOrigin, scriptJson, storeHead } from "./public-seo";
 import { publicStoresService } from "./public-stores.service";
 import type { PublicProduct, PublicStore, PublicStoreTrackedOrder } from "./public-stores.types";
@@ -20,6 +21,9 @@ import { getExchangeRates } from "../../shared/exchange-rates";
 
 const PAGE_PRODUCTS_LIMIT = 48;
 const MENU_CACHE = "public, max-age=0, s-maxage=20";
+/** While a cooking day is in its early access window, followers and everyone else see different pages: never share one. */
+const inEarlyWindow = (menu: { earlyAccess: unknown; cookingDays: { earlyUntil: Date | null }[] } | null) =>
+  Boolean(menu && (menu.earlyAccess || menu.cookingDays.some((day) => day.earlyUntil)));
 
 function escape(value: unknown): string {
   if (value === null || value === undefined) return "";
@@ -988,7 +992,7 @@ function renderMealPage(store: PublicStore, menu: PublicMenu, meal: MenuMeal, fe
   <div class="shell">
     ${renderAppBar(store, features)}
     ${renderTopbar(`<a class="top-btn" id="meal-cart-button" href="/store/${encodeURIComponent(store.storeSlug)}/cart">View Cart</a>`)}
-    ${renderMealBody(store, menu, meal)}
+    ${renderMealBody(store, menu, meal, features.appPrompts)}
   </div>
 </body>
 </html>`;
@@ -1719,6 +1723,21 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
       var params = new URLSearchParams(window.location.search);
       var promoCode = String(params.get('promo') || '').trim().toUpperCase();
       var promo = null;
+      ${APP_PASS_JS}
+      var appPass = ekiAppPass();
+      var welcome = null;
+      /** The app welcome offer on an amount, worked out as the server does. */
+      function welcomeOff(base){
+        if(!welcome || promoCode || base <= 0) return 0;
+        var off = welcome.kind === 'FIXED' ? Number(welcome.fixedMinor || 0) : Math.round(base * Number(welcome.percent || 0) / 100);
+        if(welcome.kind !== 'FIXED' && welcome.capMinor) off = Math.min(off, Number(welcome.capMinor));
+        return Math.max(0, Math.min(off, base));
+      }
+      function showDiscount(label, amount, money){
+        document.getElementById('summary-discount-row').style.display = amount > 0 ? 'flex' : 'none';
+        document.getElementById('summary-discount-label').textContent = label;
+        document.getElementById('summary-discount').textContent = '-' + money(amount);
+      }
       var form = document.getElementById('checkout-form');
       var itemsWrap = document.getElementById('checkout-items');
       function readCart(){
@@ -1766,13 +1785,15 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
         var mealTotal = quote ? quote.groups.reduce(function(sum, group){ return sum + group.subtotalInCents; }, 0) : meals ? meals.total() : 0;
         var mealDelivery = quote ? quote.groups.reduce(function(sum, group){ return sum + group.deliveryFeeInCents; }, 0) : 0;
         fitForm(cart.length > 0);
+        // The welcome offer goes on the first meal order; the server checks it again.
+        var mealOff = quote && quote.groups.length ? welcomeOff(quote.groups[0].subtotalInCents) : 0;
         if(!cart.length && mealLines().length){
           if(itemsWrap) itemsWrap.innerHTML = '';
-          document.getElementById('summary-discount-row').style.display = 'none';
+          showDiscount(welcome ? welcome.label : '', mealOff, meals.money);
           document.getElementById('summary-subtotal').textContent = meals.money(mealTotal);
           document.getElementById('summary-delivery').textContent = !delivers() ? 'Free, you collect' : quote ? (mealDelivery ? meals.money(mealDelivery) : 'Free') : 'Add your address';
-          document.getElementById('summary-total').textContent = meals.money(mealTotal + mealDelivery);
-          setPayLabel(quote ? 'Pay ' + meals.money(mealTotal + mealDelivery) : 'Pay Securely');
+          document.getElementById('summary-total').textContent = meals.money(mealTotal - mealOff + mealDelivery);
+          setPayLabel(quote ? 'Pay ' + meals.money(mealTotal - mealOff + mealDelivery) : 'Pay Securely');
           return;
         }
         setPayLabel('Pay Securely');
@@ -1800,21 +1821,28 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
             ? Math.round(eligible * Number(promo.value || 0) / 100)
             : Math.min(Number(promo.value || 0), eligible);
         }
-        var discountRow = document.getElementById('summary-discount-row');
-        if(discountRow) discountRow.style.display = discount > 0 ? 'flex' : 'none';
-        var discountLabel = document.getElementById('summary-discount-label');
-        var discountValue = document.getElementById('summary-discount');
-        if(discountLabel) discountLabel.textContent = 'Coupon ' + promoCode;
-        if(discountValue) discountValue.textContent = '-' + formatPrice(discount, currency);
+        var label = 'Coupon ' + promoCode;
+        if(!promo && welcome){
+          // Meals take the welcome offer first, as on the server.
+          discount = mealLines().length ? mealOff : welcomeOff(subtotal);
+          label = welcome.label;
+        }
+        showDiscount(label, discount, function(amount){ return formatPrice(amount, currency); });
         document.getElementById('summary-subtotal').textContent = formatPrice(subtotal + mealTotal, currency);
         document.getElementById('summary-delivery').textContent = 'Calculated at payment';
-        document.getElementById('summary-total').textContent = formatPrice(Math.max(0, subtotal - discount) + mealTotal + mealDelivery, currency);
+        document.getElementById('summary-total').textContent = formatPrice(Math.max(0, subtotal + mealTotal - discount) + mealDelivery, currency);
       }
       if(promoCode){
         fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/promo/' + encodeURIComponent(promoCode))
           .then(function(response){ return response.ok ? response.json() : Promise.reject(new Error('invalid')); })
           .then(function(data){ promo = data && data.promo ? data.promo : null; renderSummary(); })
           .catch(function(){ promo = null; renderSummary(); });
+      }
+      if(appPass){
+        fetch('/api/web-orders/welcome-quote', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ appToken: appPass, slug: storeSlug }) })
+          .then(function(response){ return response.ok ? response.json() : { offer: null }; })
+          .then(function(data){ welcome = data && data.offer ? data.offer : null; renderSummary(); })
+          .catch(function(){});
       }
       fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/events', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ event:'start_checkout', source:'direct' }) }).catch(function(){});
       form?.addEventListener('submit', function(event){
@@ -1842,6 +1870,7 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
           sellerEmailOptIn: formData.get('sellerEmailOptIn') === 'yes',
           items: cart
         };
+        if(appPass) payload.appToken = appPass;
         if(mealLines().length) payload.meals = mealLines();
         startPayment(payload, true).then(function(url){
           // Stays disabled while the payment page opens, so a second tap does nothing.
@@ -1974,7 +2003,7 @@ function renderHandover(order: PublicStoreTrackedOrder): string {
 }
 
 function renderConfirmationPage(store: PublicStore, orders: (PublicStoreTrackedOrder & { trackPath: string })[], features: WebStoreFeatures): string {
-  return `${baseStyles(`Order confirmed | ${store.storeName}`, `Order ${orders[0].orderNumber} confirmed.`, NO_INDEX + WIDGET_STYLES)}
+  return `${baseStyles(`Order confirmed | ${store.storeName}`, `Order ${orders[0].orderNumber} confirmed.`, NO_INDEX + WIDGET_STYLES + `<style>${APP_INVITE_STYLES}</style>`)}
   <div class="shell">
     ${renderTopbar(`<span class="top-btn" style="min-width:120px">Order confirmed</span>`)}
     <div class="confirm-shell">
@@ -1982,15 +2011,7 @@ function renderConfirmationPage(store: PublicStore, orders: (PublicStoreTrackedO
       <h1>${orders.length > 1 ? "Orders confirmed" : "Order confirmed"}</h1>
       <p class="confirm-sub">${escape(store.storeName)} received your ${orders.length > 1 ? `${orders.length} orders, one for each time you get food` : "order"}. We'll email your receipt.</p>
       ${orders.map(renderPlacedOrder).join(`<hr style="max-width:340px;margin:28px auto;border:0;border-top:1px solid #dbe7dd" />`)}
-      ${features.appPrompts ? `<div class="confirm-card">
-        <h2>Get live updates in the Eki app</h2>
-        <p class="confirm-sub" style="color:rgba(255,255,255,.82)">The app is optional. You can always track this order here on the web.</p>
-        <ul class="confirm-list">
-          <li>A notification at every step</li>
-          <li>Reorder from ${escape(store.storeName)} without filling in your details again</li>
-        </ul>
-        <a class="white-btn" style="display:inline-flex;align-items:center;justify-content:center;text-decoration:none" href="/get-app">Get the app</a>
-      </div>` : ""}
+      <!--eki-app-invite-->
       ${renderFollow(store, features)}
     </div>
   </div>
@@ -2041,7 +2062,7 @@ function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder, end
     </div>
   `).join("");
 
-  return `${baseStyles(`Track your order | ${store.storeName}`, `Track order ${order.orderNumber}`, NO_INDEX + (order.handover ? ORDER_ACTION_STYLES : ""))}
+  return `${baseStyles(`Track your order | ${store.storeName}`, `Track order ${order.orderNumber}`, NO_INDEX + (order.handover ? ORDER_ACTION_STYLES : "") + `<style>${APP_INVITE_STYLES}</style>`)}
   <style>
     .track-wrap{max-width:800px;margin:0 auto;padding:24px 10px 48px}
     .imported-card{border-radius:20px;overflow:hidden;background:#fff;border:1px solid #dbe7dd;box-shadow:0 4px 20px rgba(0,0,0,.04)}
@@ -2119,7 +2140,9 @@ function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder, end
         </div>
       </div>
 
-      ${features.appPrompts ? `<div class="download-banner">
+      ${!ended && (order.handover?.ready || order.status === "dispatched" || order.status === "in_transit")
+        ? renderTrackInvite(order.id, true, features)
+        : features.appPrompts ? `<div class="download-banner">
         <h3>Get live updates</h3>
         <p>Download the Eki app to track your order, save vendors and reorder in seconds.</p>
         <div class="download-buttons">
@@ -2200,11 +2223,11 @@ export async function getPublicStorePage(request: Request, response: Response): 
       publicStoresService.getStoreBySlug(slug),
       publicStoresService.listStoreProducts(slug, { limit: PAGE_PRODUCTS_LIMIT }),
       getExchangeRates(),
-      publicStoresService.getMenu(slug),
+      publicStoresService.getMenu(slug, { cookie: request.headers.cookie }),
     ]);
     const services = await homeCookPageData.services(store.vendorId);
     // Dates fill up quickly, so a page with a menu or bookings is kept for less time.
-    if (menu || services) response.setHeader("Cache-Control", MENU_CACHE);
+    if (menu || services) response.setHeader("Cache-Control", inEarlyWindow(menu) ? "private, no-store" : MENU_CACHE);
     const page = renderStorePage(store, productsResult.items, await loadWebStoreFeatures(store), menu, services);
     const storeCurrency = productsResult.items[0]?.currency ?? menu?.currency ?? "GBP";
     response.status(200).send(page.replace("</body>", renderRatesInit(rates, storeCurrency) + (await renderMadeWithEki(store)) + "</body>"));
@@ -2219,8 +2242,9 @@ export async function getPublicStoreMealPage(request: Request, response: Respons
   response.setHeader("Content-Type", "text/html; charset=utf-8");
   response.setHeader("Cache-Control", MENU_CACHE);
   try {
-    const [store, menu, rates] = await Promise.all([publicStoresService.getStoreBySlug(slug), publicStoresService.getMenu(slug), getExchangeRates()]);
+    const [store, menu, rates] = await Promise.all([publicStoresService.getStoreBySlug(slug), publicStoresService.getMenu(slug, { cookie: request.headers.cookie }), getExchangeRates()]);
     const meal = menu?.meals.find((entry) => entry.id === String(request.params.mealId ?? ""));
+    if (inEarlyWindow(menu)) response.setHeader("Cache-Control", "private, no-store");
     if (!menu || !meal) {
       response.status(404).send(renderNotFound(slug));
       return;
@@ -2274,7 +2298,7 @@ export async function getPublicStoreCartPage(request: Request, response: Respons
     const [store, productsResult, menu] = await Promise.all([
       publicStoresService.getStoreBySlug(slug),
       publicStoresService.listStoreProducts(slug, { limit: PAGE_PRODUCTS_LIMIT }),
-      publicStoresService.getMenu(slug),
+      publicStoresService.getMenu(slug, { cookie: request.headers.cookie }),
     ]);
     const page = renderCartPage(store, productsResult.items, menu);
     response.status(200).send(page);
@@ -2294,7 +2318,7 @@ export async function getPublicStoreCheckoutPage(request: Request, response: Res
       publicStoresService.getStoreBySlug(slug),
       publicStoresService.listStoreProducts(slug, { limit: PAGE_PRODUCTS_LIMIT }),
       getExchangeRates(),
-      publicStoresService.getMenu(slug),
+      publicStoresService.getMenu(slug, { cookie: request.headers.cookie }),
     ]);
     const promoParam = typeof request.query.promo === "string" ? request.query.promo : undefined;
     const page = renderCheckoutPage(store, productsResult.items, request.query.cancelled === "true", promoParam, await loadWebStoreFeatures(store), menu);
@@ -2323,7 +2347,13 @@ export async function getPublicStoreConfirmedPage(request: Request, response: Re
       publicStoresService.getStoreOrdersByCheckoutSession(slug, sessionId),
       getExchangeRates(),
     ]);
-    let page = paid ? renderConfirmationPage(store, orders, await loadWebStoreFeatures(store)) : renderUnpaidPage(store);
+    const features = await loadWebStoreFeatures(store);
+    let page = paid ? renderConfirmationPage(store, orders, features) : renderUnpaidPage(store);
+    if (paid) {
+      const invite = await renderConfirmationInvite(store, orders.map((order) => order.id), features).catch(() => "");
+      // A function, so "$" in a store name or price is never read as a replace pattern.
+      page = page.replace("<!--eki-app-invite-->", () => invite);
+    }
     if (paid) {
       const pot = await renderFillThePot(slug, orders.map((order) => order.id)).catch(() => "");
       if (pot) page = page.replace("We'll email your receipt.</p>", `We'll email your receipt.</p>${pot}`);

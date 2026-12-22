@@ -18,7 +18,10 @@ import { loadKitchen } from "../home-cook/home-cook-setup.service";
 import { openChangeFor, type OpenDateChange } from "../home-cook/kitchen-changes.service";
 import { buyerHandoverOf, type BuyerHandover } from "../home-cook/meal-handover";
 import { priceMealBasket, publicMenu, type MealLineInput, type PublicMenu } from "../home-cook/meal-basket.service";
-import { costMealGroups, createMealOrders, mealLineTitle } from "../home-cook/meal-orders";
+import { costMealGroups, createMealOrders, mealLineCharges, mealLineTitle } from "../home-cook/meal-orders";
+import { appWelcomeService } from "../growth/app-welcome.service";
+import { earlyAccessService } from "../growth/early-access.service";
+import { discountOn, holdSellerDiscount } from "../growth/seller-discounts";
 import { sellerPermissionService } from "../communications/seller-permission.service";
 import { launchSettingsService } from "../admin/launch-settings.service";
 import { createGuestAccount } from "./guest-account";
@@ -94,6 +97,8 @@ export interface PublicStoreCheckoutInput {
   sellerEmailOptIn?: boolean;
   /** The attempt this one replaces, because the buyer went back and changed something. */
   previousAttemptKey?: string;
+  /** The app's short-lived pass, when the app opened this page. Lets the app welcome offer apply. */
+  appToken?: string;
 }
 
 function normalizeStoreSlugKey(value: string): string {
@@ -664,6 +669,14 @@ async function findTrackedOrderByNumber(vendor: VendorStoreRecord, orderNumber: 
   return mapTrackedOrder(order, vendor, await buyerHandoverOf(order));
 }
 
+/** Who is looking at a menu: a signed-in app account, or the early access cookie the store page set. */
+export interface MenuWho { userId?: string | null; cookie?: string }
+
+async function earlyFor(vendorId: string, who: MenuWho): Promise<boolean> {
+  const userId = who.userId ?? earlyAccessService.userFromCookie(who.cookie, vendorId);
+  return earlyAccessService.isFollower(userId, vendorId);
+}
+
 export async function ensureGuestBuyer(input: Pick<PublicStoreCheckoutInput, "signedInUserId" | "email" | "phone" | "firstName" | "lastName" | "country">) {
   if (input.signedInUserId) {
     const user = await prisma.user.findUnique({ where: { id: input.signedInUserId }, select: { id: true, email: true } });
@@ -943,19 +956,19 @@ export const publicStoresService = {
   },
 
   /** Home Cook menu, or null when this store has none. */
-  async getMenu(slug: string): Promise<PublicMenu | null> {
+  async getMenu(slug: string, who: MenuWho = {}): Promise<PublicMenu | null> {
     const vendor = await findVendorBySlug(slug);
     const kitchen = await loadKitchen(vendor.id);
-    return kitchen ? publicMenu(kitchen) : null;
+    return kitchen ? publicMenu(kitchen, new Date(), { early: () => earlyFor(vendor.id, who) }) : null;
   },
 
   /** Prices a basket for the screen. Checkout works everything out again. */
-  async quoteMeals(slug: string, lines: MealLineInput[], postcode: string | null) {
+  async quoteMeals(slug: string, lines: MealLineInput[], postcode: string | null, who: MenuWho = {}) {
     const vendor = await findVendorBySlug(slug);
     if (lines.length === 0) return { currency: null, groups: [], totalInCents: 0 };
     const kitchen = await loadKitchen(vendor.id);
     if (!kitchen) throw new AppError("This kitchen isn't taking orders right now.", 409, undefined, "KITCHEN_CLOSED");
-    const groups = await priceMealBasket(kitchen, lines, postcode);
+    const groups = await priceMealBasket(kitchen, lines, postcode, new Date(), { early: () => earlyFor(vendor.id, who) });
     return {
       currency: kitchen.vendor.currency,
       groups: groups.map(({ key, cookingDayName, date, from, to, fulfilment, subtotalInCents, deliveryFeeInCents, lines: priced }) => ({
@@ -992,8 +1005,10 @@ export const publicStoresService = {
     }
     const kitchen = mealLines.length > 0 ? await loadKitchen(vendor.id) : null;
     if (mealLines.length > 0 && !kitchen) throw new AppError("This kitchen isn't taking orders right now.", 409, undefined, "KITCHEN_CLOSED");
-    const mealGroups = kitchen ? await costMealGroups(vendor.id, await priceMealBasket(kitchen, mealLines, normalizeText(input.postcode) || null)) : [];
-    const mealsTotalAmount = mealGroups.reduce((sum, group) => sum + group.totalInCents, 0);
+    // Inside a cooking day's early access window only an app account that follows the store can order.
+    const early = () => earlyAccessService.isFollower(input.signedInUserId, vendor.id);
+    let mealGroups = kitchen ? await costMealGroups(vendor.id, await priceMealBasket(kitchen, mealLines, normalizeText(input.postcode) || null, new Date(), { early })) : [];
+    let mealsTotalAmount = mealGroups.reduce((sum, group) => sum + group.totalInCents, 0);
 
     const products = await prisma.product.findMany({
       where: {
@@ -1124,11 +1139,28 @@ export const publicStoresService = {
       }
     }
 
+    // App welcome offer or loyalty reward (handbook AD07, M15): only when the
+    // app opened this page for the same buyer, never with a promo code. Meals come first.
+    const appUserId = input.appToken ? appWelcomeService.readHandoff(input.appToken) : null;
+    const welcomeGrant = appUserId && appUserId === buyer.id && !promo ? await appWelcomeService.pick(buyer.id, vendor.id, currency) : null;
+    const welcomeTerms = welcomeGrant?.terms ?? null;
+    let welcomeMealDiscount = 0;
+    if (welcomeTerms && mealGroups.length > 0) {
+      const [first, ...rest] = mealGroups;
+      welcomeMealDiscount = discountOn(welcomeTerms, first.subtotalInCents);
+      if (welcomeMealDiscount > 0) {
+        const [costed] = await costMealGroups(vendor.id, [{ ...first, subtotalInCents: first.subtotalInCents - welcomeMealDiscount }]);
+        mealGroups = [{ ...costed, sellerDiscountInCents: welcomeMealDiscount, sellerDiscountLabel: welcomeGrant?.label }, ...rest];
+        mealsTotalAmount = mealGroups.reduce((sum, group) => sum + group.totalInCents, 0);
+      }
+    }
+    const welcomeFoodDiscount = welcomeTerms && welcomeMealDiscount === 0 && hasFoodstuff ? discountOn(welcomeTerms, originalSubtotalAmount) : 0;
+
     const discountAmount = promo
       ? promo.type === "PERCENTAGE"
         ? Math.round((eligibleSubtotalAmount * promo.value) / 100)
         : Math.min(promo.value, eligibleSubtotalAmount)
-      : 0;
+      : welcomeFoodDiscount;
     const subtotalAmount = Math.max(0, originalSubtotalAmount - discountAmount);
     const commission = await resolveVendorCommission(vendor.id, subtotalAmount);
     const platformFeeAmount = calcPlatformFee(subtotalAmount, commission.platformFeeBps);
@@ -1144,13 +1176,14 @@ export const publicStoresService = {
 
     let remainingDiscount = discountAmount;
     const discountedLineItems = pricedItems.map((item, index) => {
-      const eligible = Boolean(promo && (promo.appliesToAllProducts || eligibleProductIds.has(item.productId)));
-      const laterEligible = pricedItems.slice(index + 1).some((entry) => promo && (promo.appliesToAllProducts || eligibleProductIds.has(entry.productId)));
+      const eligibleItem = (productId: string) => (promo ? promo.appliesToAllProducts || eligibleProductIds.has(productId) : welcomeFoodDiscount > 0);
+      const eligible = eligibleItem(item.productId);
+      const laterEligible = pricedItems.slice(index + 1).some((entry) => eligibleItem(entry.productId));
       const itemDiscount = eligible
         ? Math.min(
             item.totalAmount,
             laterEligible
-              ? Math.round((discountAmount * item.totalAmount) / Math.max(1, eligibleSubtotalAmount))
+              ? Math.round((discountAmount * item.totalAmount) / Math.max(1, promo ? eligibleSubtotalAmount : originalSubtotalAmount))
               : remainingDiscount,
           )
         : 0;
@@ -1190,6 +1223,8 @@ export const publicStoresService = {
             originalSubtotalAmount,
             discountAmount,
             promoCode: promo?.code ?? null,
+            appWelcomeDiscount: welcomeMealDiscount + welcomeFoodDiscount,
+            placedInApp: Boolean(appUserId && appUserId === buyer.id),
             sellerPlanId: commission.sellerPlanId,
             sellerPlanSlug: commission.sellerPlanSlug,
             commissionTierId: commission.commissionTierId,
@@ -1203,6 +1238,7 @@ export const publicStoresService = {
       const mealOrders = kitchen
         ? await createMealOrders(tx, { kitchen, groups: mealGroups, checkoutId: checkout.id, buyer, currency, deliveryAddress })
         : [];
+      if (welcomeGrant && welcomeMealDiscount > 0) await holdSellerDiscount(tx, welcomeGrant, mealOrders[0].id, welcomeMealDiscount, true);
       if (!hasFoodstuff) {
         if (saveSellerEmailOptIn) {
           await sellerPermissionService.grantAtCheckout(tx, { vendorId: vendor.id, userId: buyer.id, orderId: mealOrders[0].id, storeName: vendor.storeName });
@@ -1228,6 +1264,8 @@ export const publicStoresService = {
           commissionBps: commission.platformFeeBps,
           withdrawalFeeBps: commission.withdrawalFeeBps,
           totalAmount,
+          sellerDiscountAmount: welcomeFoodDiscount,
+          sellerDiscountLabel: welcomeFoodDiscount > 0 ? welcomeGrant?.label ?? null : null,
           currency,
           deliveryZoneId: baseZone?.id,
           deliveryAddress,
@@ -1291,6 +1329,7 @@ export const publicStoresService = {
         });
       }
 
+      if (welcomeGrant && welcomeFoodDiscount > 0) await holdSellerDiscount(tx, welcomeGrant, order.id, welcomeFoodDiscount, mealGroups.length > 0);
       if (saveSellerEmailOptIn) {
         await sellerPermissionService.grantAtCheckout(tx, { vendorId: vendor.id, userId: buyer.id, orderId: order.id, storeName: vendor.storeName });
       }
@@ -1379,11 +1418,11 @@ export const publicStoresService = {
               }]
             : []),
           ...mealGroups.flatMap((group) => [
-            ...group.lines.map((line) => ({
+            ...mealLineCharges(group).map((charge, index) => ({ line: group.lines[index], charge })).filter((entry) => entry.charge > 0).map(({ line, charge }) => ({
               quantity: 1,
               price_data: {
                 currency,
-                unit_amount: line.totalInCents,
+                unit_amount: charge,
                 product_data: { name: `${mealLineTitle(line)} x ${line.quantity}`.slice(0, 250), description: `${group.date}, ${group.from} to ${group.to}`, metadata: { productId: line.productId } },
               },
             })),

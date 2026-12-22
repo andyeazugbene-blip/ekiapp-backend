@@ -395,6 +395,24 @@ export const authService = {
     return { user: toAuthUser(user), token: signToken(user) };
   },
 
+  /** Signs in a buyer who has just proved their email with a code. The caller checks the code and the role. */
+  async sessionAfterEmailCode(userId: string, meta?: AuthRequestMeta): Promise<{ user: AuthUser; token: string }> {
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      include: { vendor: true, supplierAccount: { select: { supplierState: true, chargesEnabled: true, payoutsEnabled: true } } },
+    });
+    if (!user) throw new AppError("User not found", 404);
+    if (user.isSuspended) throw new AppError("Your account has been suspended. Contact support.", 423);
+    await writeAuditLogSafe({
+      actorId: user.id,
+      action: "LOGIN_SUCCESS",
+      entityType: "User",
+      entityId: user.id,
+      metadata: { ip: meta?.ip ?? null, userAgent: meta?.userAgent ?? null, role: user.role, method: "email_code_web_order" },
+    });
+    return { user: toAuthUser(user), token: signToken(user) };
+  },
+
   async getCurrentUser(userId: string): Promise<AuthUser> {
     const user = await prisma.user.findUnique({
       where: { id: userId },

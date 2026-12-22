@@ -9,7 +9,7 @@ import { AppError } from "../../shared/errors/app-error";
 
 const OTP_EXPIRY_MINUTES = 10;
 const MAX_ATTEMPTS = 5;
-const VALID_PURPOSES = ["vendor_onboarding_email", "buyer_signup_email", "guest_order_lookup", "guest_order_link", "store_follow", "booking_request", "demand_alert"] as const;
+const VALID_PURPOSES = ["vendor_onboarding_email", "buyer_signup_email", "guest_order_lookup", "guest_order_link", "store_follow", "booking_request", "demand_alert", "app_order_claim"] as const;
 type OtpPurpose = (typeof VALID_PURPOSES)[number];
 /**
  * Entered on the public website by someone who isn't signed in. They prove who

@@ -1,5 +1,6 @@
 import { launchSettingsService } from "../admin/launch-settings.service";
 import { sellerEmailWording } from "../communications/seller-permission.service";
+import { appWelcomeService } from "../growth/app-welcome.service";
 import type { PublicStore } from "./public-stores.types";
 
 /** Optional parts of the web store. Each has a switch in Admin, Settings, Launch decisions. */
@@ -7,16 +8,19 @@ export interface WebStoreFeatures {
   follow: boolean;
   sellerEmail: boolean;
   appPrompts: boolean;
+  /** The seller's app welcome offer, such as "10% off", or null. Only shown with app prompts on. */
+  welcome: string | null;
 }
 
-export async function loadWebStoreFeatures(store: Pick<PublicStore, "isTest">): Promise<WebStoreFeatures> {
+export async function loadWebStoreFeatures(store: Pick<PublicStore, "isTest" | "vendorId">): Promise<WebStoreFeatures> {
   const [follow, sellerEmail, appPrompts] = await Promise.all([
     launchSettingsService.isOn("STORE_FOLLOW"),
     launchSettingsService.isOn("SELLER_EMAIL_PERMISSION"),
     launchSettingsService.isOn("WEB_APP_PROMPTS"),
   ]);
+  const welcome = appPrompts && !store.isTest ? await appWelcomeService.offerText(store.vendorId) : null;
   // A web follow needs a real email, and demo stores take no real people.
-  return { follow: follow && !store.isTest, sellerEmail, appPrompts };
+  return { follow: follow && !store.isTest, sellerEmail, appPrompts, welcome };
 }
 
 export function esc(value: string): string {
@@ -49,10 +53,34 @@ export const WIDGET_STYLES = `<style>
 const APP_BAR_QUIET_DAYS = 14;
 
 /** Closing it keeps it away for two weeks on that browser. */
+/**
+ * Reads the pass the Eki app adds after "#app=" when it opens a store page,
+ * keeps it for this tab only, and takes it out of the address bar. An empty
+ * string means the page is not open in the app.
+ */
+export const APP_PASS_JS = `function ekiAppPass(){
+        var key = 'eki_app_pass';
+        var found = /(^#|&)app=([A-Za-z0-9_.-]{10,400})/.exec(location.hash || '');
+        try {
+          if(found){
+            sessionStorage.setItem(key, found[2]);
+            // Keep any anchor the link had, such as #meals, and scroll to it.
+            var rest = location.hash.replace(found[0], '').replace(/^#?&?/, '');
+            history.replaceState(null, '', location.pathname + location.search + (rest ? '#' + rest : ''));
+            var target = rest && document.getElementById(rest);
+            if(target) target.scrollIntoView();
+          }
+          return sessionStorage.getItem(key) || '';
+        } catch (_error) { return found ? found[2] : ''; }
+      }`;
+
 export function renderAppBar(store: PublicStore, features: WebStoreFeatures): string {
-  if (!features.appPrompts) return "";
+  // With the bar off, still keep the app's pass for checkout.
+  if (!features.appPrompts) return `<script>(function(){ ${APP_PASS_JS} ekiAppPass(); })();</script>`;
   return `<div class="app-bar" id="eki-app-bar">
-      <p>Track orders and reorder from ${esc(store.storeName)} in the Eki app.</p>
+      <p>${features.welcome
+        ? `Get ${esc(features.welcome)} your next order from ${esc(store.storeName)} in the Eki app.`
+        : `Track orders and reorder from ${esc(store.storeName)} in the Eki app.`}</p>
       <a href="/get-app">Get the app</a>
       <button type="button" id="eki-app-bar-close" aria-label="Close">✕</button>
     </div>
@@ -60,6 +88,9 @@ export function renderAppBar(store: PublicStore, features: WebStoreFeatures): st
       (function(){
         var bar = document.getElementById('eki-app-bar');
         var key = 'eki_app_bar_closed';
+        ${APP_PASS_JS}
+        // Already in the app: nothing to invite to.
+        if(ekiAppPass()) { bar.hidden = true; return; }
         try { if(Date.now() - Number(localStorage.getItem(key) || 0) < ${APP_BAR_QUIET_DAYS} * 86400000) bar.hidden = true; } catch (_error) {}
         document.getElementById('eki-app-bar-close').addEventListener('click', function(){
           bar.hidden = true;

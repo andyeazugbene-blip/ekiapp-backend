@@ -1,5 +1,8 @@
 import { handoverOf } from "../home-cook/meal-handover";
 import { orderTrackUrl } from "../public-stores/order-track-link";
+import { launchSettingsService } from "../admin/launch-settings.service";
+import { appWelcomeService } from "../growth/app-welcome.service";
+import { markSellerDiscountsUsed } from "../growth/seller-discounts";
 import { eventsService, EVENT_NAMES } from "../events/events.service";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
 import { NotificationType, OrderStatus, PaymentStatus, Prisma, SubscriptionPlan, SubscriptionStatus } from "@prisma/client";
@@ -319,6 +322,8 @@ class StripeWebhookService {
             where: { id: order.id, status: "PENDING" },
             data: { status: "PAID" },
           });
+          // An app welcome offer or loyalty reward held by this order is now spent.
+          await markSellerDiscountsUsed(tx, order.id);
 
           await eventsService.enqueueTransactional(tx, {
             name: EVENT_NAMES.payment_succeeded, actorType: "stripe", entityType: "Order", entityId: order.id,
@@ -1601,7 +1606,12 @@ class StripeWebhookService {
             where: { id: order.id },
             select: { orderNumber: true, totalAmount: true, currency: true, vendorId: true, status: true, fulfilment: true, fulfilOn: true, fulfilFrom: true, fulfilTo: true, id: true, buyerArrivedAt: true, missedAt: true, earningsDueAt: true, deliveryAddress: true, checkout: { select: { metadata: true } }, _count: { select: { items: true } } },
           });
-          const placedOnWeb = (orderForEmail?.checkout?.metadata as { source?: unknown } | null | undefined)?.source === "public_store";
+          const checkoutMeta = orderForEmail?.checkout?.metadata as { source?: unknown; placedInApp?: unknown } | null | undefined;
+          const placedOnWeb = checkoutMeta?.source === "public_store";
+          // Handbook: one line under the summary. Not for orders the Eki app placed.
+          const appInvite = placedOnWeb && checkoutMeta?.placedInApp !== true && orderForEmail?.vendorId && (await launchSettingsService.isOn("WEB_APP_PROMPTS"))
+            ? { offer: await appWelcomeService.offerText(orderForEmail.vendorId), url: `${env.frontendUrl}/get-app` }
+            : undefined;
 
           if (orderForEmail) {
             const template = emailTemplates.paymentConfirmation({
@@ -1614,6 +1624,7 @@ class StripeWebhookService {
               storeName: vendorInfo.storeName ?? "Eki Store",
               storeSupportEmail: vendorInfo.contactEmail ?? undefined,
               trackUrl: placedOnWeb ? orderTrackUrl(order.id) : undefined,
+              appInvite,
               handover: await handoverOf(orderForEmail),
             });
             await enqueueEmail({

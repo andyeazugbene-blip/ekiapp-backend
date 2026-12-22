@@ -28,6 +28,29 @@ import { assertVendorsPurchasable } from "../products/seller-readiness";
 import { enqueueProductStockDepleted } from "../products/product-stock-events";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
 import { assertCardAllowedForAccount, assertSameAccountWorld, viewerIsTest } from "../../shared/test-accounts";
+import { appWelcomeService } from "../growth/app-welcome.service";
+import { discountOn, holdSellerDiscount, markSellerDiscountsUsed, type SellerDiscountPick } from "../growth/seller-discounts";
+
+/**
+ * Takes a seller-paid discount off one store's part of the cart: fees and
+ * earnings are worked out again on the lower subtotal, and the checkout
+ * currency amount reuses the rate already taken for this group.
+ */
+async function takeOffVendorGroup(group: VendorGroup, off: number, checkoutCurrency: string): Promise<void> {
+  group.discountAmount = off;
+  group.subtotalAmount = Math.max(0, group.subtotalAmount - off);
+  const commission = await resolveVendorCommission(group.vendorId, group.subtotalAmount);
+  group.platformFeeAmount = calcPlatformFee(group.subtotalAmount, commission.platformFeeBps);
+  group.totalAmount = group.subtotalAmount + group.deliveryFeeAmount;
+  group.vendorEarningsAmount = group.totalAmount - group.platformFeeAmount;
+  group.normalizedTotalAmount = group.exchangeRate
+    ? normalizeMoneyMinor(group.totalAmount, group.currency, checkoutCurrency, {
+        rate: group.exchangeRate,
+        timestamp: group.exchangeRateTimestamp ?? new Date(),
+        source: group.exchangeRateSource ?? "eki_static_reference_v1",
+      })
+    : group.totalAmount;
+}
 
 interface VendorGroup {
   vendorId: string;
@@ -50,6 +73,9 @@ interface VendorGroup {
   withdrawalFeeBps: number;
   deliveryZoneId: string;
   discountAmount: number;
+  /** The part of discountAmount an app welcome offer or loyalty reward gave. The seller pays it. */
+  welcomeDiscountAmount?: number;
+  welcomeDiscountLabel?: string;
   /** This order's totalAmount converted into the checkout currency — the
    * amount that actually contributes to the single Stripe charge. Equal to
    * totalAmount when currency === checkoutCurrency. */
@@ -315,33 +341,34 @@ class PaymentsService {
       promoCodeApplied = promoCodeInput;
 
       // Apply discount to the target vendor group (native currency, unchanged)
-      targetGroup.discountAmount = promoDiscount;
-      targetGroup.subtotalAmount = Math.max(0, targetGroup.subtotalAmount - promoDiscount);
-      // Recalculate platform fee and earnings on discounted subtotal
-      const commission = await resolveVendorCommission(targetGroup.vendorId, targetGroup.subtotalAmount);
-      targetGroup.platformFeeAmount = calcPlatformFee(targetGroup.subtotalAmount, commission.platformFeeBps);
-      targetGroup.totalAmount = targetGroup.subtotalAmount + targetGroup.deliveryFeeAmount;
-      targetGroup.vendorEarningsAmount = targetGroup.totalAmount - targetGroup.platformFeeAmount;
-      // Re-derive the checkout-currency contribution from the discounted
-      // native total using the SAME rate snapshot already taken for this
-      // group — never re-fetch a fresh rate mid-calculation.
-      targetGroup.normalizedTotalAmount = targetGroup.exchangeRate
-        ? normalizeMoneyMinor(targetGroup.totalAmount, targetGroup.currency, checkoutCurrency, {
-            rate: targetGroup.exchangeRate,
-            timestamp: targetGroup.exchangeRateTimestamp ?? new Date(),
-            source: targetGroup.exchangeRateSource ?? "eki_static_reference_v1",
-          })
-        : targetGroup.totalAmount;
+      await takeOffVendorGroup(targetGroup, promoDiscount, checkoutCurrency);
       grandTotal = vendorGroups.reduce((sum, group) => sum + group.normalizedTotalAmount, 0);
     }
 
+    // ─── App welcome offer (Home Cook handbook AD07) ──
+    // The seller pays it, like a promo code, and the two don't stack.
+    const welcomeHolds = new Map<string, SellerDiscountPick>();
+    if (!promoCodeApplied) {
+      for (const group of vendorGroups) {
+        const grant = await appWelcomeService.pick(buyerId, group.vendorId, group.currency);
+        const off = grant ? discountOn(grant.terms, group.subtotalAmount) : 0;
+        if (!grant || off <= 0) continue;
+        await takeOffVendorGroup(group, off, checkoutCurrency);
+        group.welcomeDiscountAmount = off;
+        group.welcomeDiscountLabel = grant.label;
+        welcomeHolds.set(group.vendorId, grant);
+      }
+      grandTotal = vendorGroups.reduce((sum, group) => sum + group.normalizedTotalAmount, 0);
+    }
+    const welcomeTotal = vendorGroups.reduce((sum, group) => sum + (group.welcomeDiscountAmount ?? 0), 0);
+
     // ─── Step 2e2: Hot Deal campaign auto-apply (platform-funded, vendor payout unaffected) ──
-    // Skips if a promo code was already applied — campaign and promo discounts do not stack.
+    // Skips if a promo code or an app welcome offer was already applied — they do not stack.
 
     let campaignDiscountAmount = 0;
     let appliedCampaignId: string | undefined;
     let appliedCampaignTitle: string | undefined;
-    if (!promoCodeApplied) {
+    if (!promoCodeApplied && welcomeTotal === 0) {
       const eligibleCampaigns = await campaignsService.listEligibleForUser(buyerId);
       const best = eligibleCampaigns.find(
         (c) => c.type === "HOT_DEAL" && c.discountType && c.discountValue != null && c.discountValue > 0,
@@ -510,6 +537,8 @@ class PaymentsService {
             commissionBps: group.commissionBps,
             withdrawalFeeBps: group.withdrawalFeeBps,
             totalAmount: group.totalAmount,
+            sellerDiscountAmount: group.welcomeDiscountAmount ?? 0,
+            sellerDiscountLabel: group.welcomeDiscountAmount ? group.welcomeDiscountLabel ?? null : null,
             currency: group.currency,
             checkoutCurrency: group.currency !== checkoutCurrency ? checkoutCurrency : null,
             normalizedTotalAmount: group.currency !== checkoutCurrency ? group.normalizedTotalAmount : null,
@@ -586,6 +615,12 @@ class PaymentsService {
             where: { id: vendorWallet.id },
             data: { pendingBalance: { increment: payment.vendorEarningsAmount } },
           });
+        }
+
+        const welcomeGrant = welcomeHolds.get(group.vendorId);
+        if (welcomeGrant && group.welcomeDiscountAmount) {
+          await holdSellerDiscount(tx, welcomeGrant, order.id, group.welcomeDiscountAmount, false);
+          if (stripeAmount === 0) await markSellerDiscountsUsed(tx, order.id);
         }
 
         // Redeem promo code if applicable for this vendor
@@ -689,11 +724,12 @@ class PaymentsService {
         orderIds,
         amount: grandTotal,
         currency: checkoutCurrency,
-        discountAmount: promoDiscount + campaignDiscountAmount,
+        discountAmount: promoDiscount + campaignDiscountAmount + welcomeTotal,
         promoCode: promoCodeApplied,
         campaignId: appliedCampaignId,
         campaignTitle: appliedCampaignTitle,
         campaignDiscount: campaignDiscountAmount || undefined,
+        welcomeDiscount: welcomeTotal || undefined,
         conversionApplied: vendorGroups.some((g) => g.currency !== checkoutCurrency),
       };
     }
@@ -771,11 +807,12 @@ class PaymentsService {
       orderIds,
       amount: grandTotal,
       currency: checkoutCurrency,
-      discountAmount: promoDiscount + campaignDiscountAmount,
+      discountAmount: promoDiscount + campaignDiscountAmount + welcomeTotal,
       promoCode: promoCodeApplied,
       campaignId: appliedCampaignId,
       campaignTitle: appliedCampaignTitle,
       campaignDiscount: campaignDiscountAmount || undefined,
+      welcomeDiscount: welcomeTotal || undefined,
       conversionApplied: vendorGroups.some((g) => g.currency !== checkoutCurrency),
     };
   }

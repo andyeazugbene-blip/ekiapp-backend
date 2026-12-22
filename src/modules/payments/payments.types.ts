@@ -53,6 +53,8 @@ export type CreatePaymentIntentResponse = {
   campaignId?: string;
   campaignTitle?: string;
   campaignDiscount?: number;
+  /** Taken off by the app welcome offer; the seller pays it. */
+  welcomeDiscount?: number;
   /** Present only when at least one vendor's native currency differed from
    * the checkout currency — lets the buyer see that a conversion happened. */
   conversionApplied?: boolean;

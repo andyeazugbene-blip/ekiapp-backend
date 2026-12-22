@@ -6,6 +6,8 @@ import { decideCookingDays } from "../home-cook/cooking-day-minimum";
 import { experiencesService } from "../home-cook/experiences.service";
 import { membershipTrialService } from "../subscriptions/membership-trial.service";
 import { demandService } from "../home-cook/demand.service";
+import { sendAppWelcomeReminders } from "../growth/app-welcome-reminder";
+import { loyaltyService } from "../growth/loyalty.service";
 import { Router, type Request, type Response } from "express";
 
 import { logger } from "../../lib/logger";
@@ -459,6 +461,8 @@ const jobs: [string, string, () => Promise<Record<string, unknown>>][] = [
   ["home-cook-events", "Home Cook: event minimums and finished events", () => experiencesService.sweep()],
   ["membership-trials", "Membership: card-free trial reminders and trial end", () => membershipTrialService.sweep()],
   ["demand-alerts", "Waitlists: tell waiting buyers once a meal is back", () => demandService.sweep()],
+  ["loyalty-stamps", "Loyalty: stamps for finished orders, take back refunded ones", () => loyaltyService.sweep()],
+  ["app-welcome-reminders", "App invite: the one day-7 reminder, only with the store's email permission", () => sendAppWelcomeReminders()],
   ["home-cook-handover", "Home Cook: pay handed-over orders", () => handoverService.settle()],
   ["escrow-sweep", "escrow timeout/auto-release sweep", runEscrowSweep],
   ["escrow-balance-check", "escrow balance check", runEscrowBalanceCheck],

@@ -282,6 +282,16 @@ export const LAUNCH_SETTINGS = {
     kind: "toggle",
     source: "Home Cook handbook, 19 Dec 2026: AD01 and AD02, without the discount",
   },
+  APP_WELCOME_OFFER: {
+    group: "Web store",
+    label: "App welcome offer",
+    help: "On: web buyers who save their order to the app get the seller's welcome offer (10% off by default) on their next order with that seller. Sellers pay for it and can change it or turn it off. Off: no new offers are given or used.",
+    default: 0,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    source: "Home Cook handbook, 19 Dec 2026: app download incentive. Starts off because it changes prices",
+  },
   HOME_COOK: {
     group: "Home Cook",
     label: "Home Cook",

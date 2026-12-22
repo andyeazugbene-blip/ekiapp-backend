@@ -120,6 +120,21 @@ export const emailTemplates = {
     };
   },
 
+  /** Handbook: the one reminder, day 7 after a web order, only to buyers who ticked that store's email box. */
+  appWelcomeReminder(params: { storeName: string; offer: string | null; until: string; getAppUrl: string; unsubscribeUrl: string }): { subject: string; html: string } {
+    const store = params.storeName.replace(/[\r\n]+/g, " ");
+    return {
+      subject: params.offer ? `${params.offer} your next order from ${store}` : `Follow ${store} in the Eki app`,
+      html: baseLayout(`
+        <h2 style="color: #111827; margin: 0 0 16px;">Get more from ${escapeHtml(params.storeName)}</h2>
+        ${params.offer ? `<p style="color: #374151;">${escapeHtml(params.storeName)} is giving you <strong>${escapeHtml(params.offer)}</strong> your next order in the Eki app, until ${escapeHtml(params.until)}.</p>` : ""}
+        <p style="color: #374151;">In the app you get live updates at every step, hear first about new cooking days and can reorder in one tap. Choose "Ordered on the web?" and use this email address to bring your order in.</p>
+        <a href="${escapeHtml(params.getAppUrl)}" style="display: inline-block; background: #2D6654; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; margin: 16px 0;">Get the Eki app</a>
+        <p style="font-size: 12px; color: #6b7280;">You ticked a box at checkout to get emails from ${escapeHtml(params.storeName)}. This is the only reminder. <a href="${escapeHtml(params.unsubscribeUrl)}" style="color: #6b7280;">Unsubscribe from this store</a></p>
+      `),
+    };
+  },
+
   passwordReset(params: { name: string; resetUrl: string }): { subject: string; html: string } {
     return {
       subject: "Reset your password",
@@ -166,6 +181,8 @@ export const emailTemplates = {
     storeSupportEmail?: string;
     /** Private tracking page, for orders placed on the website. */
     trackUrl?: string;
+    /** Web orders only: one line inviting to the app, with the seller's welcome offer when on. */
+    appInvite?: { offer: string | null; url: string };
     /** Home Cook: when and where the food changes hands. */
     handover?: { label: string; when: string; address: string | null; note: string | null } | null;
   }): { subject: string; html: string } {
@@ -191,6 +208,7 @@ export const emailTemplates = {
         <p style="color: #6b7280; font-size: 14px;">${handover ? "The cook is getting your food ready for this time." : "The vendor will prepare your order and notify you when it ships."}${params.trackUrl ? "" : " You can track your order status in the app."}</p>
         ${params.trackUrl ? `<a href="${params.trackUrl}" style="display: inline-block; background: #2D6654; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; margin: 8px 0 16px;">Track my order</a>
         <p style="color: #6b7280; font-size: 13px;">This link is private. Anyone who has it can see this order.</p>` : ""}
+        ${params.appInvite ? `<p style="color: #374151; font-size: 14px;"><a href="${params.appInvite.url}" style="color: #2D6654; font-weight: 600;">${params.appInvite.offer ? `Track live and get ${escapeHtml(params.appInvite.offer)} your next order in the Eki app.` : "Track live in the Eki app."}</a></p>` : ""}
         ${params.storeSupportEmail ? `<p style="color: #6b7280; font-size: 14px;">For questions about this order, contact <a href="mailto:${params.storeSupportEmail}" style="color: #2D6654;">${params.storeSupportEmail}</a>.</p>` : ""}
       `),
     };

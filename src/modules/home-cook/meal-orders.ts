@@ -17,6 +17,23 @@ export interface CostedMealGroup extends MealGroup {
   commission: Awaited<ReturnType<typeof resolveVendorCommission>>;
   platformFeeInCents: number;
   totalInCents: number;
+  /** Already taken off subtotalInCents; the seller pays it, as with the app welcome offer. */
+  sellerDiscountInCents?: number;
+  sellerDiscountLabel?: string;
+}
+
+/** What each line charges once a seller-paid discount on the group is spread across it. Adds up to the group subtotal. */
+export function mealLineCharges(group: CostedMealGroup): number[] {
+  const off = group.sellerDiscountInCents ?? 0;
+  const original = group.lines.reduce((sum, line) => sum + line.totalInCents, 0);
+  const cut = group.lines.map((line) => (off > 0 ? Math.floor((off * line.totalInCents) / Math.max(1, original)) : 0));
+  let left = off - cut.reduce((sum, value) => sum + value, 0);
+  for (let index = 0; left > 0 && index < cut.length; index += 1) {
+    const take = Math.min(group.lines[index].totalInCents - cut[index], left);
+    cut[index] += take;
+    left -= take;
+  }
+  return group.lines.map((line, index) => line.totalInCents - cut[index]);
 }
 
 export async function costMealGroups(vendorId: string, groups: MealGroup[]): Promise<CostedMealGroup[]> {
@@ -60,6 +77,8 @@ export async function createMealOrders(
         platformFeeAmount: group.platformFeeInCents,
         vendorEarnings: earnings,
         totalAmount: group.totalInCents,
+        sellerDiscountAmount: group.sellerDiscountInCents ?? 0,
+        sellerDiscountLabel: group.sellerDiscountLabel ?? null,
         currency,
         deliveryAddress: group.fulfilment === "LOCAL_DELIVERY" ? input.deliveryAddress : null,
         guestLinkPending: buyer.guestLinkPending,

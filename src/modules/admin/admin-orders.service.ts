@@ -1,5 +1,6 @@
 import { OrderStatus, PaymentStatus, Prisma } from "@prisma/client";
 import type { Request } from "express";
+import { markSellerDiscountsUsed } from "../growth/seller-discounts";
 
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
@@ -132,6 +133,7 @@ export const adminOrdersService = {
           where: { id: orderId, status: { in: ["PENDING", "PAID", "CONFIRMED", "PROCESSING"] } },
           data: { status: "PAID" },
         });
+        await markSellerDiscountsUsed(tx, orderId);
 
         const vendorId = order.vendorId ?? order.items[0]?.vendorId;
         if (vendorId && order.payment && order.payment.vendorEarningsAmount > 0) {

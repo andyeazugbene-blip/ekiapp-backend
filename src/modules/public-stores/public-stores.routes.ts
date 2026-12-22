@@ -1,12 +1,13 @@
 import { Router } from "express";
 
 import { optionalAuthenticate } from "../../middlewares/authenticate";
-import { emailCodeRateLimiter, paymentsRateLimiter, pollVoteRateLimiter } from "../../middlewares/rate-limit";
+import { appPassRateLimiter, emailCodeRateLimiter, paymentsRateLimiter, pollVoteRateLimiter } from "../../middlewares/rate-limit";
 import { asyncHandler } from "../../shared/utils/async-handler";
 import {
   confirmWebStoreFollow,
   createPublicStoreCheckoutSession,
   getPublicMenu,
+  postEarlyPass,
   getPublicStorePromo,
   getPublicStore,
   requestGlobalPublicStoreOrderLookup,
@@ -57,8 +58,9 @@ publicStoresRouter.get("/:slug", asyncHandler(getPublicStore));
 publicStoresRouter.get("/:slug/products", asyncHandler(listPublicStoreProducts));
 publicStoresRouter.get("/:slug/promo/:code", asyncHandler(getPublicStorePromo));
 publicStoresRouter.post("/:slug/events", optionalAuthenticate, asyncHandler(trackPublicStoreEvent));
-publicStoresRouter.get("/:slug/menu", asyncHandler(getPublicMenu));
-publicStoresRouter.post("/:slug/menu/quote", asyncHandler(quotePublicMeals));
+publicStoresRouter.get("/:slug/menu", optionalAuthenticate, asyncHandler(getPublicMenu));
+publicStoresRouter.post("/:slug/menu/quote", optionalAuthenticate, asyncHandler(quotePublicMeals));
+publicStoresRouter.post("/:slug/early-pass", appPassRateLimiter, asyncHandler(postEarlyPass));
 publicStoresRouter.post("/:slug/checkout", optionalAuthenticate, asyncHandler(createPublicStoreCheckoutSession));
 publicStoresRouter.post("/:slug/order-lookup/request", asyncHandler(requestPublicStoreOrderLookup));
 publicStoresRouter.post("/:slug/order-lookup/verify", asyncHandler(verifyPublicStoreOrderLookup));

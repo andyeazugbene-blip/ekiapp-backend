@@ -8,6 +8,8 @@ import { parseMealLines } from "../home-cook/meal-basket.service";
 import { publicStoresService } from "./public-stores.service";
 import { followsService } from "../follows/follows.service";
 import { demandService } from "../home-cook/demand.service";
+import { appWelcomeService } from "../growth/app-welcome.service";
+import { EARLY_COOKIE, earlyAccessService } from "../growth/early-access.service";
 
 const MAX_LIMIT = 50;
 const DEFAULT_LIMIT = 20;
@@ -168,6 +170,7 @@ function parseCheckoutBody(body: unknown) {
     attemptKey: parseAttemptKey(raw.attemptKey),
     previousAttemptKey: parseAttemptKey(raw.previousAttemptKey),
     sellerEmailOptIn: raw.sellerEmailOptIn === true,
+    appToken: typeof raw.appToken === "string" && raw.appToken.length <= 400 ? raw.appToken : undefined,
     items,
     meals,
   };
@@ -252,18 +255,33 @@ export async function verifyPublicStoreOrderLookup(request: Request, response: R
 
 export async function createPublicStoreCheckoutSession(request: Request, response: Response): Promise<void> {
   const slug = parseSlug(request);
-  const input = { ...parseCheckoutBody(request.body), signedInUserId: request.user?.id };
+  const parsed = parseCheckoutBody(request.body);
+  // The Eki app opens this page with a short-lived pass, so the order lands in the app account.
+  const input = { ...parsed, signedInUserId: request.user?.id ?? appWelcomeService.readHandoff(parsed.appToken) ?? undefined };
   const result = await publicStoresService.createGuestCheckoutSession(slug, input);
   response.status(201).json(result);
 }
 
 export async function getPublicMenu(request: Request, response: Response): Promise<void> {
-  response.status(200).json({ menu: await publicStoresService.getMenu(parseSlug(request)) });
+  response.setHeader("Cache-Control", "private, no-store");
+  response.status(200).json({ menu: await publicStoresService.getMenu(parseSlug(request), { userId: request.user?.id, cookie: request.headers.cookie }) });
+}
+
+/** Handbook AD09: swaps the Eki app's pass for an early access cookie on this store's pages. */
+export async function postEarlyPass(request: Request, response: Response): Promise<void> {
+  response.setHeader("Cache-Control", "no-store");
+  const pass = await earlyAccessService.cookieFor(request.body?.appToken, parseSlug(request));
+  if (!pass) {
+    response.status(200).json({ early: false });
+    return;
+  }
+  response.cookie(EARLY_COOKIE, pass.value, { httpOnly: true, sameSite: "lax", secure: request.secure || process.env.NODE_ENV === "production", path: "/", maxAge: pass.maxAgeSeconds * 1000 });
+  response.status(200).json({ early: true });
 }
 
 export async function quotePublicMeals(request: Request, response: Response): Promise<void> {
   const postcode = typeof request.body?.postcode === "string" ? request.body.postcode.trim().slice(0, 20) : "";
-  response.status(200).json(await publicStoresService.quoteMeals(parseSlug(request), parseMealLines(request.body?.meals), postcode || null));
+  response.status(200).json(await publicStoresService.quoteMeals(parseSlug(request), parseMealLines(request.body?.meals), postcode || null, { userId: request.user?.id, cookie: request.headers.cookie }));
 }
 
 export async function requestWebStoreFollow(request: Request, response: Response): Promise<void> {

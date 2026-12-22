@@ -404,6 +404,13 @@ model Vendor {
   membershipTrial                 MembershipTrial?
   demandAlerts                    DemandAlert[]
   cookPolls                       CookPoll[]
+  appWelcomeOffer                 AppWelcomeOffer?
+  appWelcomeGrants                AppWelcomeGrant[]
+  /// Handbook AD09: hours app followers can order a new cooking day before the web link opens to everyone. 0, 1, 3 or 24.
+  earlyAccessHours                Int                       @default(0)
+  loyaltyRule                     LoyaltyRule?
+  loyaltyStamps                   LoyaltyStamp[]
+  loyaltyRewards                  LoyaltyReward[]
   kitchenSchedule                 KitchenSchedule?
   kitchenDeliveryAreas            KitchenDeliveryArea[]
   kitchenDateRules                KitchenDateRule[]
@@ -677,6 +684,9 @@ model Order {
   buyerArrivedAt        DateTime?
   missedAt              DateTime?
   earningsDueAt         DateTime?
+  /// A discount the seller pays for, such as the app welcome offer. It comes off the seller's earnings.
+  sellerDiscountAmount  Int                  @default(0)
+  sellerDiscountLabel   String?
   cookingDayId          String?
   cookingDay            CookingDay?          @relation(fields: [cookingDayId], references: [id], onDelete: SetNull)
   checkout              Checkout?            @relation(fields: [checkoutId], references: [id], onDelete: SetNull)
@@ -5250,6 +5260,8 @@ model CookingDay {
   collection  Boolean          @default(true)
   delivery    Boolean          @default(false)
   publishedAt DateTime?
+  /// Until this moment only the seller's app followers can order. Set once, at first publish.
+  publicFrom  DateTime?
   /// Published while the seller had no membership or trial; counts toward the free monthly cooking days.
   freeDrop    Boolean          @default(false)
   // Cooks only if this many portions are paid by orderBy; otherwise everyone gets their money back.
@@ -5753,4 +5765,106 @@ model CookPollVote {
 
   @@unique([pollId, voterKey])
   @@index([optionId])
+}
+
+/// Home Cook handbook, app download incentive (AD08): what a seller gives web buyers who save their order to the app.
+/// No row means the default: on, 10% off.
+model AppWelcomeOffer {
+  vendorId   String   @id
+  enabled    Boolean  @default(true)
+  /// PERCENT or FIXED
+  kind       String   @default("PERCENT")
+  percent    Int      @default(10)
+  fixedMinor Int?
+  capMinor   Int?
+  updatedAt  DateTime @updatedAt
+  vendor     Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+}
+
+/// One welcome offer per verified contact per seller (AD06). Terms are copied when given, so a later change doesn't touch it.
+model AppWelcomeGrant {
+  id            String    @id @default(cuid())
+  vendorId      String
+  /// The verified email, lower case.
+  contactKey    String
+  userId        String
+  sourceOrderId String
+  kind          String
+  percent       Int?
+  fixedMinor    Int?
+  capMinor      Int?
+  currency      String
+  grantedAt     DateTime  @default(now())
+  expiresAt     DateTime
+  /// GIVEN, HELD while an order waits for payment, USED once that order is paid
+  status        String    @default("GIVEN")
+  orderId       String?
+  heldUntil     DateTime?
+  usedAt        DateTime?
+  discountMinor Int?
+  vendor        Vendor    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@unique([vendorId, contactKey])
+  @@index([userId, status])
+  @@index([orderId])
+}
+
+/// Handbook M13 "Reward your regulars": a stamp card the seller pays for. Off until the seller creates it.
+model LoyaltyRule {
+  vendorId      String   @id
+  enabled       Boolean  @default(false)
+  /// Completed orders needed for one reward.
+  stampsNeeded  Int      @default(5)
+  /// An order counts only from this amount, in the seller's currency.
+  minOrderMinor Int?
+  /// PERCENT or FIXED
+  kind          String   @default("PERCENT")
+  percent       Int?     @default(10)
+  fixedMinor    Int?
+  capMinor      Int?
+  /// How long a reward lasts once earned.
+  rewardDays    Int      @default(60)
+  /// Orders count from when the card first started.
+  startedAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  vendor        Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+}
+
+/// One stamp per completed qualifying order. A refund or cancellation reverses it.
+model LoyaltyStamp {
+  id         String    @id @default(cuid())
+  vendorId   String
+  userId     String
+  orderId    String    @unique
+  earnedAt   DateTime  @default(now())
+  reversedAt DateTime?
+  rewardId   String?
+  vendor     Vendor    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@index([vendorId, userId])
+  @@index([rewardId])
+}
+
+/// A discount earned with stamps. Terms are copied when earned. Not cash: it only comes off an order with that seller.
+model LoyaltyReward {
+  id            String    @id @default(cuid())
+  vendorId      String
+  userId        String
+  kind          String
+  percent       Int?
+  fixedMinor    Int?
+  capMinor      Int?
+  currency      String
+  issuedAt      DateTime  @default(now())
+  expiresAt     DateTime
+  /// GIVEN, HELD while an order waits for payment, USED once paid, REVOKED when a stamp behind it is refunded
+  status        String    @default("GIVEN")
+  orderId       String?
+  heldUntil     DateTime?
+  usedAt        DateTime?
+  discountMinor Int?
+  vendor        Vendor    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@index([userId, vendorId, status])
+  @@index([orderId])
 }

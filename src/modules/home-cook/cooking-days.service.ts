@@ -5,6 +5,7 @@ import { AppError } from "../../shared/errors/app-error";
 import { decideCookingDays } from "./cooking-day-minimum";
 import { localDay } from "./home-cook-eligibility";
 import { membershipTrialService } from "../subscriptions/membership-trial.service";
+import { earlyAccessService, tellFollowersQuietly } from "../growth/early-access.service";
 import { requireKitchen } from "./home-cook-setup.service";
 import { asList, asObject, clockText, dayText, oneOf, optionalText, optionalWholeNumber, requiredText, type Input } from "./input";
 import { dateToDay, dayToDate, emptyUse, left, momentOf, parseWindows } from "./kitchen-calendar";
@@ -152,8 +153,13 @@ export const cookingDaysService = {
       throw new AppError("People have ordered for this day. Stop new orders instead.", 409, undefined, "COOKING_DAY_HAS_ORDERS");
     }
     // A first publish without a membership or trial uses one of the free monthly cooking days.
-    const freeDrop = status === "OPEN" && !day.publishedAt ? await membershipTrialService.claimCookingDrop(vendor.id) : false;
-    await prisma.cookingDay.update({ where: { id }, data: { status, ...(status === "OPEN" && !day.publishedAt ? { publishedAt: new Date(), freeDrop } : {}) } });
+    const firstPublish = status === "OPEN" && !day.publishedAt;
+    const freeDrop = firstPublish ? await membershipTrialService.claimCookingDrop(vendor.id) : false;
+    // Handbook AD09: the early access window is fixed at first publish.
+    const now = new Date();
+    const publicFrom = firstPublish ? await earlyAccessService.publicFromFor(vendor.id, now) : null;
+    const saved = await prisma.cookingDay.update({ where: { id }, data: { status, ...(firstPublish ? { publishedAt: now, freeDrop, publicFrom } : {}) } });
+    if (firstPublish) await tellFollowersQuietly(saved);
     return this.get(userId, id);
   },
 

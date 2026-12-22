@@ -9,6 +9,8 @@ vi.mock("../modules/admin/launch-settings.service", async () => {
 });
 
 import app from "../app";
+import { appWelcomeService } from "../modules/growth/app-welcome.service";
+import { loyaltyService } from "../modules/growth/loyalty.service";
 import { prisma } from "../lib/prisma";
 import { orderTrackPath } from "../modules/public-stores/order-track-link";
 import { publicStoresService } from "../modules/public-stores/public-stores.service";
@@ -35,6 +37,8 @@ const order = {
 beforeEach(() => {
   vi.restoreAllMocks();
   vi.spyOn(homeCookPageData, "services").mockResolvedValue(null);
+  vi.spyOn(appWelcomeService, "offerText").mockResolvedValue(null);
+  vi.spyOn(prisma.order, "findUnique").mockResolvedValue(null);
   vi.spyOn(homeCookPageData, "linkedOrder").mockResolvedValue(null);
   settings.on = true;
   vi.spyOn(publicStoresService, "getStoreBySlug").mockResolvedValue(store);
@@ -120,6 +124,18 @@ describe("after payment", () => {
     const { text } = await request(app).get("/store/mama-chi/confirmed?session_id=cs_1").expect(200);
     expect(text).toContain(orderTrackPath("order-1"));
     expect(text).not.toMatch(/\$5/);
+  });
+
+  it.each([true, false])("a second web order mentions stamps only when the seller has a stamp card (%s)", async (open) => {
+    vi.spyOn(publicStoresService, "getStoreBySlug").mockResolvedValue({ ...(store as object), storeName: "Cash $& Carry" } as never);
+    vi.spyOn(publicStoresService, "getStoreOrdersByCheckoutSession").mockResolvedValue({ paid: true, orders: [{ ...(order as object), trackPath: "/track/x" }] } as never);
+    vi.spyOn(prisma.order, "findUnique").mockResolvedValue({ id: "order-1", buyerId: "b1", createdAt: new Date() } as never);
+    vi.spyOn(prisma.order, "count").mockResolvedValue(2);
+    vi.spyOn(loyaltyService, "isOpen").mockResolvedValue(open);
+    const { text } = await request(app).get("/store/mama-chi/confirmed?session_id=cs_1").expect(200);
+    expect(text).toContain("ordered twice from Cash $&amp; Carry");
+    expect(text.includes("keep your loyalty stamps")).toBe(open);
+    expect(text).not.toContain("<!--eki-app-invite-->");
   });
 
   it("an unpaid one is never called confirmed", async () => {

@@ -102,7 +102,12 @@ const niceDay = (day: string, locale: string) => new Intl.DateTimeFormat(locale,
  * Prices a basket and splits it into orders. Everything the browser sent is
  * looked up again: prices, choices, dates, times, delivery and allergens.
  */
-export async function priceMealBasket(kitchen: Kitchen, lines: MealLineInput[], postcode: string | null, now = new Date()): Promise<MealGroup[]> {
+/** Viewer facts the menu depends on. Early: whether the buyer may order inside a cooking day's early access window. Asked only when a day is in one. */
+export interface MenuViewer { early?: () => Promise<boolean> }
+
+const opensAtText = (at: Date, timeZone: string) => new Intl.DateTimeFormat("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit", timeZone }).format(at);
+
+export async function priceMealBasket(kitchen: Kitchen, lines: MealLineInput[], postcode: string | null, now = new Date(), viewer: MenuViewer = {}): Promise<MealGroup[]> {
   const { vendor, profile, place } = kitchen;
   const meals = await prisma.meal.findMany({
     where: { vendorId: vendor.id, status: "LIVE", productId: { in: lines.map((line) => line.mealId) } },
@@ -112,6 +117,7 @@ export async function priceMealBasket(kitchen: Kitchen, lines: MealLineInput[], 
   const schedule = await loadSchedule(prisma, vendor.id);
   const today = localDay(now, profile.timeZone);
 
+  const mayOrderEarly = days.some((day) => day.publicFrom && day.publicFrom > now) && viewer.early ? await viewer.early() : false;
   const groups = new Map<string, MealGroup>();
   for (const line of lines) {
     const meal = meals.find((entry) => entry.productId === line.mealId);
@@ -119,6 +125,9 @@ export async function priceMealBasket(kitchen: Kitchen, lines: MealLineInput[], 
     const title = meal.product.title;
     const day = line.cookingDayId ? days.find((entry) => entry.id === line.cookingDayId) : null;
     if (line.cookingDayId && (!day || dateToDay(day.date) !== line.date || !meal.cookingDays.some((entry) => entry.cookingDayId === day.id))) throw gone(`${title} isn't available on that cooking day any more.`);
+    if (day?.publicFrom && day.publicFrom > now && !mayOrderEarly) {
+      throw gone(`This cooking day opens to everyone ${opensAtText(day.publicFrom, profile.timeZone)}. ${vendor.storeName}'s followers in the Eki app can order now.`, "EARLY_ACCESS");
+    }
     const method: HomeCookMethod = day ? "COOKING_DAY" : meal.soldBy.includes("READY_MADE") ? "READY_MADE" : "MADE_TO_ORDER";
     if (!meal.soldBy.includes(method)) throw gone(`Choose a cooking day for ${title}.`);
     if (blockersFor(method, kitchen.eligibility).length > 0) throw gone("This kitchen isn't taking orders right now.", "KITCHEN_CLOSED");
@@ -230,7 +239,7 @@ export async function takeReadyMade(tx: Prisma.TransactionClient, lines: PricedM
 }
 
 /** The menu buyers see. Null while there is nothing a buyer could order here. */
-export async function publicMenu(kitchen: Kitchen, now = new Date()) {
+export async function publicMenu(kitchen: Kitchen, now = new Date(), viewer: MenuViewer = {}) {
   const { vendor, profile, place, eligibility } = kitchen;
   const methods = (["COOKING_DAY", "MADE_TO_ORDER", "READY_MADE"] as const).filter((method) => blockersFor(method, eligibility).length === 0);
   if (methods.length === 0) return null;
@@ -247,8 +256,14 @@ export async function publicMenu(kitchen: Kitchen, now = new Date()) {
   const { paused } = schedule.input;
   const open = { rules, use, now, timeZone: profile.timeZone };
 
+  // Handbook AD09: inside the early access window only followers see the day; everyone else is told when it opens.
+  const inWindow = dayRows.filter((day) => day.publicFrom && day.publicFrom > now);
+  const hidden = inWindow.length > 0 && !(viewer.early && (await viewer.early())) ? inWindow : [];
+  const earlyAccess = methods.includes("COOKING_DAY") && !paused && hidden.length > 0
+    ? { opensAt: new Date(Math.min(...hidden.map((day) => (day.publicFrom as Date).getTime()))).toISOString(), opensAtText: opensAtText(new Date(Math.min(...hidden.map((day) => (day.publicFrom as Date).getTime()))), profile.timeZone) }
+    : null;
   const cookingDays = methods.includes("COOKING_DAY") && !paused
-    ? dayRows.flatMap((day) => {
+    ? dayRows.filter((day) => !hidden.includes(day)).flatMap((day) => {
         const date = dateToDay(day.date);
         const used = use.get(date) ?? emptyUse();
         const room = tightest(left(day.maxPortions, used.byCookingDay[day.id]), left(dayLimit(schedule.input, rules.get(date)), used.portions));
@@ -259,7 +274,8 @@ export async function publicMenu(kitchen: Kitchen, now = new Date()) {
         const collection = day.collection && schedule.row.collectionOn;
         const delivery = day.delivery && schedule.row.deliveryOn;
         if (windows.length === 0 || meals.length === 0 || (!collection && !delivery)) return [];
-        return [{ id: day.id, date, name: day.name, orderBy: day.orderBy, windows, collection, delivery, portionsLeft: room, meals, minPortions: day.minPortions, portionsOrdered: used.byCookingDay[day.id] ?? 0 }];
+        const earlyUntil = day.publicFrom && day.publicFrom > now ? day.publicFrom : null;
+        return [{ id: day.id, date, name: day.name, orderBy: day.orderBy, windows, collection, delivery, portionsLeft: room, meals, minPortions: day.minPortions, portionsOrdered: used.byCookingDay[day.id] ?? 0, earlyUntil }];
       })
     : [];
   const orderDates = methods.includes("MADE_TO_ORDER") ? openDates({ schedule: schedule.input, ...open }) : [];
@@ -268,6 +284,7 @@ export async function publicMenu(kitchen: Kitchen, now = new Date()) {
 
   return {
     paused,
+    earlyAccess,
     currency: vendor.currency,
     kitchen: {
       name: vendor.storeName,

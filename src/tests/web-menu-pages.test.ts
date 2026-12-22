@@ -8,6 +8,8 @@ vi.mock("../modules/admin/launch-settings.service", async () => {
 });
 
 import app from "../app";
+import { prisma } from "../lib/prisma";
+import { appWelcomeService } from "../modules/growth/app-welcome.service";
 import type { PublicMenu } from "../modules/home-cook/meal-basket.service";
 import { publicStoresService } from "../modules/public-stores/public-stores.service";
 import { homeCookPageData } from "../modules/public-stores/booking-pages";
@@ -38,6 +40,8 @@ const placed = (id: string, when: string) => ({
 beforeEach(() => {
   vi.restoreAllMocks();
   vi.spyOn(homeCookPageData, "services").mockResolvedValue(null);
+  vi.spyOn(appWelcomeService, "offerText").mockResolvedValue(null);
+  vi.spyOn(prisma.order, "findUnique").mockResolvedValue(null);
   vi.spyOn(homeCookPageData, "linkedOrder").mockResolvedValue(null);
   vi.spyOn(publicStoresService, "getStoreBySlug").mockResolvedValue(store as never);
   vi.spyOn(publicStoresService, "listStoreProducts").mockResolvedValue({ items: [], nextCursor: null } as never);

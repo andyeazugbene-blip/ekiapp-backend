@@ -45,7 +45,7 @@ function orderData(menu: PublicMenu, meal: MenuMeal) {
 }
 
 /** B03: size, choices, date, time and how to get it, then one button. */
-export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuMeal): string {
+export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuMeal, appPrompts = false): string {
   const locale = menu.kitchen.dateLocale;
   const price = (cents: number) => esc(menuMoney(cents, menu.currency, locale));
   const storeHref = `/store/${encodeURIComponent(store.storeSlug)}`;
@@ -72,6 +72,7 @@ export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuM
       ${meal.storage ? `<p class="hint">${STORAGE_WORDS[meal.storage]}.${meal.useBy ? ` Use by ${esc(new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${meal.useBy}T00:00:00Z`)))}.` : ""}</p>` : ""}
       ${closed ? `<p class="menu-note is-closed">${menu.paused ? "This kitchen isn't taking new orders right now." : "This meal is sold out."}</p>
       ${menu.paused || store.isTest ? "" : renderAlertWidget({ slug: store.storeSlug, kind: "WAITLIST", id: meal.id, heading: "Tell me when it's back", wording: waitlistWording(store.storeName, meal.title), button: "Email me once", done: "You're on the list." })}
+      ${appPrompts && !store.isTest ? `<p class="hint">App followers hear first when ${esc(store.storeName)} opens the next cooking day. <a href="/get-app">Follow in the app</a></p>` : ""}
       <p><a class="meal-back" href="${storeHref}#meals">See the rest of the menu →</a></p>` : `<form id="meal-form" novalidate>
         ${sizes}${groups}
         <fieldset><legend>When do you want it?</legend><div id="meal-dates"></div></fieldset>
