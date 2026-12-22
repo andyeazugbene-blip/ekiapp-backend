@@ -3,6 +3,7 @@ import type { Prisma, Review } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
 import { CURSOR_ORDER_BY } from "../../shared/constants";
 import { AppError } from "../../shared/errors/app-error";
+import { shareWording } from "./review-share";
 import type { AdminListReviewsQuery, CreateReviewInput, ListReviewsQuery, ModerateReviewInput } from "./reviews.types";
 
 interface PublicReview {
@@ -35,7 +36,9 @@ export const reviewsService = {
     }
     const existing = await prisma.review.findFirst({ where: { buyerId, orderId: input.orderId, productId: input.productId ?? null } });
     if (existing) throw new AppError("Already reviewed", 409);
-    return prisma.review.create({ data: { buyerId, vendorId: input.vendorId, productId: input.productId ?? null, orderId: input.orderId, rating: input.rating, comment: input.comment ?? null, status: "PENDING" } });
+    const store = input.shareOk ? await prisma.vendor.findUnique({ where: { id: input.vendorId }, select: { storeName: true } }) : null;
+    const share = store ? { shareOk: true, shareOkAt: new Date(), shareWording: shareWording(store.storeName) } : {};
+    return prisma.review.create({ data: { buyerId, vendorId: input.vendorId, productId: input.productId ?? null, orderId: input.orderId, rating: input.rating, comment: input.comment ?? null, status: "PENDING", ...share } });
   },
 
   async listPublicReviews(query: ListReviewsQuery): Promise<PublicReviewsResponse> {

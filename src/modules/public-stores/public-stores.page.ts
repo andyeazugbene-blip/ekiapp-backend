@@ -13,7 +13,8 @@ import { readOrderTrackToken } from "./order-track-link";
 import type { OpenDateChange } from "../home-cook/kitchen-changes.service";
 import { ORDER_ACTION_STYLES, renderOrderActions } from "./order-actions";
 import { APP_INVITE_STYLES, renderConfirmationInvite, renderTrackInvite } from "./app-invite";
-import { APP_PASS_JS, loadWebStoreFeatures, renderMadeWithEki, renderAppBar, renderFollow, renderSellerPermission, WIDGET_STYLES, type WebStoreFeatures } from "./page-widgets";
+import { renderReviewSection } from "./review-widget";
+import { APP_PASS_JS, loadWebStoreFeatures, renderMadeWithEki, renderAppBar, renderFollow, renderNewBuyerBanner, renderNewBuyerCard, renderSellerPermission, WIDGET_STYLES, type WebStoreFeatures } from "./page-widgets";
 import { NO_INDEX, productHead, publicOrigin, scriptJson, storeHead } from "./public-seo";
 import { publicStoresService } from "./public-stores.service";
 import type { PublicProduct, PublicStore, PublicStoreTrackedOrder } from "./public-stores.types";
@@ -88,8 +89,8 @@ function statusSteps({ status, handover }: PublicStoreTrackedOrder) {
     { key: "placed", label: "Order placed", helper: "Order received" },
     { key: "accepted", label: "Vendor confirmed", helper: "Order approved" },
     { key: "preparing", label: "Preparing your order", helper: "In progress..." },
-    { key: "dispatched", label: "Dispatched", helper: "Pending" },
-    { key: "delivered", label: "Delivered", helper: "Pending" },
+    { key: "dispatched", label: "Dispatched", helper: "On its way" },
+    { key: "delivered", label: "Delivered", helper: "Your order has arrived" },
   ];
 
   const order = ["placed", "accepted", "preparing", "dispatched", "delivered"];
@@ -97,7 +98,8 @@ function statusSteps({ status, handover }: PublicStoreTrackedOrder) {
 
   return steps.map((step, index) => ({
     ...step,
-    complete: index < activeIndex,
+    // The last step is finished as soon as it is reached.
+    complete: index < activeIndex || (index === activeIndex && status === "delivered"),
     active: index === activeIndex,
   }));
 }
@@ -835,6 +837,7 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
     ${renderTopbar(`<a class="top-btn" id="top-cart-button" href="/store/${encodeURIComponent(store.storeSlug)}/cart">View Cart (0)</a>`)}
     ${renderStoreHeader(store, features)}
     <div class="container">
+      ${renderNewBuyerBanner(features)}
       ${both ? renderSectionTabs(store, newestFirst) : ""}
       ${menu ? renderMenuSection(store, menu) : ""}
       ${services ? renderServicesSection(store.storeSlug, store.storeName, services) : ""}
@@ -992,6 +995,7 @@ function renderMealPage(store: PublicStore, menu: PublicMenu, meal: MenuMeal, fe
   <div class="shell">
     ${renderAppBar(store, features)}
     ${renderTopbar(`<a class="top-btn" id="meal-cart-button" href="/store/${encodeURIComponent(store.storeSlug)}/cart">View Cart</a>`)}
+    <div class="container">${renderNewBuyerBanner(features)}</div>
     ${renderMealBody(store, menu, meal, features.appPrompts)}
   </div>
 </body>
@@ -1688,6 +1692,7 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
               </div>
               <div id="promo-message" style="margin-top:6px;font-size:11px;color:#6b7280"></div>
             </div>
+            ${renderNewBuyerCard(features)}
             ${renderSellerPermission(store, features)}
             <div class="form-card">
               <p class="section-label">Payment</p>
@@ -1733,6 +1738,62 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
         if(welcome.kind !== 'FIXED' && welcome.capMinor) off = Math.min(off, Number(welcome.capMinor));
         return Math.max(0, Math.min(off, base));
       }
+      // ─── First-order offer ───────────────────────────────────────────────
+      // The server works it out for this basket; the page only shows the answer.
+      var offerCard = document.getElementById('new-buyer-card');
+      var newBuyer = null, proof = null, proofEmail = '', offerRun = 0, codeSent = false;
+      function newBuyerOff(){ return newBuyer && !promoCode && !welcome ? newBuyer.minor : 0; }
+      function offerSay(text, tone){ var say = document.getElementById('new-buyer-say'); say.textContent = text || ''; say.className = 'say' + (tone ? ' is-' + tone : ''); }
+      function offerPost(path, body){
+        return fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/new-buyer/' + path, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(body) })
+          .then(function(response){ return response.json().catch(function(){ return {}; }).then(function(data){ if(!response.ok) throw new Error(data.message || data.error || 'That did not work. Please try again.'); return data; }); });
+      }
+      function resetOffer(){
+        proof = null; proofEmail = ''; codeSent = false; newBuyer = null;
+        document.getElementById('new-buyer-ask').hidden = false;
+        document.getElementById('new-buyer-code-row').hidden = true;
+        document.getElementById('new-buyer-code').value = '';
+        document.getElementById('new-buyer-go').textContent = 'Use this offer';
+      }
+      function askNewBuyer(){
+        if(!offerCard) return;
+        offerCard.hidden = Boolean(welcome);
+        var run = ++offerRun;
+        if(welcome || !(proof || appPass)) { newBuyer = null; return; }
+        if(promoCode) { newBuyer = null; offerSay("This offer can't be used with a promo code."); return; }
+        offerPost('quote', { proof: proof || undefined, appToken: appPass || undefined, items: readCart(), meals: mealLines(), postcode: String(form.elements.postcode.value || '').trim(), phone: String(form.elements.phone.value || '').trim() })
+          .then(function(data){
+            if(run !== offerRun) return;
+            newBuyer = data.off;
+            if(newBuyer){ document.getElementById('new-buyer-ask').hidden = true; offerSay('Added: ' + formatPrice(newBuyer.minor, newBuyer.currency) + ' off this order.', 'good'); }
+            else if(proof || data.reason) offerSay(data.reason || '');
+            renderSummary();
+          })
+          .catch(function(){ if(run === offerRun){ newBuyer = null; renderSummary(); } });
+      }
+      function setUpOffer(){
+        if(!offerCard) return;
+        var go = document.getElementById('new-buyer-go'), code = document.getElementById('new-buyer-code');
+        go.addEventListener('click', function(){
+          var email = String(form.elements.email.value || '').trim().toLowerCase();
+          if(!/^[^ @]+@[^ @]+[.][^ @]+$/.test(email)){ offerSay('Enter your email above first. We send a code to check it is you.', 'error'); form.elements.email.focus(); return; }
+          if(codeSent && !/^[0-9]{6}$/.test(code.value.trim())){ offerSay('Enter the 6-digit code from your email.', 'error'); code.focus(); return; }
+          go.disabled = true;
+          offerPost(codeSent ? 'confirm' : 'code', codeSent ? { email: email, code: code.value.trim() } : { email: email }).then(function(data){
+            if(!codeSent){
+              codeSent = true; proofEmail = email; document.getElementById('new-buyer-code-row').hidden = false; go.textContent = 'Confirm code';
+              offerSay('We sent a code to ' + email + '.'); code.focus(); return;
+            }
+            proof = data.proof; document.getElementById('new-buyer-ask').hidden = true; offerSay('Checking your basket…'); askNewBuyer();
+          }).catch(function(error){ offerSay(error.message === 'Failed to fetch' ? 'No connection. Please try again.' : error.message, 'error'); }).then(function(){ go.disabled = false; });
+        });
+        code.addEventListener('keydown', function(event){ if(event.key === 'Enter'){ event.preventDefault(); go.click(); } });
+        form.elements.email.addEventListener('input', function(){
+          if(proofEmail && String(form.elements.email.value || '').trim().toLowerCase() !== proofEmail){ resetOffer(); offerSay('You changed your email. Confirm the new one to use this offer.'); renderSummary(); }
+        });
+        form.elements.phone.addEventListener('change', askNewBuyer);
+        askNewBuyer();
+      }
       function showDiscount(label, amount, money){
         document.getElementById('summary-discount-row').style.display = amount > 0 ? 'flex' : 'none';
         document.getElementById('summary-discount-label').textContent = label;
@@ -1774,7 +1835,7 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
         var postcode = String(form.elements.postcode.value || '').trim();
         if(delivers() && !postcode){ renderSummary(); return; }
         fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/menu/quote', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ meals:lines, postcode:postcode }) })
-          .then(function(response){ return response.json().then(function(data){ if(run !== quoteRun) return; if(!response.ok) throw new Error(data.message); quote = data; show(''); renderSummary(); }); })
+          .then(function(response){ return response.json().then(function(data){ if(run !== quoteRun) return; if(!response.ok) throw new Error(data.message); quote = data; show(''); renderSummary(); askNewBuyer(); }); })
           .catch(function(error){ if(run !== quoteRun) return; renderSummary(); show(error && error.message && !/fetch|JSON/i.test(error.message) ? error.message : "We couldn't check your meals. Try again."); });
       }
       function renderSummary(){
@@ -1786,10 +1847,10 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
         var mealDelivery = quote ? quote.groups.reduce(function(sum, group){ return sum + group.deliveryFeeInCents; }, 0) : 0;
         fitForm(cart.length > 0);
         // The welcome offer goes on the first meal order; the server checks it again.
-        var mealOff = quote && quote.groups.length ? welcomeOff(quote.groups[0].subtotalInCents) : 0;
+        var mealOff = quote && quote.groups.length ? (welcome ? welcomeOff(quote.groups[0].subtotalInCents) : newBuyerOff()) : 0;
         if(!cart.length && mealLines().length){
           if(itemsWrap) itemsWrap.innerHTML = '';
-          showDiscount(welcome ? welcome.label : '', mealOff, meals.money);
+          showDiscount(welcome ? welcome.label : newBuyer ? newBuyer.label : '', mealOff, meals.money);
           document.getElementById('summary-subtotal').textContent = meals.money(mealTotal);
           document.getElementById('summary-delivery').textContent = !delivers() ? 'Free, you collect' : quote ? (mealDelivery ? meals.money(mealDelivery) : 'Free') : 'Add your address';
           document.getElementById('summary-total').textContent = meals.money(mealTotal - mealOff + mealDelivery);
@@ -1826,6 +1887,9 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
           // Meals take the welcome offer first, as on the server.
           discount = mealLines().length ? mealOff : welcomeOff(subtotal);
           label = welcome.label;
+        } else if(newBuyerOff() > 0){
+          discount = newBuyerOff();
+          label = newBuyer.label;
         }
         showDiscount(label, discount, function(amount){ return formatPrice(amount, currency); });
         document.getElementById('summary-subtotal').textContent = formatPrice(subtotal + mealTotal, currency);
@@ -1841,7 +1905,7 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
       if(appPass){
         fetch('/api/web-orders/welcome-quote', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ appToken: appPass, slug: storeSlug }) })
           .then(function(response){ return response.ok ? response.json() : { offer: null }; })
-          .then(function(data){ welcome = data && data.offer ? data.offer : null; renderSummary(); })
+          .then(function(data){ welcome = data && data.offer ? data.offer : null; renderSummary(); askNewBuyer(); })
           .catch(function(){});
       }
       fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/events', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ event:'start_checkout', source:'direct' }) }).catch(function(){});
@@ -1871,12 +1935,14 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
           items: cart
         };
         if(appPass) payload.appToken = appPass;
+        if(newBuyerOff() > 0){ payload.newBuyerShown = true; if(proof) payload.newBuyerProof = proof; }
         if(mealLines().length) payload.meals = mealLines();
         startPayment(payload, true).then(function(url){
           // Stays disabled while the payment page opens, so a second tap does nothing.
           window.location.href = url;
         }).catch(function(error){
           setPaying(false);
+          if(error && error.code === 'NEW_BUYER_OFFER_GONE' && offerCard){ resetOffer(); offerSay(''); renderSummary(); }
           show(error && error.message ? error.message : 'Could not start payment.');
         });
       });
@@ -1931,7 +1997,9 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
               try { localStorage.removeItem(attemptStore); } catch (_error) {}
               if(mayRetry) return startPayment(payload, false);
             }
-            throw new Error(data.message || data.error || 'Could not start payment.');
+            var problem = new Error(data.message || data.error || 'Could not start payment.');
+            problem.code = data.code;
+            throw problem;
           });
         });
       }
@@ -1947,6 +2015,7 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
         if(idx >= 0 && idx < cart.length) cart.splice(idx, 1);
         writeCart(cart);
         renderSummary();
+        askNewBuyer();
       });
       // ─── Promo apply handler ─────────────────────────────────────────────
       function applyPromo(){
@@ -1960,11 +2029,11 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
             return response.json();
           })
           .then(function(data){
-            if(data && data.promo){ promo = data.promo; promoCode = code; if(msg) msg.textContent = '✅ Coupon applied!'; renderSummary(); }
-            else { promo = null; promoCode = ''; if(msg) msg.textContent = '❌ Invalid code'; renderSummary(); }
+            if(data && data.promo){ promo = data.promo; promoCode = code; if(msg) msg.textContent = '✅ Coupon applied!'; renderSummary(); askNewBuyer(); }
+            else { promo = null; promoCode = ''; if(msg) msg.textContent = '❌ Invalid code'; renderSummary(); askNewBuyer(); }
           })
           .catch(function(){
-            promo = null; promoCode = ''; if(msg) msg.textContent = '❌ Invalid or expired code'; renderSummary();
+            promo = null; promoCode = ''; if(msg) msg.textContent = '❌ Invalid or expired code'; renderSummary(); askNewBuyer();
           });
       }
       document.getElementById('apply-promo')?.addEventListener('click', applyPromo);
@@ -1977,6 +2046,7 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
         askQuote();
       }
       renderSummary();
+      setUpOffer();
     })();
   </script>
 </body>
@@ -2041,7 +2111,7 @@ function renderUnpaidPage(store: PublicStore): string {
 </html>`;
 }
 
-function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder, ended: "cancelled" | "refunded" | null, features: WebStoreFeatures, change: OpenDateChange | null, token: string): string {
+function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder, ended: "cancelled" | "refunded" | null, features: WebStoreFeatures, change: OpenDateChange | null, token: string, review = ""): string {
   const steps = statusSteps(order).map((step) => `
     <div class="step${step.complete ? " complete" : ""}${step.active ? " active" : ""}">
       <div class="step-dot">${step.complete ? "✓" : ""}</div>
@@ -2121,6 +2191,7 @@ function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder, end
           <div class="timeline-simple">${steps}</div>`}
 
           ${ended ? "" : renderHandover(order) + renderOrderActions(order.handover, change, order.items.map((item) => ({ id: item.productId, name: item.name })), token)}
+          ${review}
           <p class="section-label"${order.handover ? ` style="margin-top:24px"` : ""}>Your Order</p>
           <div class="order-summary-box">
             <h3>Items</h3>
@@ -2393,7 +2464,7 @@ export async function getPrivateTrackPage(request: Request, response: Response):
       }
     }
     const { store, order, ended, dateChange } = await publicStoresService.getStoreOrderById(orderId);
-    const page = renderTrackPage(store, order, ended, await loadWebStoreFeatures(store), dateChange, String(request.params.token));
+    const page = renderTrackPage(store, order, ended, await loadWebStoreFeatures(store), dateChange, String(request.params.token), ended ? "" : await renderReviewSection(orderId, String(request.params.token)));
     response.status(200).send(page.replace("</body>", renderRatesInit(await getExchangeRates(), order.currency) + (await renderMadeWithEki(store)) + "</body>"));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode ?? 500;

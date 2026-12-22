@@ -85,6 +85,7 @@ beforeEach(() => {
       meal: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
       vendorFollow: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       sellerPermission: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      $executeRaw: vi.fn(), review: { updateMany: vi.fn() },
       serviceBooking: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
     };
     return cb(tx);
@@ -172,6 +173,7 @@ describe("deleteAccount — real, non-cosmetic deletion", () => {
         meal: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         vendorFollow: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
         sellerPermission: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        $executeRaw: vi.fn(), review: { updateMany: vi.fn() },
       serviceBooking: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         pushToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       };
@@ -213,6 +215,7 @@ describe("deleteAccount — real, non-cosmetic deletion", () => {
         meal: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         vendorFollow: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
         sellerPermission: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        $executeRaw: vi.fn(), review: { updateMany: vi.fn() },
       serviceBooking: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         pushToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       };
@@ -249,6 +252,7 @@ describe("deleteAccount — real, non-cosmetic deletion", () => {
         meal: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         vendorFollow: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
         sellerPermission: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        $executeRaw: vi.fn(), review: { updateMany: vi.fn() },
       serviceBooking: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         pushToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       };
@@ -282,6 +286,7 @@ describe("deleteAccount — real, non-cosmetic deletion", () => {
         meal: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         vendorFollow: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
         sellerPermission: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        $executeRaw: vi.fn(), review: { updateMany: vi.fn() },
       serviceBooking: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         pushToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       };

@@ -6,6 +6,8 @@ export interface CreateReviewInput {
   productId?: string;
   rating: number; // 1-5
   comment?: string;
+  /** The buyer ticked the box: the seller may show these words with their first name. */
+  shareOk?: boolean;
 }
 
 export interface ListReviewsQuery {

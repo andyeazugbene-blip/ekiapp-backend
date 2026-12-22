@@ -149,6 +149,7 @@ const STATIC_PAGES = ["/", "/store", "/sell", "/help", "/find-order", "/privacy"
 /** A sitemap file may hold 50,000 addresses. */
 const MAX_SITEMAP_PRODUCTS = 35_000;
 const MAX_SITEMAP_MEALS = 10_000;
+const MAX_SITEMAP_SEASONS = 2_000;
 
 /** Every open, real store with something on sale, its products and its meals. Demo and suspended stores stay out. */
 export async function getSitemap(_request: Request, response: Response): Promise<void> {
@@ -166,6 +167,13 @@ export async function getSitemap(_request: Request, response: Response): Promise
     take: MAX_SITEMAP_MEALS,
   }) : [];
 
+  const seasons = await launchSettingsService.isOn("HOME_COOK") ? await prisma.seasonalEvent.findMany({
+    where: { status: "PUBLISHED", orderBy: { gt: new Date() }, vendor: { isSuspended: false, isTest: false } },
+    select: { id: true, updatedAt: true, vendor: { select: { storeSlug: true } } },
+    orderBy: { updatedAt: "desc" },
+    take: MAX_SITEMAP_SEASONS,
+  }) : [];
+
   const entry = (url: string, updated?: Date) =>
     `<url><loc>${attr(url)}</loc>${updated ? `<lastmod>${updated.toISOString().slice(0, 10)}</lastmod>` : ""}</url>`;
 
@@ -180,6 +188,7 @@ export async function getSitemap(_request: Request, response: Response): Promise
     ...[...stores].map(([slug, updated]) => entry(storeUrl(slug), updated)),
     ...products.map((product) => entry(productUrl(product.vendor.storeSlug, product.id), product.updatedAt)),
     ...meals.map((meal) => entry(`${publicOrigin()}${mealPath(meal.vendor.storeSlug, meal.productId)}`, meal.updatedAt)),
+    ...seasons.map((season) => entry(`${storeUrl(season.vendor.storeSlug)}/season/${encodeURIComponent(season.id)}`, season.updatedAt)),
   ];
   response.setHeader("Cache-Control", "public, max-age=3600, s-maxage=3600");
   response.type("application/xml").send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join("\n")}\n</urlset>\n`);

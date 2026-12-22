@@ -20,8 +20,12 @@ import {
   verifyPublicStoreOrderLookup,
   verifyGlobalPublicStoreOrderLookup,
   postOrderAction,
+  postWebReview,
   requestDemandAlert,
   confirmDemandAlert,
+  confirmNewBuyerCode,
+  quoteNewBuyerOffer,
+  requestNewBuyerCode,
   getPublicPoll,
   votePublicPoll,
 } from "./public-stores.controller";
@@ -31,6 +35,7 @@ import { getTicketCalendar, postBookingAction, postBookingCode, postBookingReque
 /** Private links: whoever holds the signed token may act on that one order or payment. Mounted at /api/public. */
 export const privateLinksRouter = Router();
 privateLinksRouter.post("/orders/:token/actions", paymentsRateLimiter, asyncHandler(postOrderAction));
+privateLinksRouter.post("/orders/:token/review", paymentsRateLimiter, asyncHandler(postWebReview));
 privateLinksRouter.post("/pay/:token", paymentsRateLimiter, optionalAuthenticate, asyncHandler(postPay));
 privateLinksRouter.post("/bookings/:token/:action", paymentsRateLimiter, asyncHandler(postBookingAction));
 privateLinksRouter.post("/sessions/:id/checkout", paymentsRateLimiter, asyncHandler(postSessionCheckout));
@@ -51,6 +56,9 @@ publicStoresRouter.post("/:slug/follow/confirm", emailCodeRateLimiter, asyncHand
 publicStoresRouter.post("/:slug/bookings/code", emailCodeRateLimiter, asyncHandler(postBookingCode));
 publicStoresRouter.post("/:slug/alerts/request", emailCodeRateLimiter, asyncHandler(requestDemandAlert));
 publicStoresRouter.post("/:slug/alerts/confirm", emailCodeRateLimiter, asyncHandler(confirmDemandAlert));
+publicStoresRouter.post("/:slug/new-buyer/code", emailCodeRateLimiter, asyncHandler(requestNewBuyerCode));
+publicStoresRouter.post("/:slug/new-buyer/confirm", emailCodeRateLimiter, asyncHandler(confirmNewBuyerCode));
+publicStoresRouter.post("/:slug/new-buyer/quote", appPassRateLimiter, optionalAuthenticate, asyncHandler(quoteNewBuyerOffer));
 publicStoresRouter.get("/:slug/polls/:pollId", optionalAuthenticate, asyncHandler(getPublicPoll));
 publicStoresRouter.post("/:slug/polls/:pollId/vote", pollVoteRateLimiter, optionalAuthenticate, asyncHandler(votePublicPoll));
 publicStoresRouter.post("/:slug/bookings", emailCodeRateLimiter, asyncHandler(postBookingRequest));

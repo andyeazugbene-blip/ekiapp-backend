@@ -279,10 +279,11 @@ export const campaignsService = {
   async options(userId: string, now = new Date()) {
     const vendor = await seller(userId);
     const timeZone = zoneOf(vendor);
-    const [products, days, codes] = await Promise.all([
+    const [products, days, codes, seasons] = await Promise.all([
       prisma.product.findMany({ where: { vendorId: vendor.id, OR: [{ offerType: "FOODSTUFF", isActive: true, status: "PUBLISHED" }, { meal: { status: "LIVE" } }] }, select: { id: true, title: true, offerType: true }, orderBy: { title: "asc" }, take: 200 }),
       prisma.cookingDay.findMany({ where: { vendorId: vendor.id, status: "OPEN", orderBy: { gt: now }, OR: [{ publicFrom: null }, { publicFrom: { lte: now } }] }, select: { id: true, name: true, date: true }, orderBy: { date: "asc" }, take: 30 }),
       prisma.promoCode.findMany({ where: { vendorId: vendor.id, isActive: true, OR: [{ validUntil: null }, { validUntil: { gt: now } }] }, select: { id: true, code: true, maxUses: true, usedCount: true }, orderBy: { createdAt: "desc" }, take: 50 }),
+      prisma.seasonalEvent.findMany({ where: { vendorId: vendor.id, status: "PUBLISHED", orderBy: { gt: now } }, select: { id: true, title: true }, orderBy: { eventOn: "asc" }, take: 20 }),
     ]);
     const dayWords = (date: Date) => new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(date);
     return {
@@ -290,6 +291,7 @@ export const campaignsService = {
       lastDay: addDays(localDay(now, timeZone), MAX_DAYS_AHEAD - 1),
       items: products.map((row) => ({ id: row.id, title: row.title, meal: row.offerType === "MEAL" })),
       cookingDays: days.map((row) => ({ id: row.id, title: row.name ? `${row.name}, ${dayWords(row.date)}` : dayWords(row.date) })),
+      seasons: seasons.map((row) => ({ id: row.id, title: row.title })),
       codes: codes.filter((row) => row.maxUses === null || row.usedCount < row.maxUses).map((row) => ({ id: row.id, code: row.code })),
     };
   },

@@ -1,5 +1,7 @@
 import { prisma } from "./lib/prisma";
 import { getPublicPollPage } from "./modules/public-stores/poll-page";
+import { getReviewCardPage } from "./modules/growth/review-cards.service";
+import { getSeasonCardPage, getSeasonPage } from "./modules/public-stores/season-page";
 import { getCookingDayCardPage } from "./modules/public-stores/share-cards";
 import { getWrappedCardPage } from "./modules/home-cook/kitchen-wrapped";
 import { getProfitCalculatorPage, getSellStart } from "./modules/public-site/profit-calculator.page";
@@ -80,6 +82,14 @@ const publicHtmlPaths = new Set(["/", "/sell", "/sell/profit-calculator", "/find
 const swaggerAndPublicPagePaths = (req: { path: string }) =>
   req.path === "/api/docs" || req.path.startsWith("/store") || req.path.startsWith("/invite/") || req.path.startsWith("/community-buy/") || req.path.startsWith("/receipt/") || publicHtmlPaths.has(req.path);
 
+// Private pages opened from a signed link run their own inline scripts and show
+// uploaded photos. They hold order details, so everything else stays closed:
+// no outside scripts, and nothing on the page can send data to another site.
+const PRIVATE_LINK_PAGES = ["/track/", "/pay/", "/booking/", "/kitchen-sheets/"];
+const privateLinkHelmet = helmet({
+  contentSecurityPolicy: { directives: { "script-src": ["'self'", "'unsafe-inline'"], "script-src-attr": ["'unsafe-inline'"], "img-src": ["'self'", "data:", "https:"], "connect-src": ["'self'"] } },
+});
+
 app.use((req, res, next) => {
   if (swaggerAndPublicPagePaths(req)) {
     helmet({
@@ -87,6 +97,10 @@ app.use((req, res, next) => {
       crossOriginEmbedderPolicy: false,
       crossOriginResourcePolicy: false,
     })(req, res, next);
+    return;
+  }
+  if (PRIVATE_LINK_PAGES.some((start) => req.path.startsWith(start))) {
+    privateLinkHelmet(req, res, next);
     return;
   }
   helmet()(req, res, next);
@@ -263,6 +277,15 @@ app.get("/store/:slug/card/wrapped", (req, res, next) => {
 });
 app.get("/store/:slug/card/day/:dayId", (req, res, next) => {
   Promise.resolve(getCookingDayCardPage(req, res)).catch(next);
+});
+app.get("/store/:slug/card/review/:reviewId", (req, res, next) => {
+  Promise.resolve(getReviewCardPage(req, res)).catch(next);
+});
+app.get("/store/:slug/card/season/:id", (req, res, next) => {
+  Promise.resolve(getSeasonCardPage(req, res)).catch(next);
+});
+app.get("/store/:slug/season/:id", (req, res, next) => {
+  Promise.resolve(getSeasonPage(req, res)).catch(next);
 });
 app.get("/store/:slug/poll/:pollId", (req, res, next) => {
   Promise.resolve(getPublicPollPage(req, res)).catch(next);

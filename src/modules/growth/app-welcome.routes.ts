@@ -9,6 +9,7 @@ import { authService } from "../auth/auth.service";
 import { appWelcomeService } from "./app-welcome.service";
 import { earlyAccessService } from "./early-access.service";
 import { loyaltyService } from "./loyalty.service";
+import { newBuyerOfferService } from "./new-buyer-offer.service";
 
 function userId(request: Request): string {
   const id = (request as Request & { user?: { id?: string } }).user?.id;
@@ -53,10 +54,14 @@ webOrdersRouter.get("/welcome-offers", authenticate, asyncHandler(async (request
 webOrdersRouter.get("/discounts", authenticate, asyncHandler(async (request: Request, response: Response) => {
   const ids = String(request.query.vendorIds ?? "").split(",").map((id) => id.trim()).filter(Boolean).slice(0, 20);
   const vendors = await prisma.vendor.findMany({ where: { id: { in: ids } }, select: { id: true, currency: true } });
-  const items: { vendorId: string; label: string; terms: Record<string, unknown>; expiresAt: string }[] = [];
+  const items: { vendorId: string; label: string; terms: Record<string, unknown>; expiresAt: string; productIds?: string[]; minOrderMinor?: number | null }[] = [];
   for (const vendor of vendors) {
     const pick = await appWelcomeService.pick(userId(request), vendor.id, vendor.currency);
     if (pick) items.push({ vendorId: vendor.id, label: pick.label, terms: { ...pick.terms, currency: pick.currency }, expiresAt: pick.expiresAt.toISOString() });
+    if (pick) continue;
+    // The app basket holds foodstuffs only, so an offer for one cooking day never shows here.
+    const first = await newBuyerOfferService.pickForAccount(userId(request), vendor.id, vendor.currency);
+    if (first && !first.cookingDayId) items.push({ vendorId: vendor.id, label: first.label, terms: { ...first.terms, currency: first.currency }, expiresAt: first.expiresAt.toISOString(), productIds: first.productIds, minOrderMinor: first.minOrderMinor });
   }
   response.json({ items });
 }));
@@ -81,6 +86,22 @@ loyaltySellerRouter.get("/", asyncHandler(async (request: Request, response: Res
 }));
 loyaltySellerRouter.put("/", asyncHandler(async (request: Request, response: Response) => {
   response.json(await loyaltyService.update(userId(request), body(request)));
+}));
+
+/** Mounted at /growth/new-buyer-offer. M06: the seller's first-order offer. */
+export const newBuyerOfferSellerRouter = Router();
+newBuyerOfferSellerRouter.use(authenticate);
+newBuyerOfferSellerRouter.get("/", asyncHandler(async (request: Request, response: Response) => {
+  response.json(await newBuyerOfferService.sellerView(userId(request)));
+}));
+newBuyerOfferSellerRouter.get("/options", asyncHandler(async (request: Request, response: Response) => {
+  response.json(await newBuyerOfferService.options(userId(request)));
+}));
+newBuyerOfferSellerRouter.post("/", asyncHandler(async (request: Request, response: Response) => {
+  response.status(201).json(await newBuyerOfferService.start(userId(request), body(request)));
+}));
+newBuyerOfferSellerRouter.post("/end", asyncHandler(async (request: Request, response: Response) => {
+  response.json(await newBuyerOfferService.end(userId(request)));
 }));
 
 /** Mounted at /growth/early-access. AD09: the seller's early access window. */

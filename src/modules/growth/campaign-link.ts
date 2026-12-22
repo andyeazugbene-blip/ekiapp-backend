@@ -7,8 +7,9 @@ import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
 import { loadKitchen } from "../home-cook/home-cook-setup.service";
 import { publicMenu } from "../home-cook/meal-basket.service";
+import { seasonsService } from "./seasons.service";
 
-export const CAMPAIGN_LINKS = ["STORE", "ITEM", "COOKING_DAY"] as const;
+export const CAMPAIGN_LINKS = ["STORE", "ITEM", "COOKING_DAY", "SEASON"] as const;
 export type CampaignLinkKind = (typeof CAMPAIGN_LINKS)[number];
 
 export interface LinkState {
@@ -31,6 +32,11 @@ export async function campaignLinkState(
 
   if (link.linkKind === "STORE") return state(vendor.storeName, store);
   if (!link.linkId) return state(vendor.storeName, store, "Choose what the message links to.");
+
+  if (link.linkKind === "SEASON") {
+    const season = await seasonsService.linkState(vendor, link.linkId);
+    return season ? state(season.title, season.problem ? store : season.path, season.problem, season.fact) : state(vendor.storeName, store, "That seasonal page no longer exists.");
+  }
 
   const kitchen = await loadKitchen(vendor.id);
   const menu = kitchen ? await publicMenu(kitchen) : null;

@@ -10,6 +10,7 @@ vi.mock("../modules/admin/launch-settings.service", async () => {
 import app from "../app";
 import { prisma } from "../lib/prisma";
 import { appWelcomeService } from "../modules/growth/app-welcome.service";
+import { newBuyerOfferService } from "../modules/growth/new-buyer-offer.service";
 import type { PublicMenu } from "../modules/home-cook/meal-basket.service";
 import { publicStoresService } from "../modules/public-stores/public-stores.service";
 import { homeCookPageData } from "../modules/public-stores/booking-pages";
@@ -37,10 +38,14 @@ const placed = (id: string, when: string) => ({
   handover: { kind: "COLLECTION", label: "Collection", when, address: "1 Market Row, Leeds", note: "Blue door", cookingDay: null },
 });
 
+// No test may wait for the exchange-rate site; the page then uses its built-in rates.
+vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
+
 beforeEach(() => {
   vi.restoreAllMocks();
   vi.spyOn(homeCookPageData, "services").mockResolvedValue(null);
   vi.spyOn(appWelcomeService, "offerText").mockResolvedValue(null);
+  vi.spyOn(newBuyerOfferService, "publicOffer").mockResolvedValue(null);
   vi.spyOn(prisma.order, "findUnique").mockResolvedValue(null);
   vi.spyOn(homeCookPageData, "linkedOrder").mockResolvedValue(null);
   vi.spyOn(publicStoresService, "getStoreBySlug").mockResolvedValue(store as never);

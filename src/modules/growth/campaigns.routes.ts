@@ -4,6 +4,8 @@ import { authenticate } from "../../middlewares/authenticate";
 import { AppError } from "../../shared/errors/app-error";
 import { asyncHandler } from "../../shared/utils/async-handler";
 import { campaignsService } from "./campaigns.service";
+import { reviewCardsFor } from "./review-cards.service";
+import { seasonsService } from "./seasons.service";
 
 function userId(request: Request): string {
   const id = (request as Request & { user?: { id?: string } }).user?.id;
@@ -24,6 +26,22 @@ campaignsSellerRouter.get("/:id", asyncHandler(async (request: Request, response
 campaignsSellerRouter.put("/:id", asyncHandler(async (request: Request, response: Response) => { response.json(await campaignsService.save(userId(request), body(request), id(request))); }));
 campaignsSellerRouter.post("/:id/schedule", asyncHandler(async (request: Request, response: Response) => { response.json(await campaignsService.schedule(userId(request), id(request), body(request))); }));
 campaignsSellerRouter.post("/:id/cancel", asyncHandler(async (request: Request, response: Response) => { response.json(await campaignsService.cancel(userId(request), id(request))); }));
+
+/** Mounted at /growth/seasons. M08 and M16: seasonal pages. */
+export const seasonsSellerRouter = Router();
+seasonsSellerRouter.use(authenticate);
+seasonsSellerRouter.get("/", asyncHandler(async (request: Request, response: Response) => { response.json(await seasonsService.list(userId(request))); }));
+seasonsSellerRouter.post("/", asyncHandler(async (request: Request, response: Response) => { response.status(201).json(await seasonsService.save(userId(request), body(request))); }));
+seasonsSellerRouter.get("/options", asyncHandler(async (request: Request, response: Response) => { response.json(await seasonsService.options(userId(request))); }));
+seasonsSellerRouter.get("/:id", asyncHandler(async (request: Request, response: Response) => { response.json(await seasonsService.detail(userId(request), id(request))); }));
+seasonsSellerRouter.put("/:id", asyncHandler(async (request: Request, response: Response) => { response.json(await seasonsService.save(userId(request), body(request), id(request))); }));
+seasonsSellerRouter.post("/:id/publish", asyncHandler(async (request: Request, response: Response) => { response.json(await seasonsService.publish(userId(request), id(request))); }));
+seasonsSellerRouter.post("/:id/end", asyncHandler(async (request: Request, response: Response) => { response.json(await seasonsService.end(userId(request), id(request))); }));
+
+/** Mounted at /growth/review-cards. M07: reviews the buyer said may be shown. */
+export const reviewCardsSellerRouter = Router();
+reviewCardsSellerRouter.use(authenticate);
+reviewCardsSellerRouter.get("/", asyncHandler(async (request: Request, response: Response) => { response.json(await reviewCardsFor(userId(request))); }));
 
 /** Mounted at /store-messages for buyers: a campaign opened in the app, and stopping a store's messages. */
 export const storeMessagesRouter = Router();

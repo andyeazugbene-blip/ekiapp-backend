@@ -1,12 +1,15 @@
 /**
  * Discounts a seller pays for and a buyer earned: the app welcome offer and
- * loyalty rewards. One per order, never with a promo code or a Hot Deal, and
- * only for an order placed in the app (or on a page the app opened).
+ * loyalty rewards, and the seller's first-order offer. One per order, never with a promo code or a Hot Deal, and
+ * only for an order placed in the app (or on a page the app opened). The
+ * first-order offer also works on the web once the buyer proves their email.
  */
 import type { Prisma } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
+import { holdNewBuyerOffer, markNewBuyerClaimsUsed } from "./new-buyer-claims";
+import type { NewBuyerPick } from "./new-buyer-offer.service";
 
 export interface DiscountTerms { kind: "PERCENT" | "FIXED"; percent: number | null; fixedMinor: number | null; capMinor: number | null }
 
@@ -18,15 +21,15 @@ export function discountOn(terms: DiscountTerms, baseMinor: number): number {
   return Math.max(0, Math.min(capped, base));
 }
 
-const money = (minor: number, currency: string) => {
+export const moneyText = (minor: number, currency: string) => {
   try { return new Intl.NumberFormat("en-GB", { style: "currency", currency, minimumFractionDigits: minor % 100 === 0 ? 0 : 2 }).format(minor / 100); }
   catch { return `${(minor / 100).toFixed(2)} ${currency}`; }
 };
 
 /** "10% off" or "£3 off", with "up to £5" when capped. */
 export function describeDiscount(terms: DiscountTerms, currency: string): string {
-  const main = terms.kind === "FIXED" ? `${money(terms.fixedMinor ?? 0, currency)} off` : `${terms.percent}% off`;
-  return terms.kind === "PERCENT" && terms.capMinor ? `${main}, up to ${money(terms.capMinor, currency)}` : main;
+  const main = terms.kind === "FIXED" ? `${moneyText(terms.fixedMinor ?? 0, currency)} off` : `${terms.percent}% off`;
+  return terms.kind === "PERCENT" && terms.capMinor ? `${main}, up to ${moneyText(terms.capMinor, currency)}` : main;
 }
 
 export const termsOf = (row: { kind: string; percent: number | null; fixedMinor: number | null; capMinor: number | null }): DiscountTerms => ({
@@ -59,7 +62,7 @@ export async function stillUsable(row: Claimable, now = new Date()): Promise<boo
 }
 
 export interface SellerDiscountPick {
-  source: "welcome" | "loyalty";
+  source: "welcome" | "loyalty" | "new_buyer";
   id: string;
   status: string;
   heldUntil: Date | null;
@@ -95,8 +98,14 @@ export async function pickSellerDiscount(userId: string, vendorId: string, curre
 
 /** Ties the discount to an order inside the checkout transaction. Fails when another checkout took it first. */
 export async function holdSellerDiscount(tx: Prisma.TransactionClient, pick: SellerDiscountPick, orderId: string, discountMinor: number, meals: boolean, now = new Date()): Promise<void> {
+  const heldUntil = new Date(now.getTime() + (meals ? HOLD_MS.meals : HOLD_MS.other));
+  if (pick.source === "new_buyer") {
+    const { vendorId, contactKey, phoneKey, userId, fullMinor } = pick as NewBuyerPick;
+    await holdNewBuyerOffer(tx, { offerId: pick.id, vendorId, contactKey, phoneKey, userId, orderId, discountMinor, fullMinor, heldUntil }, now);
+    return;
+  }
   const where = { id: pick.id, status: pick.status, heldUntil: pick.heldUntil };
-  const data = { status: "HELD", orderId, discountMinor, usedAt: null, heldUntil: new Date(now.getTime() + (meals ? HOLD_MS.meals : HOLD_MS.other)) };
+  const data = { status: "HELD", orderId, discountMinor, usedAt: null, heldUntil };
   const claimed = pick.source === "welcome"
     ? await tx.appWelcomeGrant.updateMany({ where, data })
     : await tx.loyaltyReward.updateMany({ where, data });
@@ -108,6 +117,7 @@ export async function markSellerDiscountsUsed(tx: Prisma.TransactionClient, orde
   const data = { status: "USED", usedAt: now };
   await tx.appWelcomeGrant.updateMany({ where: { orderId, status: "HELD" }, data });
   await tx.loyaltyReward.updateMany({ where: { orderId, status: "HELD" }, data });
+  await markNewBuyerClaimsUsed(tx, orderId, now);
 }
 
 export { NOT_PAID };

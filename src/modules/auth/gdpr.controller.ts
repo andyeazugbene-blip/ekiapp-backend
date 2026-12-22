@@ -4,6 +4,7 @@ import { isDemoPaymentMethod } from "../../shared/test-accounts";
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
 import { AppError } from "../../shared/errors/app-error";
+import { forgetBuyer } from "../growth/forget-buyer";
 import { eraseKitchen, evidenceKeysOf, removeUnusedEvidence } from "../home-cook/home-cook-records";
 
 /**
@@ -207,6 +208,7 @@ export async function deleteAccount(request: Request, response: Response): Promi
     await tx.serviceBooking.updateMany({ where: { buyerId: userId, status: { in: ["REQUESTED", "QUOTED"] } }, data: { status: "CLOSED", cancelReason: "Account deleted" } });
     if (vendor) await tx.serviceBooking.updateMany({ where: { vendorId: vendor.id, status: { in: ["REQUESTED", "QUOTED"] } }, data: { status: "DECLINED", cancelReason: "Seller account deleted" } });
     await tx.sellerPermission.deleteMany({ where: { userId } });
+    await forgetBuyer(tx, userId);
     await tx.pushToken.deleteMany({ where: { userId } });
   });
 

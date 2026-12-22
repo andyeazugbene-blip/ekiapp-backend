@@ -10,6 +10,7 @@ vi.mock("../modules/admin/launch-settings.service", async () => {
 
 import app from "../app";
 import { appWelcomeService } from "../modules/growth/app-welcome.service";
+import { newBuyerOfferService } from "../modules/growth/new-buyer-offer.service";
 import { loyaltyService } from "../modules/growth/loyalty.service";
 import { prisma } from "../lib/prisma";
 import { orderTrackPath } from "../modules/public-stores/order-track-link";
@@ -34,11 +35,16 @@ const order = {
   status: "accepted", source: "backend", backendOrderId: "order-1", backendOrderIds: ["order-1"],
 } as never;
 
+// No test may wait for the exchange-rate site; the page then uses its built-in rates.
+vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
+
 beforeEach(() => {
   vi.restoreAllMocks();
   vi.spyOn(homeCookPageData, "services").mockResolvedValue(null);
   vi.spyOn(appWelcomeService, "offerText").mockResolvedValue(null);
+  vi.spyOn(newBuyerOfferService, "publicOffer").mockResolvedValue(null);
   vi.spyOn(prisma.order, "findUnique").mockResolvedValue(null);
+  vi.spyOn(prisma.order, "findMany").mockResolvedValue([]);
   vi.spyOn(homeCookPageData, "linkedOrder").mockResolvedValue(null);
   settings.on = true;
   vi.spyOn(publicStoresService, "getStoreBySlug").mockResolvedValue(store);
@@ -156,7 +162,9 @@ describe("files for search engines and app links", () => {
   it("the sitemap leaves out demo and suspended stores", async () => {
     const find = vi.spyOn(prisma.product, "findMany").mockResolvedValue([] as never);
     vi.spyOn(prisma.meal, "findMany").mockResolvedValue([] as never);
+    const seasons = vi.spyOn(prisma.seasonalEvent, "findMany").mockResolvedValue([] as never);
     await request(app).get("/sitemap.xml").expect(200).expect("content-type", /xml/);
+    expect(seasons.mock.calls[0][0]).toMatchObject({ where: { status: "PUBLISHED", vendor: { isTest: false, isSuspended: false } } });
     expect(find.mock.calls[0][0]).toMatchObject({ where: { isActive: true, vendor: { isTest: false, isSuspended: false } } });
   });
 

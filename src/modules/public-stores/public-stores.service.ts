@@ -4,6 +4,7 @@ import { PROMO_HOLD_MINUTES, releaseUnusedRedemption } from "../promos/promos.se
 import { eventsService, EVENT_NAMES } from "../events/events.service";
 import { Prisma } from "@prisma/client";
 
+import { lostRace } from "../../lib/lost-race";
 import { prisma } from "../../lib/prisma";
 import { logger } from "../../lib/logger";
 import { stripe } from "../../lib/stripe";
@@ -21,6 +22,8 @@ import { priceMealBasket, publicMenu, type MealLineInput, type PublicMenu } from
 import { costMealGroups, createMealOrders, mealLineCharges, mealLineTitle } from "../home-cook/meal-orders";
 import { appWelcomeService } from "../growth/app-welcome.service";
 import { earlyAccessService } from "../growth/early-access.service";
+import { newBuyerOfferService, placeOffer, type BasketPart, type NewBuyerPick } from "../growth/new-buyer-offer.service";
+import { contactKeyOf } from "../growth/new-buyer-claims";
 import { discountOn, holdSellerDiscount } from "../growth/seller-discounts";
 import { sellerPermissionService } from "../communications/seller-permission.service";
 import { launchSettingsService } from "../admin/launch-settings.service";
@@ -99,6 +102,10 @@ export interface PublicStoreCheckoutInput {
   previousAttemptKey?: string;
   /** The app's short-lived pass, when the app opened this page. Lets the app welcome offer apply. */
   appToken?: string;
+  /** Handbook M06: the buyer proved this email with a code to get the first-order offer. */
+  newBuyerProof?: string;
+  /** The page showed the first-order offer in the total, so the checkout must not quietly charge more. */
+  newBuyerShown?: boolean;
 }
 
 function normalizeStoreSlugKey(value: string): string {
@@ -779,6 +786,21 @@ function reviewSummary(row: { _avg: { rating: number | null }; _count: number } 
   return { rating: average === null ? null : Math.round(average * 10) / 10, reviewCount: row?._count ?? 0 };
 }
 
+const mealPart = (group: { cookingDayId: string | null; lines: { productId: string; totalInCents: number }[] }): BasketPart => ({ cookingDayId: group.cookingDayId, lines: group.lines.map((line) => ({ productId: line.productId, totalMinor: line.totalInCents })) });
+
+/** The first-order offer for this checkout, only for a proven email that is also the one on the order. */
+async function newBuyerFor(vendorId: string, currency: string, input: PublicStoreCheckoutInput, appUserId: string | null, buyer: { id: string }): Promise<NewBuyerPick | null> {
+  if (appUserId) return newBuyerOfferService.pickForAccount(appUserId, vendorId, currency);
+  const email = input.newBuyerProof ? newBuyerOfferService.readProof(input.newBuyerProof, vendorId) : null;
+  if (!input.newBuyerProof) return null;
+  const gone = (message: string) => new AppError(message, 409, undefined, "NEW_BUYER_OFFER_GONE");
+  if (!email) throw gone("Your code for the first-order offer has run out. Ask for a new one, or pay without it.");
+  if (contactKeyOf(email) !== contactKeyOf(input.email)) throw gone("The first-order offer is for the email you confirmed. Use that email, or pay without the offer.");
+  const found = await newBuyerOfferService.pickFor({ userId: buyer.id, email, phone: input.phone }, vendorId, currency);
+  if (!found.pick) throw gone(`${found.reason} Check your new total before you pay.`);
+  return found.pick;
+}
+
 export const publicStoresService = {
   async listPublicStores(limit = 48): Promise<PublicStore[]> {
     // Demo stores stay off the public directory.
@@ -979,6 +1001,31 @@ export const publicStoresService = {
     };
   },
 
+  /**
+   * Handbook M06: what the first-order offer takes off this basket, for the
+   * checkout page. It uses the same rules as the checkout, which decides again.
+   */
+  async quoteNewBuyer(slug: string, input: { proof?: string; appToken?: string; items: PublicStoreCheckoutItemInput[]; meals: MealLineInput[]; postcode: string | null; phone: string | null }, who: MenuWho = {}) {
+    const vendor = await findVendorBySlug(slug);
+    const { currency } = await prisma.vendor.findUniqueOrThrow({ where: { id: vendor.id }, select: { currency: true } });
+    const email = newBuyerOfferService.readProof(input.proof, vendor.id);
+    const appUserId = email ? null : appWelcomeService.readHandoff(input.appToken);
+    const none = (reason: string | null) => ({ off: null, reason });
+    if (!email && !appUserId) return none(input.proof ? "Your code has run out. Ask for a new one." : null);
+    const found = email
+      ? await newBuyerOfferService.pickFor({ userId: "", email, phone: input.phone }, vendor.id, currency, { ownHold: true })
+      : { pick: await newBuyerOfferService.pickForAccount(appUserId!, vendor.id, currency, { ownHold: true }), reason: null };
+    if (!found.pick) return none(found.reason ?? null);
+    const kitchen = input.meals.length > 0 ? await loadKitchen(vendor.id) : null;
+    const groups = kitchen ? await priceMealBasket(kitchen, input.meals, input.postcode, new Date(), { early: () => earlyFor(vendor.id, who) }) : [];
+    const products = input.items.length ? await prisma.product.findMany({ where: { vendorId: vendor.id, isActive: true, id: { in: input.items.map((item) => item.productId) } }, select: { id: true, priceInCents: true } }) : [];
+    const lines = input.items.flatMap((item) => products.filter((product) => product.id === item.productId).map((product) => ({ productId: product.id, totalMinor: product.priceInCents * item.quantity })));
+    const placed = placeOffer(found.pick, groups.map(mealPart), lines.length ? { cookingDayId: null, lines } : null);
+    return placed
+      ? { off: { minor: placed.offMinor, label: found.pick.label, currency: found.pick.currency }, reason: null }
+      : none(await newBuyerOfferService.whyNot(found.pick));
+  },
+
   async createGuestCheckoutSession(
     slug: string,
     input: PublicStoreCheckoutInput,
@@ -1143,18 +1190,31 @@ export const publicStoresService = {
     // app opened this page for the same buyer, never with a promo code. Meals come first.
     const appUserId = input.appToken ? appWelcomeService.readHandoff(input.appToken) : null;
     const welcomeGrant = appUserId && appUserId === buyer.id && !promo ? await appWelcomeService.pick(buyer.id, vendor.id, currency) : null;
-    const welcomeTerms = welcomeGrant?.terms ?? null;
+    // First-order offer (handbook M06): the app's own buyer, or a guest who proved this email with a code.
+    const newBuyer = !welcomeGrant && !promo ? await newBuyerFor(vendor.id, currency, input, appUserId === buyer.id ? buyer.id : null, buyer) : null;
+    const sellerDiscount = welcomeGrant ?? newBuyer;
+    const mealParts = mealGroups.map(mealPart);
+    const foodstuffPart: BasketPart | null = hasFoodstuff ? { cookingDayId: null, lines: pricedItems.map((item) => ({ productId: item.productId, totalMinor: item.totalAmount })) } : null;
+    const placement = newBuyer ? placeOffer(newBuyer, mealParts, foodstuffPart) : null;
+    if ((input.newBuyerProof || input.newBuyerShown) && !welcomeGrant && !promo && !placement) {
+      // The buyer was shown a lower price. Say so instead of charging more.
+      throw new AppError("The first-order offer doesn't apply to this basket any more. Check your new total before you pay.", 409, undefined, "NEW_BUYER_OFFER_GONE");
+    }
+    const discountedMeal = placement ? placement.meal : welcomeGrant && mealGroups.length > 0 ? 0 : null;
     let welcomeMealDiscount = 0;
-    if (welcomeTerms && mealGroups.length > 0) {
-      const [first, ...rest] = mealGroups;
-      welcomeMealDiscount = discountOn(welcomeTerms, first.subtotalInCents);
+    if (sellerDiscount && discountedMeal !== null) {
+      const target = mealGroups[discountedMeal];
+      welcomeMealDiscount = placement ? placement.offMinor : discountOn(sellerDiscount.terms, target.subtotalInCents);
       if (welcomeMealDiscount > 0) {
-        const [costed] = await costMealGroups(vendor.id, [{ ...first, subtotalInCents: first.subtotalInCents - welcomeMealDiscount }]);
-        mealGroups = [{ ...costed, sellerDiscountInCents: welcomeMealDiscount, sellerDiscountLabel: welcomeGrant?.label }, ...rest];
+        const [costed] = await costMealGroups(vendor.id, [{ ...target, subtotalInCents: target.subtotalInCents - welcomeMealDiscount }]);
+        mealGroups = mealGroups.map((group, index) => (index === discountedMeal ? { ...costed, sellerDiscountInCents: welcomeMealDiscount, sellerDiscountLabel: sellerDiscount.label } : group));
         mealsTotalAmount = mealGroups.reduce((sum, group) => sum + group.totalInCents, 0);
       }
     }
-    const welcomeFoodDiscount = welcomeTerms && welcomeMealDiscount === 0 && hasFoodstuff ? discountOn(welcomeTerms, originalSubtotalAmount) : 0;
+    const welcomeFoodDiscount = welcomeMealDiscount > 0 || !hasFoodstuff ? 0 : placement ? placement.offMinor : welcomeGrant ? discountOn(welcomeGrant.terms, originalSubtotalAmount) : 0;
+    /** The foodstuffs the seller's discount comes off. Only a first-order offer can cover part of a basket. */
+    const sellerCovers = (productId: string) => !newBuyer || newBuyer.productIds.length === 0 || newBuyer.productIds.includes(productId);
+    const sellerCoveredSubtotal = pricedItems.filter((item) => sellerCovers(item.productId)).reduce((sum, item) => sum + item.totalAmount, 0);
 
     const discountAmount = promo
       ? promo.type === "PERCENTAGE"
@@ -1176,14 +1236,14 @@ export const publicStoresService = {
 
     let remainingDiscount = discountAmount;
     const discountedLineItems = pricedItems.map((item, index) => {
-      const eligibleItem = (productId: string) => (promo ? promo.appliesToAllProducts || eligibleProductIds.has(productId) : welcomeFoodDiscount > 0);
+      const eligibleItem = (productId: string) => (promo ? promo.appliesToAllProducts || eligibleProductIds.has(productId) : welcomeFoodDiscount > 0 && sellerCovers(productId));
       const eligible = eligibleItem(item.productId);
       const laterEligible = pricedItems.slice(index + 1).some((entry) => eligibleItem(entry.productId));
       const itemDiscount = eligible
         ? Math.min(
             item.totalAmount,
             laterEligible
-              ? Math.round((discountAmount * item.totalAmount) / Math.max(1, promo ? eligibleSubtotalAmount : originalSubtotalAmount))
+              ? Math.round((discountAmount * item.totalAmount) / Math.max(1, promo ? eligibleSubtotalAmount : sellerCoveredSubtotal))
               : remainingDiscount,
           )
         : 0;
@@ -1224,6 +1284,7 @@ export const publicStoresService = {
             discountAmount,
             promoCode: promo?.code ?? null,
             appWelcomeDiscount: welcomeMealDiscount + welcomeFoodDiscount,
+            sellerDiscountSource: welcomeMealDiscount + welcomeFoodDiscount > 0 ? sellerDiscount?.source ?? null : null,
             placedInApp: Boolean(appUserId && appUserId === buyer.id),
             sellerPlanId: commission.sellerPlanId,
             sellerPlanSlug: commission.sellerPlanSlug,
@@ -1238,7 +1299,7 @@ export const publicStoresService = {
       const mealOrders = kitchen
         ? await createMealOrders(tx, { kitchen, groups: mealGroups, checkoutId: checkout.id, buyer, currency, deliveryAddress })
         : [];
-      if (welcomeGrant && welcomeMealDiscount > 0) await holdSellerDiscount(tx, welcomeGrant, mealOrders[0].id, welcomeMealDiscount, true);
+      if (sellerDiscount && welcomeMealDiscount > 0 && discountedMeal !== null) await holdSellerDiscount(tx, sellerDiscount, mealOrders[discountedMeal].id, welcomeMealDiscount, true);
       if (!hasFoodstuff) {
         if (saveSellerEmailOptIn) {
           await sellerPermissionService.grantAtCheckout(tx, { vendorId: vendor.id, userId: buyer.id, orderId: mealOrders[0].id, storeName: vendor.storeName });
@@ -1265,7 +1326,7 @@ export const publicStoresService = {
           withdrawalFeeBps: commission.withdrawalFeeBps,
           totalAmount,
           sellerDiscountAmount: welcomeFoodDiscount,
-          sellerDiscountLabel: welcomeFoodDiscount > 0 ? welcomeGrant?.label ?? null : null,
+          sellerDiscountLabel: welcomeFoodDiscount > 0 ? sellerDiscount?.label ?? null : null,
           currency,
           deliveryZoneId: baseZone?.id,
           deliveryAddress,
@@ -1329,7 +1390,7 @@ export const publicStoresService = {
         });
       }
 
-      if (welcomeGrant && welcomeFoodDiscount > 0) await holdSellerDiscount(tx, welcomeGrant, order.id, welcomeFoodDiscount, mealGroups.length > 0);
+      if (sellerDiscount && welcomeFoodDiscount > 0) await holdSellerDiscount(tx, sellerDiscount, order.id, welcomeFoodDiscount, mealGroups.length > 0);
       if (saveSellerEmailOptIn) {
         await sellerPermissionService.grantAtCheckout(tx, { vendorId: vendor.id, userId: buyer.id, orderId: order.id, storeName: vendor.storeName });
       }
@@ -1341,12 +1402,12 @@ export const publicStoresService = {
         return await place();
       } catch (error) {
         // Two taps at once: the database let one through. The other gets its payment page.
-        const lostRace = error instanceof Prisma.PrismaClientKnownRequestError && (error.code === "P2002" || error.code === "P2034");
-        const earlier = lostRace && input.attemptKey ? await resumeCheckoutAttempt(input.attemptKey, vendor.id, publicBaseUrl, vendor.storeSlug) : null;
+        const beaten = lostRace(error) || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002");
+        const earlier = beaten && input.attemptKey ? await resumeCheckoutAttempt(input.attemptKey, vendor.id, publicBaseUrl, vendor.storeSlug) : null;
         if (earlier) return earlier;
         // Two different buyers for the same day or stock: look again at what is left.
-        if (lostRace && triesLeft > 0) return placeOnce(triesLeft - 1);
-        if (lostRace) throw new AppError("Lots of people are ordering right now. Please try again.", 409, undefined, "TRY_AGAIN");
+        if (beaten && triesLeft > 0) return placeOnce(triesLeft - 1);
+        if (beaten) throw new AppError("Lots of people are ordering right now. Please try again.", 409, undefined, "TRY_AGAIN");
         throw error;
       }
     };

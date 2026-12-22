@@ -1,3 +1,4 @@
+import { newBuyerOfferService, type PublicOffer } from "../growth/new-buyer-offer.service";
 import { launchSettingsService } from "../admin/launch-settings.service";
 import { sellerEmailWording } from "../communications/seller-permission.service";
 import { appWelcomeService } from "../growth/app-welcome.service";
@@ -10,6 +11,8 @@ export interface WebStoreFeatures {
   appPrompts: boolean;
   /** The seller's app welcome offer, such as "10% off", or null. Only shown with app prompts on. */
   welcome: string | null;
+  /** The seller's first-order offer, only while it is really open. */
+  newBuyer: PublicOffer | null;
 }
 
 export async function loadWebStoreFeatures(store: Pick<PublicStore, "isTest" | "vendorId">): Promise<WebStoreFeatures> {
@@ -20,7 +23,33 @@ export async function loadWebStoreFeatures(store: Pick<PublicStore, "isTest" | "
   ]);
   const welcome = appPrompts && !store.isTest ? await appWelcomeService.offerText(store.vendorId) : null;
   // A web follow needs a real email, and demo stores take no real people.
-  return { follow: follow && !store.isTest, sellerEmail, appPrompts, welcome };
+  const newBuyer = store.isTest ? null : await newBuyerOfferService.publicOffer(store.vendorId);
+  return { follow: follow && !store.isTest, sellerEmail, appPrompts, welcome, newBuyer };
+}
+
+const offerDetails = (offer: PublicOffer): string => [offer.minimum ? `On orders of ${offer.minimum} or more.` : "", offer.everything ? "" : `Covers: ${offer.covers}.`, `Until ${offer.until}.`].filter(Boolean).join(" ");
+
+/** Handbook M06 on the store and meal pages. */
+export function renderNewBuyerBanner(features: WebStoreFeatures): string {
+  const offer = features.newBuyer;
+  if (!offer) return "";
+  return `<div class="first-offer"><strong>New here? ${esc(offer.headline)}</strong><span>${esc(offerDetails(offer))} Add it at checkout.</span></div>`;
+}
+
+/** Handbook M06 at checkout: the buyer proves their email with a code, then the offer comes off. */
+export function renderNewBuyerCard(features: WebStoreFeatures): string {
+  const offer = features.newBuyer;
+  if (!offer) return "";
+  return `<div class="form-card first-offer-card" id="new-buyer-card">
+              <p class="section-label">First order offer</p>
+              <strong>${esc(offer.headline)}</strong>
+              <p>${esc(offerDetails(offer))} One per person.</p>
+              <div id="new-buyer-ask">
+                <label class="follow-code" id="new-buyer-code-row" hidden>6-digit code<input id="new-buyer-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" /></label>
+                <button type="button" id="new-buyer-go">Use this offer</button>
+              </div>
+              <p class="say" id="new-buyer-say" role="status"></p>
+            </div>`;
 }
 
 export function esc(value: string): string {
@@ -33,6 +62,14 @@ export const WIDGET_STYLES = `<style>
     .app-bar p{margin:0;flex:1;min-width:0;font-weight:600}
     .app-bar a{flex-shrink:0;display:inline-flex;align-items:center;min-height:36px;padding:0 14px;border-radius:8px;background:#134f3b;color:#fff;font-weight:700;text-decoration:none}
     .app-bar button{flex-shrink:0;width:36px;height:36px;border:0;border-radius:8px;background:transparent;color:#134f3b;font-size:18px;cursor:pointer}
+    .first-offer{margin:14px 0;padding:14px 16px;border-radius:12px;background:#fff4d6;color:#3d2c00;font-size:14px;line-height:1.45}
+    .first-offer strong{display:block;font-size:16px}
+    .first-offer-card p{margin:4px 0 10px;font-size:13px;line-height:1.5;color:#374151}
+    .first-offer-card label{display:block;margin-bottom:10px;font-size:13px;font-weight:600}
+    .first-offer-card input{display:block;width:100%;max-width:220px;min-height:48px;margin-top:4px;padding:0 12px;border:1px solid #cbd8ce;border-radius:8px;font:inherit;font-size:18px;letter-spacing:.12em}
+    .first-offer-card button{min-height:46px;padding:0 18px;border:1px solid #134f3b;border-radius:10px;background:#fff;color:#134f3b;font:inherit;font-size:14px;font-weight:700;cursor:pointer}
+    .first-offer-card button:disabled{opacity:.6;cursor:default}
+    .first-offer-card .say.is-good{color:#134f3b;font-weight:700}
     .follow{margin-top:10px}
     .follow-btn{display:inline-flex;align-items:center;min-height:38px;padding:0 16px;border:1px solid #134f3b;border-radius:999px;background:#fff;color:#134f3b;font:inherit;font-size:13px;font-weight:700;cursor:pointer}
     .follow-btn.is-following{background:#134f3b;color:#fff;border-color:#fff}

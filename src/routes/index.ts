@@ -33,9 +33,9 @@ import {
   subscriptionOffersRouter,
 } from "../modules/regular-deliveries/regular-deliveries.routes";
 import { growthRouter } from "../modules/growth/growth.routes";
-import { appWelcomeSellerRouter, earlyAccessSellerRouter, loyaltyRouter, loyaltySellerRouter, webOrdersRouter } from "../modules/growth/app-welcome.routes";
+import { appWelcomeSellerRouter, earlyAccessSellerRouter, loyaltyRouter, loyaltySellerRouter, newBuyerOfferSellerRouter, webOrdersRouter } from "../modules/growth/app-welcome.routes";
 import { followsRouter } from "../modules/follows/follows.routes";
-import { campaignsSellerRouter, storeMessagesRouter } from "../modules/growth/campaigns.routes";
+import { campaignsSellerRouter, reviewCardsSellerRouter, seasonsSellerRouter, storeMessagesRouter } from "../modules/growth/campaigns.routes";
 import { homeCookRouter } from "../modules/home-cook/home-cook.routes";
 import { communityBuyRouter, organiserRouter, supplierRouter } from "../modules/community-buy/community-buy.routes";
 import { paystackRouter } from "../modules/paystack/paystack.routes";
@@ -129,8 +129,11 @@ apiRouter.use("/vendor", regularDeliveriesVendorRouter);
 apiRouter.use("/growth/app-welcome", appWelcomeSellerRouter);
 apiRouter.use("/growth/loyalty", loyaltySellerRouter);
 apiRouter.use("/growth/early-access", earlyAccessSellerRouter);
+apiRouter.use("/growth/new-buyer-offer", newBuyerOfferSellerRouter);
 apiRouter.use("/loyalty", loyaltyRouter);
 apiRouter.use("/growth/campaigns", campaignsSellerRouter);
+apiRouter.use("/growth/seasons", seasonsSellerRouter);
+apiRouter.use("/growth/review-cards", reviewCardsSellerRouter);
 apiRouter.use("/store-messages", storeMessagesRouter);
 apiRouter.use("/growth", growthRouter);
 apiRouter.use("/web-orders", webOrdersRouter);

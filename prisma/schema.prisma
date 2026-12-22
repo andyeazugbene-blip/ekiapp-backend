@@ -412,6 +412,9 @@ model Vendor {
   loyaltyStamps                   LoyaltyStamp[]
   loyaltyRewards                  LoyaltyReward[]
   sellerCampaigns                 SellerCampaign[]
+  newBuyerOffers NewBuyerOffer[]
+  newBuyerClaims NewBuyerClaim[]
+  seasonalEvents SeasonalEvent[]
   kitchenSchedule                 KitchenSchedule?
   kitchenDeliveryAreas            KitchenDeliveryArea[]
   kitchenDateRules                KitchenDateRule[]
@@ -878,6 +881,10 @@ model Review {
   rating      Int // 1-5
   comment     String?
   status      ReviewStatus @default(PENDING)
+  /// The buyer said the seller may show these words, with the first name, on share cards. Never on by default.
+  shareOk      Boolean   @default(false)
+  shareOkAt    DateTime?
+  shareWording String?
   moderatedBy String?
   moderatedAt DateTime?
   createdAt   DateTime     @default(now())
@@ -5943,4 +5950,80 @@ model DemandSearch {
 model JobTick {
   name  String   @id
   ranAt DateTime
+}
+
+/// Handbook M06: a first-order offer the seller pays for, with a fixed budget.
+model NewBuyerOffer {
+  id             String          @id @default(cuid())
+  vendorId       String
+  /// LIVE or ENDED. One LIVE offer per seller (a partial unique index in the migration).
+  status         String          @default("LIVE")
+  /// PERCENT or FIXED
+  kind           String
+  percent        Int?
+  fixedMinor     Int?
+  /// The most one order can take off. Always set for a percentage, so the budget is never passed.
+  capMinor       Int?
+  minOrderMinor  Int?
+  currency       String
+  /// Empty means everything in the store.
+  productIds     String[]        @default([])
+  cookingDayId   String?
+  budgetMinor    Int
+  /// Held by orders waiting for payment plus spent on paid ones.
+  committedMinor Int             @default(0)
+  endsAt         DateTime
+  endedAt        DateTime?
+  createdAt      DateTime        @default(now())
+  vendor         Vendor          @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  claims         NewBuyerClaim[]
+
+  @@index([vendorId, status])
+}
+
+/// One first-order discount per verified buyer per seller, across every offer that seller makes.
+model NewBuyerClaim {
+  id            String        @id @default(cuid())
+  offerId       String
+  vendorId      String
+  /// The proven email with aliases removed, so one inbox counts once.
+  contactKey    String
+  phoneKey      String?
+  userId        String
+  /// HELD while an order waits for payment, USED once paid, RELEASED when that order never went through or was refunded
+  status        String        @default("HELD")
+  orderId       String
+  discountMinor Int
+  heldUntil     DateTime
+  usedAt        DateTime?
+  createdAt     DateTime      @default(now())
+  offer         NewBuyerOffer @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  vendor        Vendor        @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@unique([vendorId, contactKey])
+  @@index([offerId, status])
+  @@index([orderId])
+}
+
+/// Handbook M08 and M16: one page for a season, over cooking days, foodstuffs and party orders the seller already has.
+model SeasonalEvent {
+  id            String    @id @default(cuid())
+  vendorId      String
+  /// CHRISTMAS, NEW_YEAR, EASTER, EID_AL_FITR, EID_AL_ADHA or CUSTOM
+  occasion      String
+  title         String
+  intro         String
+  eventOn       DateTime  @db.Date
+  orderBy       DateTime
+  /// DRAFT, PUBLISHED or ENDED
+  status        String    @default("DRAFT")
+  cookingDayIds String[]  @default([])
+  productIds    String[]  @default([])
+  partyOrders   Boolean   @default(false)
+  publishedAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  vendor        Vendor    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@index([vendorId, status])
 }

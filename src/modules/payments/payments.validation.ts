@@ -42,6 +42,10 @@ export function validateCreatePaymentIntentFromCartInput(
     result.walletAmount = walletAmount;
   }
 
+  if (Array.isArray(raw.sellerDiscountStores)) {
+    result.sellerDiscountStores = raw.sellerDiscountStores.filter((id): id is string => typeof id === "string").slice(0, 50);
+  }
+
   // promoCode (optional)
   if (typeof raw.promoCode === "string" && raw.promoCode.trim().length > 0) {
     result.promoCode = raw.promoCode.trim().toUpperCase();

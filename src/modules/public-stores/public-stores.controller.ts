@@ -6,6 +6,8 @@ import { AppError } from "../../shared/errors/app-error";
 import type { PublicStoreEventType, TrackPublicStoreEventInput } from "./public-stores.types";
 import { parseMealLines } from "../home-cook/meal-basket.service";
 import { publicStoresService } from "./public-stores.service";
+import { postOrderReview } from "../growth/review-cards.service";
+import { newBuyerOfferService } from "../growth/new-buyer-offer.service";
 import { followsService } from "../follows/follows.service";
 import { demandService } from "../home-cook/demand.service";
 import { appWelcomeService } from "../growth/app-welcome.service";
@@ -171,6 +173,8 @@ function parseCheckoutBody(body: unknown) {
     previousAttemptKey: parseAttemptKey(raw.previousAttemptKey),
     sellerEmailOptIn: raw.sellerEmailOptIn === true,
     appToken: typeof raw.appToken === "string" && raw.appToken.length <= 400 ? raw.appToken : undefined,
+    newBuyerProof: typeof raw.newBuyerProof === "string" && raw.newBuyerProof.length <= 800 ? raw.newBuyerProof : undefined,
+    newBuyerShown: raw.newBuyerShown === true,
     items,
     meals,
   };
@@ -284,6 +288,33 @@ export async function quotePublicMeals(request: Request, response: Response): Pr
   response.status(200).json(await publicStoresService.quoteMeals(parseSlug(request), parseMealLines(request.body?.meals), postcode || null, { userId: request.user?.id, cookie: request.headers.cookie }));
 }
 
+/** Handbook M06: a guest proves their email at checkout to get the store's first-order offer. */
+export async function requestNewBuyerCode(request: Request, response: Response): Promise<void> {
+  await newBuyerOfferService.sendCode(parseSlug(request), parseLookupEmail(request.body));
+  response.status(200).json({ message: "We sent a 6-digit code to your email." });
+}
+
+export async function confirmNewBuyerCode(request: Request, response: Response): Promise<void> {
+  response.setHeader("Cache-Control", "no-store");
+  const code = String(request.body?.code ?? "").trim();
+  if (!/^\d{6}$/.test(code)) throw new AppError("Enter the 6-digit code from your email", 400);
+  response.status(200).json(await newBuyerOfferService.confirmCode(parseSlug(request), parseLookupEmail(request.body), code));
+}
+
+export async function quoteNewBuyerOffer(request: Request, response: Response): Promise<void> {
+  response.setHeader("Cache-Control", "no-store");
+  const raw = (request.body && typeof request.body === "object" ? request.body : {}) as Record<string, unknown>;
+  const text = (value: unknown, max: number) => (typeof value === "string" && value.length <= max ? value.trim() : "");
+  const items = (Array.isArray(raw.items) ? raw.items.slice(0, 100) : []).flatMap((entry) => {
+    const item = (entry && typeof entry === "object" ? entry : {}) as Record<string, unknown>;
+    const quantity = Number(item.quantity);
+    return typeof item.productId === "string" && Number.isInteger(quantity) && quantity > 0 ? [{ productId: item.productId, quantity }] : [];
+  });
+  response.status(200).json(await publicStoresService.quoteNewBuyer(parseSlug(request), {
+    proof: text(raw.proof, 800) || undefined, appToken: text(raw.appToken, 400) || undefined, items, meals: parseMealLines(raw.meals), postcode: text(raw.postcode, 20) || null, phone: text(raw.phone, 40) || null,
+  }, { userId: request.user?.id, cookie: request.headers.cookie }));
+}
+
 export async function requestWebStoreFollow(request: Request, response: Response): Promise<void> {
   await followsService.requestWebCode(parseSlug(request), parseLookupEmail(request.body));
   response.status(200).json({ message: "We sent a 6-digit code to your email." });
@@ -333,6 +364,12 @@ export async function votePublicPoll(request: Request, response: Response): Prom
 export async function removeWebStoreFollow(request: Request, response: Response): Promise<void> {
   const token = typeof request.body?.token === "string" ? request.body.token : "";
   response.status(200).json(await followsService.unfollowByToken(token));
+}
+
+export async function postWebReview(request: Request, response: Response): Promise<void> {
+  const orderId = readOrderTrackToken(String(request.params.token ?? ""));
+  if (!orderId) throw new AppError("Order not found", 404);
+  response.status(200).json(await postOrderReview(orderId, (request.body ?? {}) as Record<string, unknown>));
 }
 
 export async function postOrderAction(request: Request, response: Response): Promise<void> {

@@ -732,6 +732,7 @@ describe("Webhook processing — backend unavailable mid-delivery (reliability s
       const tx = {
         appWelcomeGrant: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         loyaltyReward: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        newBuyerClaim: { findMany: vi.fn().mockResolvedValue([]) },
         event: { upsert: vi.fn().mockResolvedValue({ id: "event-paid-order" }) },
         webhookEvent: {
           create: vi.fn().mockResolvedValue({}), // event id free again — the earlier attempt was rolled back

@@ -4,6 +4,7 @@ import crypto from "crypto";
 import type { Prisma } from "@prisma/client";
 
 import { logger } from "../../lib/logger";
+import { lostRace } from "../../lib/lost-race";
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
 import { AppError } from "../../shared/errors/app-error";
@@ -29,6 +30,7 @@ import { enqueueProductStockDepleted } from "../products/product-stock-events";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
 import { assertCardAllowedForAccount, assertSameAccountWorld, viewerIsTest } from "../../shared/test-accounts";
 import { appWelcomeService } from "../growth/app-welcome.service";
+import { coveredBase, newBuyerOfferService } from "../growth/new-buyer-offer.service";
 import { discountOn, holdSellerDiscount, markSellerDiscountsUsed, type SellerDiscountPick } from "../growth/seller-discounts";
 
 /**
@@ -350,13 +352,19 @@ class PaymentsService {
     const welcomeHolds = new Map<string, SellerDiscountPick>();
     if (!promoCodeApplied) {
       for (const group of vendorGroups) {
-        const grant = await appWelcomeService.pick(buyerId, group.vendorId, group.currency);
-        const off = grant ? discountOn(grant.terms, group.subtotalAmount) : 0;
+        const earned = await appWelcomeService.pick(buyerId, group.vendorId, group.currency);
+        const newBuyer = earned ? null : await newBuyerOfferService.pickForAccount(buyerId, group.vendorId, group.currency);
+        const grant: SellerDiscountPick | null = earned ?? newBuyer;
+        const base = newBuyer ? coveredBase(newBuyer, { cookingDayId: null, lines: group.items.map((item) => ({ productId: item.productId, totalMinor: item.totalAmount })) }) : group.subtotalAmount;
+        const off = grant ? discountOn(grant.terms, base) : 0;
         if (!grant || off <= 0) continue;
         await takeOffVendorGroup(group, off, checkoutCurrency);
         group.welcomeDiscountAmount = off;
         group.welcomeDiscountLabel = grant.label;
         welcomeHolds.set(group.vendorId, grant);
+      }
+      if (payload.sellerDiscountStores?.some((vendorId) => vendorGroups.some((group) => group.vendorId === vendorId) && !welcomeHolds.has(vendorId))) {
+        throw new AppError("A discount in your total has ended. Check the new total, then pay.", 409, undefined, "SELLER_DISCOUNT_GONE");
       }
       grandTotal = vendorGroups.reduce((sum, group) => sum + group.normalizedTotalAmount, 0);
     }
@@ -667,7 +675,10 @@ class PaymentsService {
       }
 
       return { checkoutId: checkout.id, orderIds };
-    }, { isolationLevel: "Serializable" });
+    }, { isolationLevel: "Serializable" }).catch((error: unknown) => {
+      if (lostRace(error)) throw new AppError("Lots of people are ordering right now. Please try again.", 409, undefined, "TRY_AGAIN");
+      throw error;
+    });
 
     // Canonical events - emitted only after the checkout transaction committed.
     eventsService.emit({

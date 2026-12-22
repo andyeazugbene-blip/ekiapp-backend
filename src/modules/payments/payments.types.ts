@@ -14,6 +14,8 @@ export type CreatePaymentIntentFromCartInput = {
   deliveryAddress?: string;
   deliveryCountry?: string;
   walletAmount?: number;
+  /** Stores whose own discount was in the total the buyer saw. If one has ended since, the checkout says so. */
+  sellerDiscountStores?: string[];
   promoCode?: string;
   promoVendorId?: string;
   /** Buyer's chosen checkout currency. A cart may hold products in

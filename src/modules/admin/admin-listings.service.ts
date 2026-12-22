@@ -11,6 +11,7 @@ import {
 import { prisma } from "../../lib/prisma";
 import { CURSOR_ORDER_BY } from "../../shared/constants";
 import { AppError } from "../../shared/errors/app-error";
+import { forgetBuyer } from "../growth/forget-buyer";
 import { eraseKitchen, evidenceKeysOf, removeUnusedEvidence } from "../home-cook/home-cook-records";
 import { assertApprovedLaunchCountry } from "../vendors/vendors.service";
 import { deliveryProofService } from "../orders/delivery-proof.service";
@@ -1057,6 +1058,7 @@ export const adminListingsService = {
 
       await tx.vendorFollow.deleteMany({ where: { userId } });
       await tx.sellerPermission.deleteMany({ where: { userId } });
+      await forgetBuyer(tx, userId);
       const anonymized = await tx.user.update({
         where: { id: userId },
         data: {
