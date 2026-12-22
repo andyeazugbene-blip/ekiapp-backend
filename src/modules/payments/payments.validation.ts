@@ -46,6 +46,11 @@ export function validateCreatePaymentIntentFromCartInput(
     result.sellerDiscountStores = raw.sellerDiscountStores.filter((id): id is string => typeof id === "string").slice(0, 50);
   }
 
+  // The trade prices on the buyer's screen, by product. A price that changed stops the payment.
+  if (raw.shownTradePrices && typeof raw.shownTradePrices === "object" && !Array.isArray(raw.shownTradePrices)) {
+    result.shownTradePrices = Object.fromEntries(Object.entries(raw.shownTradePrices).filter((entry): entry is [string, number] => Number.isInteger(entry[1])).slice(0, 200));
+  }
+
   // promoCode (optional)
   if (typeof raw.promoCode === "string" && raw.promoCode.trim().length > 0) {
     result.promoCode = raw.promoCode.trim().toUpperCase();

@@ -768,12 +768,12 @@ function renderCurrencySelector(): string {
   </div>`;
 }
 
-export function renderTopbar(right: string): string {
+export function renderTopbar(right: string, line = "Pay securely, no app needed"): string {
   return `
   <div class="topbar">
     <div class="topbar-inner">
       <a class="brand" href="/">eki.</a>
-      <div class="mini-copy">Pay securely, no app needed</div>
+      <div class="mini-copy">${line}</div>
       <div style="display:flex;align-items:center;gap:8px">${renderCurrencySelector()}${right}</div>
     </div>
   </div>`;

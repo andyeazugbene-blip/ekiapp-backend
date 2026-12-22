@@ -211,6 +211,9 @@ homeCookRouter.put("/me/shopping/:id/received", asyncHandler(async (request, res
 homeCookRouter.put("/me/shopping/:id/costs", asyncHandler(async (request, response) => {
   response.json(await shoppingListsService.saveCosts(userId(request), String(request.params.id), body(request)));
 }));
+homeCookRouter.post("/me/shopping/:id/basket", asyncHandler(async (request, response) => {
+  response.json(await shoppingListsService.addToBasket(userId(request), String(request.params.id), body(request)));
+}));
 homeCookRouter.delete("/me/shopping/:id", asyncHandler(async (request, response) => {
   await shoppingListsService.remove(userId(request), String(request.params.id));
   response.status(204).end();

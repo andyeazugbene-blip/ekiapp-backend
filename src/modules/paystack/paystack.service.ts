@@ -13,6 +13,7 @@ import { ledgerService } from "../ledger/ledger.service";
 import { LedgerAccountType, LedgerDirection, LedgerOwnerType } from "@prisma/client";
 import { enqueueProductStockDepleted } from "../products/product-stock-events";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
+import { businessBuyer, linkShoppingLists, priceBasket } from "../supply/trade-prices";
 import { assertSameAccountWorld, viewerIsTest } from "../../shared/test-accounts";
 
 export interface InitializeEscrowInput {
@@ -91,14 +92,18 @@ export const paystackService = {
     // Calculate totals (single vendor group for domestic)
     const vendorId = cart.items[0].product.vendorId;
     let subtotal = 0;
+    const prices = await priceBasket(buyerId, cart.items);
+    const business = await businessBuyer(buyerId, [vendorId]);
     const pricedItems = cart.items.map(item => {
-      const total = item.product.priceInCents * item.quantity;
+      const { unitMinor, atTrade } = prices.get(item.productId)!;
+      const total = unitMinor * item.quantity;
       subtotal += total;
       return {
         productId: item.productId,
         vendorId: item.product.vendorId,
         quantity: item.quantity,
-        unitAmount: item.product.priceInCents,
+        unitAmount: unitMinor,
+        atTradePrice: atTrade,
         totalAmount: total,
         costAmount: item.product.costAmount,
         costCurrency: item.product.costCurrency ?? item.product.currency,
@@ -167,8 +172,10 @@ export const paystackService = {
           currency,
           deliveryAddress: input.deliveryAddress,
           deliveryZoneId: zone?.id,
+          ...(business ? { businessBuyerId: business.id, businessBuyerName: business.name } : {}),
         },
       });
+      if (business) await linkShoppingLists(tx, business.id, order.id, cart.items.map((item) => item.shoppingListId));
 
       // Create order items
       await tx.orderItem.createMany({
@@ -183,6 +190,7 @@ export const paystackService = {
           costCurrency: item.costCurrency,
           currency: item.currency,
           productTitle: item.productTitle,
+          atTradePrice: item.atTradePrice,
         })),
       });
 

@@ -44,6 +44,10 @@ export async function eraseKitchen(vendorId: string, tx: Prisma.TransactionClien
   await tx.recipe.deleteMany({ where: { vendorId } });
   await tx.shoppingList.deleteMany({ where: { vendorId } });
   await tx.kitchenStock.deleteMany({ where: { vendorId } });
+  await tx.cookSupplier.deleteMany({ where: { OR: [{ cookId: vendorId }, { supplierId: vendorId }] } });
+  await tx.supplierLink.deleteMany({ where: { vendorId } });
+  await tx.tradePrice.deleteMany({ where: { vendorId } });
+  await tx.order.updateMany({ where: { businessBuyerId: vendorId }, data: { businessBuyerId: null, businessBuyerName: null } });
   await tx.kitchenManualOrder.updateMany({ where: { vendorId }, data: { buyerName: "Removed", buyerContact: null, deliveryAddress: null, notes: null } });
   // Meals stay as records behind past orders, but nobody can buy them.
   await tx.meal.updateMany({ where: { vendorId, status: "LIVE" }, data: { status: "PAUSED" } });

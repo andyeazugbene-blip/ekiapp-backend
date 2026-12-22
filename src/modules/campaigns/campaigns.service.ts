@@ -4,6 +4,7 @@ import type { Campaign } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
 import { EVENT_NAMES, eventsService } from "../events/events.service";
+import { priceBasket } from "../supply/trade-prices";
 import {
   optionalDate,
   optionalDiscountType,
@@ -177,8 +178,9 @@ export const campaignsService = {
       }),
     ]);
 
+    const prices = await priceBasket(buyerId, cart?.items ?? []);
     const cartTotalCents = (cart?.items ?? []).reduce(
-      (sum, item) => sum + item.product.priceInCents * item.quantity,
+      (sum, item) => sum + prices.get(item.productId)!.unitMinor * item.quantity,
       0,
     );
     const cartProductIds = new Set((cart?.items ?? []).map((item) => item.productId));

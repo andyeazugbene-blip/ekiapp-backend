@@ -3,13 +3,15 @@ import type { Prisma, ShoppingList } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
 import { localDay } from "./home-cook-eligibility";
+import { suppliersService } from "../supply/suppliers.service";
+import { unitPrice } from "../supply/trade-prices";
 import { requireKitchen } from "./home-cook-setup.service";
-import { asList, asObject, dayText, optionalWholeNumber, wholeNumber, type Input } from "./input";
+import { asList, asObject, dayText, optionalWholeNumber, requiredText, wholeNumber, type Input } from "./input";
 import { addDays, dateToDay, dayToDate } from "./kitchen-calendar";
 import { ordersFor } from "./kitchen-prep.service";
 import { amountText, inUnit, measureOf, shownUnit, toBase, type KitchenUnit } from "./kitchen-units";
 import { AWAITING_HANDOVER } from "./meal-handover";
-import { needOf, ownListings, packOf, readRecipeLines, type LineKind, type RecipeLine, type RecipeSnapshot } from "./recipes.service";
+import { allListings, needOf, packOf, readRecipeLines, type LineKind, type Listing, type RecipeLine, type RecipeSnapshot } from "./recipes.service";
 
 /** Handbook I02, I03, I06 and I07: what to buy for a day's orders, what arrived, and what the day really cost. */
 interface ListLine {
@@ -101,14 +103,15 @@ function parseExtra(value: unknown, mealIds: string[]): Extra {
 }
 
 /** Everything the days need, from paid orders plus what the cook adds on top. */
-async function workOut(vendorId: string, currency: string, dates: string[], extra: Extra, kept: Recipes, before: ListLine[]) {
+async function workOut(cook: Cook, dates: string[], extra: Extra, kept: Recipes, before: ListLine[]) {
+  const vendorId = cook.id;
   const days = await Promise.all(dates.map((date) => ordersFor(vendorId, date)));
   const sure = days.flatMap((day) => day.sure);
   const ordered = portionsOrdered(sure);
   const mealIds = [...new Set([...ordered.keys(), ...Object.keys(extra)])];
   const [meals, listings] = await Promise.all([
     prisma.meal.findMany({ where: { vendorId, productId: { in: mealIds } }, include: { recipe: true, product: { select: { title: true } } } }),
-    ownListings(vendorId, currency),
+    allListings(cook),
   ]);
   const recipes: Recipes = {};
   const needs: { mealTitle: string; line: RecipeLine; need: number }[] = [];
@@ -121,9 +124,14 @@ async function workOut(vendorId: string, currency: string, dates: string[], extr
     const count = ordered.get(meal.productId);
     needs.push(...needOf(recipe, (count?.all ?? 0) + (extra[meal.productId] ?? 0), count?.byOption ?? new Map()).map((entry) => ({ mealTitle: title, ...entry })));
   }
+  // A supplier's price can change or end, so only the pack size is saved with the list.
+  const packs = (line: RecipeLine): ListLine["pack"] => {
+    const pack = packOf(line, listings);
+    return pack && listings.some((entry) => entry.id === line.productId && entry.supplier) ? { ...pack, minor: line.packPrice } : pack;
+  };
   return {
-    recipes,
-    lines: mergeNeeds(needs, before, (line) => packOf(line, listings)),
+    recipes, listings,
+    lines: mergeNeeds(needs, before, packs),
     meals: meals.map((meal) => ({ mealId: meal.productId, title: meal.product.title, ordered: ordered.get(meal.productId)?.all ?? 0, extra: extra[meal.productId] ?? 0, hasRecipe: Boolean(recipes[meal.productId]), hasChoices: (recipes[meal.productId]?.lines ?? []).some((line) => line.optionId), recipeChanged: Boolean(meal.recipe && kept[meal.productId] && meal.recipe.version !== kept[meal.productId].version) })),
     // Party orders are cooked to a quote, not to a meal on the menu.
     other: sure.flatMap((order) => order.lines.filter((line) => line.portions > 0 && !meals.some((meal) => meal.productId === line.productId)).map((line) => ({ title: line.title, portions: line.portions }))),
@@ -131,6 +139,42 @@ async function workOut(vendorId: string, currency: string, dates: string[], extr
     orders: sure.length,
     cooked: [...ordered.values()].reduce((sum, row) => sum + row.all, 0) + Object.values(extra).reduce((sum, count) => sum + count, 0),
   };
+}
+type Cook = { id: string; userId: string; currency: string };
+
+/** What the cook already ordered for this list, once it is paid. */
+async function orderedFor(listId: string): Promise<{ products: Map<string, { quantity: number; paidMinor: number }>; deliveryMinor: number }> {
+  const orders = await prisma.order.findMany({ where: { shoppingLists: { some: { listId } }, status: { notIn: ["PENDING", "FAILED", "CANCELLED", "REFUNDED"] } }, select: { deliveryFeeAmount: true, items: { select: { productId: true, quantity: true, totalAmount: true } } } });
+  const products = new Map<string, { quantity: number; paidMinor: number }>();
+  for (const item of orders.flatMap((order) => order.items)) {
+    const row = products.get(item.productId) ?? { quantity: 0, paidMinor: 0 };
+    products.set(item.productId, { quantity: row.quantity + item.quantity, paidMinor: row.paidMinor + item.totalAmount });
+  }
+  return { products, deliveryMinor: orders.reduce((sum, order) => sum + order.deliveryFeeAmount, 0) };
+}
+
+/** CX08. What each saved supplier has on this list, at today's price for this cook. Never swapped for anything else. */
+export function supplierGroups(lines: { name: string; productId: string | null; packs: number | null; short: number }[], listings: Listing[], ordered: Map<string, { quantity: number }>) {
+  const groups = new Map<string, { supplierId: string; name: string; items: { productId: string; title: string; quantity: number; unitMinor: number | null; atTrade: boolean; enough: boolean }[]; ordered: number; choose: string[] }>();
+  const wanted = new Map<string, number>();
+  for (const line of lines) {
+    const listing = listings.find((entry) => entry.id === line.productId);
+    if (!listing?.supplier || line.short <= 0) continue;
+    const group = groups.get(listing.supplier.id) ?? { supplierId: listing.supplier.id, name: listing.supplier.name, items: [], ordered: 0, choose: [] };
+    groups.set(listing.supplier.id, group);
+    // Without a pack size nobody can say how many to buy, so the cook picks the number in the supplier's list.
+    if (line.packs === null) group.choose.push(listing.title);
+    else wanted.set(listing.id, (wanted.get(listing.id) ?? 0) + line.packs);
+  }
+  for (const [productId, packs] of wanted) {
+    const listing = listings.find((entry) => entry.id === productId)!;
+    const group = groups.get(listing.supplier!.id)!;
+    const quantity = Math.max(0, packs - (ordered.get(productId)?.quantity ?? 0));
+    if (quantity === 0) { group.ordered += 1; continue; }
+    const { unitMinor, atTrade } = unitPrice(listing.supplier!.shopMinor, quantity, listing.supplier!.trade);
+    group.items.push({ productId, title: listing.title, quantity, unitMinor: listing.supplier!.sameCurrency ? unitMinor : null, atTrade, enough: listing.available && listing.supplier!.stock >= quantity });
+  }
+  return [...groups.values()];
 }
 const totalsOf = (lines: ListLine[]) => JSON.stringify(lines.filter((line) => line.need > 0).map((line) => [line.key, line.need]).sort());
 
@@ -148,19 +192,23 @@ async function takingsOf(vendorId: string, currency: string, dates: Date[]) {
   };
 }
 
-async function view(list: ShoppingList, today: string) {
+async function view(list: ShoppingList, today: string, cook: Cook) {
   const dates = list.dates.map(dateToDay);
-  const [now, stock, takings] = await Promise.all([
-    workOut(list.vendorId, list.currency, dates, list.extra as Extra, list.recipes as unknown as Recipes, linesOf(list)),
+  const [now, stock, takings, ordered] = await Promise.all([
+    workOut({ ...cook, currency: list.currency }, dates, list.extra as Extra, list.recipes as unknown as Recipes, linesOf(list)),
     prisma.kitchenStock.findMany({ where: { vendorId: list.vendorId, key: { in: linesOf(list).map((line) => line.key) } } }),
     takingsOf(list.vendorId, list.currency, list.dates),
+    orderedFor(list.id),
   ]);
   const lines = linesOf(list).map((line) => {
-    const buy = buyOf(line);
+    const listing = now.listings.find((entry) => entry.id === line.productId);
+    const plain = buyOf(line);
+    const buy = listing?.supplier && plain.packs !== null && listing.supplier.sameCurrency ? { ...plain, minor: plain.packs * unitPrice(listing.supplier.shopMinor, plain.packs, listing.supplier.trade).unitMinor } : plain;
+    const bought = line.productId ? ordered.products.get(line.productId) : undefined;
     const known = stock.find((entry) => entry.key === line.key);
     const inLine = (base: number | null) => (base === null ? null : inUnit(base, line.unit));
     return {
-      key: line.key, kind: line.kind, name: line.name, unit: line.unit, meals: line.meals, ownListing: line.productId !== null, productId: line.productId,
+      key: line.key, kind: line.kind, name: line.name, unit: line.unit, meals: line.meals, ownListing: listing !== undefined && !listing.supplier, supplier: listing?.supplier?.name ?? null, orderedPacks: bought?.quantity ?? null, orderedMinor: bought && listing?.supplier?.sameCurrency !== false ? bought.paidMinor : null, productId: line.productId,
       need: inLine(line.need)!, needText: amountText(line.need, line.unit), have: inLine(line.have), got: inLine(line.got), paidMinor: line.paid,
       buy: inLine(buy.short)!, buyText: buy.short > 0 ? amountText(buy.short, line.unit) : null, packs: buy.packs,
       /** What comes home when whole packs are bought, which can be more than was needed. */
@@ -181,6 +229,7 @@ async function view(list: ShoppingList, today: string) {
     step: list.costedAt ? "DONE" : list.receivedAt ? "COSTS" : list.checkedAt ? "BUY" : "CHECK",
     lines,
     estimate: { minor: buying.reduce((sum, line) => sum + (line.costMinor ?? 0), 0), noPrice: buying.filter((line) => line.costMinor === null).map((line) => line.name) },
+    suppliers: supplierGroups(linesOf(list).map((line) => ({ name: line.name, productId: line.productId, packs: buyOf(line).packs, short: buyOf(line).short })), now.listings, ordered.products), supplierDeliveryMinor: ordered.deliveryMinor,
     meals: now.meals, other: now.other, unpaid: now.unpaid, orders: now.orders,
     /** Orders or cancellations since the list was last worked out. */
     outOfDate: totalsOf(now.lines) !== totalsOf(linesOf(list)),
@@ -223,7 +272,7 @@ export const shoppingListsService = {
     if (dates[dates.length - 1] > addDays(today, 365)) throw new AppError("Choose a day in the next year", 400);
     const mealIds = (await prisma.meal.findMany({ where: { vendorId: vendor.id }, select: { productId: true } })).map((meal) => meal.productId);
     const extra = parseExtra(input.extra, mealIds);
-    const result = await workOut(vendor.id, vendor.currency, dates, extra, {}, []);
+    const result = await workOut(vendor, dates, extra, {}, []);
     const without = result.meals.filter((meal) => !meal.hasRecipe);
     if (result.lines.length === 0) {
       if (without.length > 0) throw new AppError(`Add a recipe for ${without.map((meal) => meal.title).join(" and ")} first, so we know what goes in it.`, 409, { mealId: without[0].mealId }, "RECIPE_NEEDED");
@@ -235,12 +284,12 @@ export const shoppingListsService = {
       if (same) throw new AppError("You already have a list for one of these days.", 409, { listId: same.id }, "LIST_EXISTS");
       return tx.shoppingList.create({ data: { vendorId: vendor.id, dates: dates.map(dayToDate), currency: vendor.currency, recipes: json(result.recipes), extra: json(extra), lines: json(result.lines) } });
     });
-    return view(list, today);
+    return view(list, today, vendor);
   },
 
   async get(userId: string, id: string) {
     const { vendor, profile } = await requireKitchen(userId);
-    return view(await own(vendor.id, id), localDay(new Date(), profile.timeZone));
+    return view(await own(vendor.id, id), localDay(new Date(), profile.timeZone), vendor);
   },
 
   /** Works the amounts out again from today's orders. What the cook has, got and paid stays. */
@@ -250,7 +299,7 @@ export const shoppingListsService = {
     if (list.costedAt) throw new AppError("This list is finished.", 409);
     const mealIds = (await prisma.meal.findMany({ where: { vendorId: vendor.id }, select: { productId: true } })).map((meal) => meal.productId);
     const extra = input.extra === undefined ? (list.extra as Extra) : parseExtra(input.extra, mealIds);
-    const result = await workOut(vendor.id, list.currency, list.dates.map(dateToDay), extra, list.recipes as unknown as Recipes, linesOf(list));
+    const result = await workOut({ ...vendor, currency: list.currency }, list.dates.map(dateToDay), extra, list.recipes as unknown as Recipes, linesOf(list));
     await save(list, input.version, { extra: json(extra), recipes: json({ ...(list.recipes as object), ...result.recipes }), lines: json(result.lines) });
     return this.get(userId, id);
   },
@@ -288,6 +337,19 @@ export const shoppingListsService = {
     await save(list, input.version, { labourMinor: cost("labourMinor", "Your time"), transportMinor: cost("transportMinor", "Transport"), feesMinor: cost("feesMinor", "Fees"), otherMinor: cost("otherMinor", "Other costs"), costedAt: list.costedAt ?? new Date() });
     await rememberStock(vendor.id, linesOf(list).flatMap((line) => (left.get(line.key)?.amount === undefined ? [] : [{ line, amount: left.get(line.key)!.amount! }])));
     return this.get(userId, id);
+  },
+
+  /** CX08. One supplier at a time, only what is still needed, and never bought until the cook pays. */
+  async addToBasket(userId: string, id: string, input: Input) {
+    const { vendor } = await requireKitchen(userId);
+    const list = await own(vendor.id, id);
+    if (!list.checkedAt) throw new AppError("Check what you already have first.", 409);
+    if (list.costedAt) throw new AppError("This list is finished.", 409);
+    const supplierId = requiredText(input.supplierId, "Supplier", 60);
+    const [listings, ordered] = await Promise.all([allListings({ ...vendor, currency: list.currency }), orderedFor(list.id)]);
+    const group = supplierGroups(linesOf(list).map((line) => ({ name: line.name, productId: line.productId, packs: buyOf(line).packs, short: buyOf(line).short })), listings, ordered.products).find((entry) => entry.supplierId === supplierId);
+    if (!group || group.items.length === 0) throw new AppError("There's nothing left to order from this supplier.", 409, undefined, "NOTHING_TO_ORDER");
+    return suppliersService.addToBasket(userId, supplierId, group.items.map(({ productId, quantity }) => ({ productId, quantity })), list.id);
   },
 
   async remove(userId: string, id: string) {

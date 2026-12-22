@@ -6,6 +6,7 @@ import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
 import { asyncHandler } from "../../shared/utils/async-handler";
 import { authService } from "../auth/auth.service";
+import { priceBasket } from "../supply/trade-prices";
 import { appWelcomeService } from "./app-welcome.service";
 import { earlyAccessService } from "./early-access.service";
 import { loyaltyService } from "./loyalty.service";
@@ -55,7 +56,11 @@ webOrdersRouter.get("/discounts", authenticate, asyncHandler(async (request: Req
   const ids = String(request.query.vendorIds ?? "").split(",").map((id) => id.trim()).filter(Boolean).slice(0, 20);
   const vendors = await prisma.vendor.findMany({ where: { id: { in: ids } }, select: { id: true, currency: true } });
   const items: { vendorId: string; label: string; terms: Record<string, unknown>; expiresAt: string; productIds?: string[]; minOrderMinor?: number | null }[] = [];
+  const cart = await prisma.cart.findUnique({ where: { buyerId: userId(request) }, select: { items: { select: { productId: true, quantity: true, product: { select: { priceInCents: true, vendorId: true } } } } } });
+  const prices = await priceBasket(userId(request), cart?.items ?? []);
+  const atTrade = new Set((cart?.items ?? []).filter((item) => prices.get(item.productId)!.atTrade).map((item) => item.product.vendorId));
   for (const vendor of vendors) {
+    if (atTrade.has(vendor.id)) continue;
     const pick = await appWelcomeService.pick(userId(request), vendor.id, vendor.currency);
     if (pick) items.push({ vendorId: vendor.id, label: pick.label, terms: { ...pick.terms, currency: pick.currency }, expiresAt: pick.expiresAt.toISOString() });
     if (pick) continue;

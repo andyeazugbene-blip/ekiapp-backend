@@ -433,6 +433,10 @@ model Vendor {
   meals                           Meal[]
   homeCookChecks                  HomeCookCheck[]
   marketWaitlist                  HomeCookMarketWaitlist[]
+  cooksSupplied CookSupplier[] @relation("CooksSupplied")
+  suppliers CookSupplier[] @relation("CookSuppliers")
+  supplierLink SupplierLink?
+  tradePrices TradePrice[]
 
   @@index([verificationStatus, createdAt])
   @@index([createdAt])
@@ -582,6 +586,7 @@ model Product {
   experience                Experience?
   createdAt                 DateTime                   @default(now())
   updatedAt                 DateTime                   @updatedAt
+  tradePrice                TradePrice?
 
   @@unique([vendorId, title])
   @@index([productCode])
@@ -631,6 +636,9 @@ model CartItem {
   product   Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  /// The shopping list this was added for.
+  shoppingListId String?
+  shoppingList ShoppingList? @relation(fields: [shoppingListId], references: [id], onDelete: SetNull)
 
   @@unique([cartId, productId])
   @@index([cartId])
@@ -722,6 +730,10 @@ model Order {
   /// A web order placed with the email of an account that has not proved the email is theirs.
   /// The account cannot see or act on it until its owner enters an emailed code.
   guestLinkPending      Boolean              @default(false)
+  /// The kitchen this was bought for, on its business receipt. Only set for a cook buying from their own supplier.
+  businessBuyerId       String?
+  businessBuyerName     String?
+  shoppingLists         ShoppingListOrder[]
 
   @@index([checkoutId])
   @@index([buyerId, status])
@@ -783,6 +795,8 @@ model OrderItem {
   vendor       Vendor   @relation(fields: [vendorId], references: [id], onDelete: Restrict)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+  /// The buyer paid the seller's trade price.
+  atTradePrice Boolean  @default(false)
 
   @@index([orderId])
   @@index([vendorId])
@@ -6074,6 +6088,8 @@ model ShoppingList {
   createdAt      DateTime   @default(now())
   updatedAt      DateTime   @updatedAt
   vendor         Vendor     @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  cartItems      CartItem[]
+  supplierOrders ShoppingListOrder[]
 
   @@index([vendorId, createdAt])
 }
@@ -6090,4 +6106,58 @@ model KitchenStock {
   vendor     Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
 
   @@id([vendorId, key])
+}
+
+/// Handbook CX03 to CX06: a foodstuff seller and a cook who buys from them.
+/// status: SAVED (cook saved the store), INVITED (came from the supplier's link),
+/// REQUESTED, ACTIVE (trade prices on), DECLINED, ENDED.
+model CookSupplier {
+  id          String    @id @default(cuid())
+  supplierId  String
+  cookId      String
+  status      String
+  /// False once the cook removes the supplier. The row stays so a declined request can't be repeated straight away.
+  saved       Boolean   @default(true)
+  requestedAt DateTime?
+  decidedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  supplier    Vendor    @relation("CooksSupplied", fields: [supplierId], references: [id], onDelete: Cascade)
+  cook        Vendor    @relation("CookSuppliers", fields: [cookId], references: [id], onDelete: Cascade)
+
+  @@unique([supplierId, cookId])
+  @@index([cookId, saved])
+  @@index([supplierId, status])
+}
+
+/// The code in a supplier's own link. A new code stops the old link.
+model SupplierLink {
+  vendorId  String   @id
+  code      String   @unique
+  createdAt DateTime @default(now())
+  vendor    Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+}
+
+/// One price list per supplier. Never sent to anyone but the supplier and the cooks they approved.
+model TradePrice {
+  productId   String   @id
+  vendorId    String
+  priceMinor  Int
+  minQuantity Int      @default(1)
+  updatedAt   DateTime @updatedAt
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  vendor      Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@index([vendorId])
+}
+
+/// Which supplier orders were placed for a shopping list.
+model ShoppingListOrder {
+  listId  String
+  orderId String
+  list    ShoppingList @relation(fields: [listId], references: [id], onDelete: Cascade)
+  order   Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@id([listId, orderId])
+  @@index([orderId])
 }

@@ -28,6 +28,7 @@ import { communicationService } from "../communications/communication.service";
 import { assertVendorsPurchasable } from "../products/seller-readiness";
 import { enqueueProductStockDepleted } from "../products/product-stock-events";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
+import { assertShownTradePrices, businessBuyer, linkShoppingLists, priceBasket } from "../supply/trade-prices";
 import { assertCardAllowedForAccount, assertSameAccountWorld, viewerIsTest } from "../../shared/test-accounts";
 import { appWelcomeService } from "../growth/app-welcome.service";
 import { coveredBase, newBuyerOfferService } from "../growth/new-buyer-offer.service";
@@ -134,12 +135,16 @@ class PaymentsService {
 
     // ─── Step 2: Group by vendor ───────────────────────────────────────────
 
+    const prices = await priceBasket(authenticatedBuyerId, cart.items);
+    assertShownTradePrices(payload.shownTradePrices, prices);
     const pricedItems: PricedOrderItem[] = cart.items.map((item) => ({
       productId: item.productId,
       vendorId: item.product.vendorId,
       quantity: item.quantity,
-      unitAmount: item.product.priceInCents,
-      totalAmount: item.product.priceInCents * item.quantity,
+      unitAmount: prices.get(item.productId)!.unitMinor,
+      totalAmount: prices.get(item.productId)!.unitMinor * item.quantity,
+      atTradePrice: prices.get(item.productId)!.atTrade,
+      shoppingListId: item.shoppingListId,
       costAmount: item.product.costAmount,
       costCurrency: item.product.costCurrency ?? item.product.currency,
       currency: item.product.currency,
@@ -329,6 +334,7 @@ class PaymentsService {
       if (!targetGroup) {
         throw new AppError("Promo code vendor is not in this cart", 400);
       }
+      if (targetGroup.items.some((item) => item.atTradePrice)) throw new AppError("Codes don't work with trade prices. Remove the code to pay.", 400, undefined, "CODE_WITH_TRADE_PRICES");
       const orderAmountCents = targetGroup.subtotalAmount;
       const validation = await promosService.validatePromo(buyerId, {
         code: promoCodeInput,
@@ -352,6 +358,8 @@ class PaymentsService {
     const welcomeHolds = new Map<string, SellerDiscountPick>();
     if (!promoCodeApplied) {
       for (const group of vendorGroups) {
+        // Trade prices are already the seller's lower price, so nothing else comes off.
+        if (group.items.some((item) => item.atTradePrice)) continue;
         const earned = await appWelcomeService.pick(buyerId, group.vendorId, group.currency);
         const newBuyer = earned ? null : await newBuyerOfferService.pickForAccount(buyerId, group.vendorId, group.currency);
         const grant: SellerDiscountPick | null = earned ?? newBuyer;
@@ -439,6 +447,8 @@ class PaymentsService {
         "CURRENCY_NOT_SUPPORTED",
       );
     }
+
+    const business = await businessBuyer(buyerId, vendorGroups.map((group) => group.vendorId));
 
     // ─── Step 3: Atomic DB transaction (stock + checkout + orders) ─────────
 
@@ -555,9 +565,11 @@ class PaymentsService {
             exchangeRateSource: group.exchangeRateSource,
             deliveryZoneId: group.deliveryZoneId,
             deliveryAddress: payload.deliveryAddress ?? null,
+            ...(business?.suppliers.has(group.vendorId) ? { businessBuyerId: business.id, businessBuyerName: business.name } : {}),
           },
           select: { id: true },
         });
+        if (business) await linkShoppingLists(tx, business.id, order.id, group.items.map((item) => item.shoppingListId));
 
         await tx.orderItem.createMany({
           data: group.items.map((item) => ({
@@ -571,6 +583,7 @@ class PaymentsService {
             costCurrency: item.costCurrency,
             currency: item.currency,
             productTitle: item.productTitle,
+            atTradePrice: item.atTradePrice,
           })),
         });
 

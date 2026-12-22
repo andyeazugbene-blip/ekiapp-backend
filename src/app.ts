@@ -1,6 +1,7 @@
 import { prisma } from "./lib/prisma";
 import { getPublicPollPage } from "./modules/public-stores/poll-page";
 import { getReviewCardPage } from "./modules/growth/review-cards.service";
+import { getSupplierInvitePage } from "./modules/public-stores/supplier-page";
 import { getSeasonCardPage, getSeasonPage } from "./modules/public-stores/season-page";
 import { getCookingDayCardPage } from "./modules/public-stores/share-cards";
 import { getWrappedCardPage } from "./modules/home-cook/kitchen-wrapped";
@@ -313,6 +314,9 @@ app.get("/pay/:token", (req, res, next) => {
 });
 app.get("/booking/:token", (req, res, next) => {
   Promise.resolve(getBookingPage(req, res)).catch(next);
+});
+app.get("/supplier/:code", (req, res, next) => {
+  Promise.resolve(getSupplierInvitePage(req, res)).catch(next);
 });
 app.get("/invite/:token", (req, res, next) => {
   Promise.resolve(getInvitePage(req, res)).catch(next);

@@ -4,6 +4,7 @@ import type { Prisma } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
+import { tradePricesFor, unitPrice, type TradePriceFor } from "../supply/trade-prices";
 import { requireKitchen } from "./home-cook-setup.service";
 import { asList, asObject, oneOf, optionalText, optionalWholeNumber, requiredText, wholeNumber, type Input } from "./input";
 import { amountText, KITCHEN_UNITS, listingPack, measureOf, shownUnit, toBase, type KitchenUnit } from "./kitchen-units";
@@ -23,7 +24,7 @@ export interface RecipeLine {
   loss: number;
   /** Used only when the buyer chose this option, such as goat instead of fish. */
   optionId: string | null;
-  /** One of the cook's own foodstuff listings. */
+  /** One of the cook's own foodstuffs, or one from a supplier they saved. */
   productId: string | null;
   packAmount: number | null;
   packUnit: KitchenUnit | null;
@@ -43,7 +44,7 @@ export function parseRecipe(input: Input, optionIds: string[], listingIds: strin
     const name = requiredText(line.name, "Ingredient name", 80);
     const hasPack = line.packAmount !== undefined && line.packAmount !== null;
     const productId = optionalText(line.productId, "Foodstuff", 60);
-    if (productId && !listingIds.includes(productId)) throw new AppError(`${name}: choose one of your own foodstuffs`, 400);
+    if (productId && !listingIds.includes(productId)) throw new AppError(`${name}: choose one of your own foodstuffs or a saved supplier's`, 400);
     const optionId = optionalText(line.optionId, "Choice", 60);
     if (optionId && !optionIds.includes(optionId)) throw new AppError(`${name}: that choice isn't on this meal any more`, 409, undefined, "RECIPE_CHOICE_GONE");
     const unit = oneOf(line.unit, "unit", KITCHEN_UNITS);
@@ -65,7 +66,11 @@ export function parseRecipe(input: Input, optionIds: string[], listingIds: strin
 export const readRecipeLines = (value: unknown): RecipeLine[] => value as RecipeLine[];
 
 /** A listing the cook can point an ingredient at, with what one pack holds and costs them. */
-export interface Listing { id: string; title: string; pack: { base: number; unit: KitchenUnit } | null; packMinor: number | null; available: boolean }
+export interface Listing {
+  id: string; title: string; pack: { base: number; unit: KitchenUnit } | null; packMinor: number | null; available: boolean;
+  /** Set when the cook buys it from someone else. Their prices are read again every time, never saved with a list. */
+  supplier?: { id: string; name: string; shopMinor: number; trade: TradePriceFor | undefined; stock: number; sameCurrency: boolean };
+}
 
 /** The cook's own foodstuffs. Meals are never ingredients. The cost is what the cook paid, not the price in their shop. */
 export async function ownListings(vendorId: string, currency: string, ids?: string[]): Promise<Listing[]> {
@@ -78,6 +83,25 @@ export async function ownListings(vendorId: string, currency: string, ids?: stri
     packMinor: row.costAmount && (row.costCurrency ?? currency).toLowerCase() === currency.toLowerCase() ? row.costAmount : null,
   }));
 }
+
+/** Foodstuffs from the suppliers this cook saved, at the price this cook pays. */
+export async function supplierListings(cook: { id: string; userId: string; currency: string }): Promise<Listing[]> {
+  const rows = await prisma.product.findMany({
+    where: { offerType: "FOODSTUFF", vendor: { cooksSupplied: { some: { cookId: cook.id, saved: true } } } },
+    select: { id: true, title: true, weightGrams: true, weightUnit: true, priceInCents: true, currency: true, stock: true, isActive: true, status: true, vendor: { select: { id: true, storeName: true, isSuspended: true, closedAt: true } } },
+    orderBy: [{ vendorId: "asc" }, { title: "asc" }], take: 2000,
+  });
+  const trade = await tradePricesFor(cook.userId, rows.map((row) => row.id));
+  return rows.map((row) => {
+    const sameCurrency = row.currency.toLowerCase() === cook.currency.toLowerCase();
+    return {
+      id: row.id, title: row.title, pack: listingPack(row), available: row.isActive && row.status === "PUBLISHED" && row.stock > 0 && !row.vendor.isSuspended && !row.vendor.closedAt,
+      packMinor: sameCurrency ? unitPrice(row.priceInCents, 1, trade.get(row.id)).unitMinor : null,
+      supplier: { id: row.vendor.id, name: row.vendor.storeName, shopMinor: row.priceInCents, trade: trade.get(row.id), stock: row.stock, sameCurrency },
+    };
+  });
+}
+export const allListings = async (cook: { id: string; userId: string; currency: string }): Promise<Listing[]> => (await Promise.all([ownListings(cook.id, cook.currency), supplierListings(cook)])).flat();
 
 /** The pack a line is bought in: from the linked listing where it has one, otherwise what the cook typed. */
 export function packOf(line: Pick<RecipeLine, "productId" | "packAmount" | "packUnit" | "packPrice">, listings: Listing[]): { base: number; unit: KitchenUnit; minor: number | null } | null {
@@ -124,7 +148,7 @@ export const recipesService = {
     const { vendor } = await requireKitchen(userId);
     const [meals, listings] = await Promise.all([
       prisma.meal.findMany({ where: { vendorId: vendor.id }, include: { recipe: true, product: { select: { title: true, priceInCents: true } } }, orderBy: [{ status: "asc" }, { updatedAt: "desc" }], take: 200 }),
-      ownListings(vendor.id, vendor.currency),
+      allListings(vendor),
     ]);
     return {
       currency: vendor.currency,
@@ -139,12 +163,12 @@ export const recipesService = {
     const { vendor } = await requireKitchen(userId);
     const meal = await prisma.meal.findFirst({ where: { productId: mealId, vendorId: vendor.id }, include: { recipe: true, product: { select: { title: true, priceInCents: true } } } });
     if (!meal) throw new AppError("Meal not found", 404);
-    const listings = await ownListings(vendor.id, vendor.currency);
+    const listings = await allListings(vendor);
     const options = optionsOf(meal);
-    const recipe = meal.recipe ? { portions: meal.recipe.portions, note: meal.recipe.note, version: meal.recipe.version, lines: readRecipeLines(meal.recipe.lines) } : null;
+    const recipe = meal.recipe ? { portions: meal.recipe.portions, note: meal.recipe.note, version: meal.recipe.version, lines: readRecipeLines(meal.recipe.lines).map((line) => (line.productId && !listings.some((entry) => entry.id === line.productId) ? { ...line, productId: null } : line)) } : null;
     return {
       mealId, title: meal.product.title, fromPriceMinor: meal.product.priceInCents, currency: vendor.currency, units: KITCHEN_UNITS, options,
-      listings: listings.map((entry) => ({ id: entry.id, title: entry.title, pack: entry.pack ? amountText(entry.pack.base, shownUnit(entry.pack.base, entry.pack.unit)) : null, packUnit: entry.pack?.unit ?? null, packMinor: entry.packMinor })),
+      listings: listings.map((entry) => ({ id: entry.id, title: entry.title, pack: entry.pack ? amountText(entry.pack.base, shownUnit(entry.pack.base, entry.pack.unit)) : null, packUnit: entry.pack?.unit ?? null, packMinor: entry.packMinor, supplier: entry.supplier?.name ?? null })),
       recipe,
       cost: recipe ? costOf(recipe, listings, new Map(options.map((option) => [option.id, option.label]))) : null,
     };
@@ -154,7 +178,7 @@ export const recipesService = {
     const { vendor } = await requireKitchen(userId);
     const meal = await prisma.meal.findFirst({ where: { productId: mealId, vendorId: vendor.id } });
     if (!meal) throw new AppError("Meal not found", 404);
-    const listings = await ownListings(vendor.id, vendor.currency);
+    const listings = await allListings(vendor);
     const data = parseRecipe(input, optionsOf(meal).map((option) => option.id), listings.map((entry) => entry.id));
     const lines = data.lines as unknown as Prisma.InputJsonValue;
     await prisma.recipe.upsert({

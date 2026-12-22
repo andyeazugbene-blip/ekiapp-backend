@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 
 import { AppError } from "../../shared/errors/app-error";
+import { basketFor } from "../supply/trade-prices";
 import { cartService } from "./cart.service";
 import {
   validateAddCartItemInput,
@@ -24,27 +25,27 @@ function requireIdParam(request: Request): string {
 
 export async function getCart(request: Request, response: Response): Promise<void> {
   const cart = await cartService.getCart(requireUserId(request));
-  response.status(200).json({ cart });
+  response.status(200).json({ cart: await basketFor(requireUserId(request), cart) });
 }
 
 export async function addCartItem(request: Request, response: Response): Promise<void> {
   const input = validateAddCartItemInput(request.body);
   const cart = await cartService.addItem(requireUserId(request), input);
-  response.status(201).json({ cart });
+  response.status(201).json({ cart: await basketFor(requireUserId(request), cart) });
 }
 
 export async function updateCartItem(request: Request, response: Response): Promise<void> {
   const input = validateUpdateCartItemInput(request.body);
   const cart = await cartService.updateItem(requireUserId(request), requireIdParam(request), input);
-  response.status(200).json({ cart });
+  response.status(200).json({ cart: await basketFor(requireUserId(request), cart) });
 }
 
 export async function removeCartItem(request: Request, response: Response): Promise<void> {
   const cart = await cartService.removeItem(requireUserId(request), requireIdParam(request));
-  response.status(200).json({ cart });
+  response.status(200).json({ cart: await basketFor(requireUserId(request), cart) });
 }
 
 export async function clearCart(request: Request, response: Response): Promise<void> {
   const cart = await cartService.clearCart(requireUserId(request));
-  response.status(200).json({ cart });
+  response.status(200).json({ cart: await basketFor(requireUserId(request), cart) });
 }

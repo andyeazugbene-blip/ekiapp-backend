@@ -16,6 +16,8 @@ export type CreatePaymentIntentFromCartInput = {
   walletAmount?: number;
   /** Stores whose own discount was in the total the buyer saw. If one has ended since, the checkout says so. */
   sellerDiscountStores?: string[];
+  /** Trade prices the buyer was shown, in minor units, by product. */
+  shownTradePrices?: Record<string, number>;
   promoCode?: string;
   promoVendorId?: string;
   /** Buyer's chosen checkout currency. A cart may hold products in
@@ -38,6 +40,8 @@ export type PricedOrderItem = {
   costCurrency?: string | null;
   currency: string;
   productTitle: string;
+  atTradePrice: boolean;
+  shoppingListId: string | null;
   weightGrams: number;
 };
 
