@@ -284,7 +284,7 @@ export const buyerSubscriptionsService = {
     }
 
     const address = await prisma.buyerAddress.findUnique({ where: { id: input.deliveryAddressId } });
-    if (!address || address.buyerId !== buyerId) throw new AppError("Delivery address not found", 404);
+    if (!address || address.removedAt || address.buyerId !== buyerId) throw new AppError("Delivery address not found", 404);
 
     const paymentMethod = await prisma.buyerPaymentMethod.findUnique({ where: { id: input.paymentMethodId } });
     if (!paymentMethod || paymentMethod.buyerId !== buyerId) throw new AppError("Payment method not found", 404);

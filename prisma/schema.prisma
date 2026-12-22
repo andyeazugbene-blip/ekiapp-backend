@@ -1413,6 +1413,8 @@ model BuyerAddress {
   country       String
   phone         String?
   isDefault     Boolean             @default(false)
+  // Taken out of the address book, but kept because an ended subscription still points to it.
+  removedAt     DateTime?
   subscriptions BuyerSubscription[]
   createdAt     DateTime            @default(now())
   updatedAt     DateTime            @updatedAt

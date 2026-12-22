@@ -40,7 +40,7 @@ export const demandSearches = {
     if (who.userId) {
       const [user, address] = await Promise.all([
         prisma.user.findUnique({ where: { id: who.userId }, select: { role: true, isTest: true, country: true, vendor: { select: { id: true } } } }),
-        prisma.buyerAddress.findFirst({ where: { buyerId: who.userId }, select: { city: true }, orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }] }),
+        prisma.buyerAddress.findFirst({ where: { buyerId: who.userId, removedAt: null }, select: { city: true }, orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }] }),
       ]);
       // Sellers look up their own dishes; only buyers' searches are demand.
       if (!user || user.isTest || user.role !== "BUYER" || user.vendor) return;

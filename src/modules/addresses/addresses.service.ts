@@ -8,7 +8,7 @@ import type { CreateAddressInput, UpdateAddressInput } from "./addresses.types";
 export const addressesService = {
   async list(buyerId: string): Promise<BuyerAddress[]> {
     return prisma.buyerAddress.findMany({
-      where: { buyerId },
+      where: { buyerId, removedAt: null },
       orderBy: [{ isDefault: "desc" }, { createdAt: "desc" }, { id: "desc" }],
     });
   },
@@ -24,7 +24,7 @@ export const addressesService = {
       }
 
       // If this is the first address, make it default
-      const count = await tx.buyerAddress.count({ where: { buyerId } });
+      const count = await tx.buyerAddress.count({ where: { buyerId, removedAt: null } });
       const isDefault = input.isDefault || count === 0;
 
       return tx.buyerAddress.create({
@@ -45,7 +45,7 @@ export const addressesService = {
 
   async update(buyerId: string, addressId: string, input: UpdateAddressInput): Promise<BuyerAddress> {
     const address = await prisma.buyerAddress.findUnique({ where: { id: addressId } });
-    if (!address) {
+    if (!address || address.removedAt) {
       throw new AppError("Address not found", 404);
     }
     if (address.buyerId !== buyerId) {
@@ -69,19 +69,24 @@ export const addressesService = {
 
   async delete(buyerId: string, addressId: string): Promise<void> {
     const address = await prisma.buyerAddress.findUnique({ where: { id: addressId } });
-    if (!address) {
+    if (!address || address.removedAt) {
       throw new AppError("Address not found", 404);
     }
     if (address.buyerId !== buyerId) {
       throw new AppError("Forbidden", 403);
     }
 
-    await prisma.buyerAddress.delete({ where: { id: addressId } });
+    const subscriptions = await prisma.buyerSubscription.findMany({ where: { deliveryAddressId: addressId }, select: { status: true } });
+    if (subscriptions.some((entry) => !["CANCELLED", "EXPIRED"].includes(entry.status))) {
+      throw new AppError("This address is used by one of your Foodstuff Subscriptions. Cancel the subscription first.", 409, undefined, "ADDRESS_IN_USE");
+    }
+    if (subscriptions.length > 0) await prisma.buyerAddress.update({ where: { id: addressId }, data: { removedAt: new Date(), isDefault: false } });
+    else await prisma.buyerAddress.delete({ where: { id: addressId } });
 
     // If deleted address was default, promote the most recent one
     if (address.isDefault) {
       const next = await prisma.buyerAddress.findFirst({
-        where: { buyerId },
+        where: { buyerId, removedAt: null },
         orderBy: CURSOR_ORDER_BY,
       });
       if (next) {
