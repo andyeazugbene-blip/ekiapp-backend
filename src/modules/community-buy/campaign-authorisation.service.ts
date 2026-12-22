@@ -28,6 +28,7 @@ import {
 } from "./campaign-contributions.service";
 import { assertCardAllowedForAccount } from "../../shared/test-accounts";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
+import { moneyText } from "../growth/seller-discounts";
 import { COMMUNITY_BUY_ORGANISER_DECISION_WINDOW_MS } from "./community-buy-timing";
 
 const SYSTEM_CRON_ACTOR = "system:cron";
@@ -927,8 +928,8 @@ export const campaignAuthorisationService = {
       take: 1,
     });
 
-    const valueText = estimatedGrossAmount != null ? ` Estimated captured value: ${estimatedGrossAmount} ${currency}.` : "";
-    const payableText = estimatedPayableAmount != null ? ` Estimated payable to you: ${estimatedPayableAmount} ${currency}.` : "";
+    const valueText = estimatedGrossAmount != null ? ` Estimated captured value: ${moneyText(estimatedGrossAmount, currency)}.` : "";
+    const payableText = estimatedPayableAmount != null ? ` Estimated payable to you: ${moneyText(estimatedPayableAmount, currency)}.` : "";
     const expiryText = earliestExpiryHolds[0]?.captureBefore ? ` Earliest hold expiry: ${earliestExpiryHolds[0].captureBefore.toISOString()}.` : "";
 
     await notifyParticipant(

@@ -32,6 +32,7 @@ import {
 import {
   getVendorDashboard,
   getVendorEarnings,
+  getVendorEarningOrders,
 } from "./vendors-dashboard.controller";
 import { getShareResults } from "../public-stores/share-results";
 import { getVendorAnalytics } from "./vendors-analytics.controller";
@@ -78,6 +79,7 @@ vendorsRouter.get("/me/markets", requireVendorProfileOrAdmin(), asyncHandler(lis
 vendorsRouter.post("/me/markets", requireVendorProfileOrAdmin(), asyncHandler(addOwnVendorMarket));
 vendorsRouter.patch("/me/markets/:marketCode", requireVendorProfileOrAdmin(), asyncHandler(setOwnVendorMarketEnabled));
 vendorsRouter.delete("/me/markets/:marketCode", requireVendorProfileOrAdmin(), asyncHandler(removeOwnVendorMarket));
+vendorsRouter.get("/me/earnings/orders", requireVendorProfileOrAdmin(), asyncHandler(getVendorEarningOrders));
 vendorsRouter.get("/me/earnings", requireVendorProfileOrAdmin(), asyncHandler(getVendorEarnings));
 vendorsRouter.get(
   "/me/analytics",
