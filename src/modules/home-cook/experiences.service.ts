@@ -24,14 +24,17 @@ import { ALLERGEN_LISTS } from "./food-rules";
 import { blockersFor, localDay } from "./home-cook-eligibility";
 import { loadKitchen, requireKitchen } from "./home-cook-setup.service";
 import { asList, asObject, clockText, dayText, oneOf, optionalText, requiredText, someOf, wholeNumber, type Input } from "./input";
-import { dateToDay, dayToDate, momentOf } from "./kitchen-calendar";
+import { addDays, dateToDay, dayToDate, momentOf } from "./kitchen-calendar";
 import { RELEASED } from "./kitchen-use";
 import { marketFoodRulesService } from "./market-food-rules.service";
+import { monthlyDate } from "./meal-box-dates";
 import { AWAITING_HANDOVER } from "./meal-handover";
 import { timeClash } from "./service-calendar";
 
 const HOUR = 3_600_000;
 const INVITE = "session-invite";
+const GUEST_LIST = "guest-list";
+const MESSAGES_A_DAY = 3;
 const KINDS = ["SUPPER_CLUB", "TASTING", "CHEFS_TABLE", "CLASS", "CULTURAL"] as const;
 const VENUE_KINDS = ["HOME", "VENUE", "OUTDOOR"] as const;
 /** After the event, guests have a day to report a problem before the host is paid. */
@@ -98,6 +101,14 @@ function experienceView(row: ExperienceRow) {
     accessibility: row.accessibility, arrivalNote: row.arrivalNote, dietary: row.dietary, allergens: row.allergens, mayContain: row.mayContain,
     allergensChecked: row.allergensCheckedAt !== null, missing: experienceMissing(row, row.product.images),
   };
+}
+
+const guestListLink = (vendorId: string, sessionId: string): string => `${env.frontendUrl}/kitchen-sheets/${signId(GUEST_LIST, `${vendorId}|${sessionId}|${Date.now() + HOUR}`)}`;
+
+/** The link to print a guest list lasts an hour, like the kitchen's other sheets. */
+export function readGuestListToken(token: string): { vendorId: string; sessionId: string } | null {
+  const [vendorId, sessionId, until] = (readSignedId(GUEST_LIST, token) ?? "").split("|");
+  return vendorId && sessionId && Number(until) > Date.now() ? { vendorId, sessionId } : null;
 }
 
 async function sessionView(row: SessionRow) {
@@ -341,6 +352,34 @@ export const experiencesService = {
     return sessionView(await ownSession(vendor.id, id));
   },
 
+  /** E03: the same evening on later dates. Seats, price and terms are copied; guests never are. */
+  async repeatSession(userId: string, id: string, input: Input) {
+    const { vendor } = await requireKitchen(userId);
+    const session = await ownSession(vendor.id, id);
+    if (session.status === "CANCELLED") throw new AppError("This date was cancelled.", 409);
+    const every = oneOf(input.every, "how often", ["WEEKLY", "MONTHLY"] as const);
+    const times = wholeNumber(input.times, "Number of dates", 1, 12);
+    const bookByHours = Math.max(1, Math.round(((await sessionStart(session)).getTime() - session.bookBy.getTime()) / HOUR));
+    const first = dateToDay(session.date);
+    const added: string[] = [];
+    const skipped: { date: string; reason: string }[] = [];
+    for (let step = 1; step <= times; step++) {
+      const date = every === "WEEKLY" ? addDays(first, step * 7) : monthlyDate(first, step);
+      try {
+        const next = await this.saveSession(userId, null, {
+          experienceId: session.productId, venueId: session.venueId, date, fromTime: session.fromTime, toTime: session.toTime, capacity: session.capacity, minGuests: session.minGuests,
+          priceInCents: session.priceInCents, maxPerOrder: session.maxPerOrder, bookByHours, terms: session.terms, inviteOnly: session.inviteOnly,
+        });
+        if (session.status === "OPEN") await this.openSession(userId, next.id);
+        added.push(date);
+      } catch (error) {
+        if (!(error instanceof AppError)) throw error;
+        skipped.push({ date, reason: error.message });
+      }
+    }
+    return { added, skipped };
+  },
+
   /** E07: guests can keep their seat at the new time, or take all their money back. */
   async moveSession(userId: string, id: string, input: Input) {
     const { vendor, profile } = await requireKitchen(userId);
@@ -388,7 +427,11 @@ export const experiencesService = {
 
   async guests(userId: string, id: string) {
     const { vendor } = await requireKitchen(userId);
-    const session = await ownSession(vendor.id, id);
+    return this.guestList(vendor.id, id);
+  },
+
+  async guestList(vendorId: string, id: string) {
+    const session = await ownSession(vendorId, id);
     const tickets = await prisma.ticket.findMany({
       where: { sessionId: id, order: { status: { notIn: [...RELEASED, "PENDING"] }, payment: { status: "SUCCEEDED" } } },
       include: { order: { select: { orderNumber: true, buyer: { select: { name: true } } } } },
@@ -396,6 +439,7 @@ export const experiencesService = {
     });
     return {
       session: await sessionView(session),
+      listUrl: guestListLink(vendorId, id),
       checkedIn: tickets.filter((ticket) => ticket.checkedInAt).length,
       guests: tickets.map((ticket) => ({
         id: ticket.id, name: ticket.guestName ?? `Guest of ${ticket.order.buyer.name.split(" ")[0] || "a buyer"}`, dietary: ticket.dietary,
@@ -404,6 +448,21 @@ export const experiencesService = {
         code: ticket.checkedInAt ? ticket.code : null,
       })),
     };
+  },
+
+  /** E08: a note about this date to everyone with a paid seat. Not for advertising, so it is limited each day. */
+  async messageGuests(userId: string, id: string, input: Input) {
+    const { vendor, profile } = await requireKitchen(userId);
+    const session = await ownSession(vendor.id, id);
+    const text = requiredText(input.message, "Message", 1000);
+    if (session.status !== "OPEN") throw new AppError("This date isn't on.", 409);
+    const orders = await prisma.order.findMany({ where: { sessionId: id, status: { in: AWAITING_HANDOVER }, payment: { status: "SUCCEEDED" } }, select: { id: true } });
+    if (orders.length === 0) throw new AppError("Nobody has a paid seat for this date yet.", 409, undefined, "NO_GUESTS");
+    const today = `guests:${id}:${localDay(new Date(), profile.timeZone)}`;
+    const sent = new Set((await prisma.notification.findMany({ where: { dedupeKey: { startsWith: `${today}:` } }, select: { dedupeKey: true } })).map((row) => row.dedupeKey!.split(":")[3])).size;
+    if (sent >= MESSAGES_A_DAY) throw new AppError(`You can write to all guests ${MESSAGES_A_DAY} times a day. Try again tomorrow.`, 429, undefined, "TOO_MANY_MESSAGES");
+    await Promise.all(orders.map((order) => tellBuyer(order.id, { title: `A message about ${session.experience.product.title}`, body: `${text}\n\nFrom ${vendor.storeName}, about ${session.fromTime} on ${dateToDay(session.date)}.`, button: "See my ticket", dedupeKey: `${today}:${sent + 1}:${order.id}` })));
+    return { sent: orders.length };
   },
 
   /** By the code on the guest's ticket, or by tapping their name on the list. */

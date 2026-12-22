@@ -516,6 +516,12 @@ homeCookRouter.post("/me/sessions/:id/move", asyncHandler(async (request, respon
 homeCookRouter.post("/me/sessions/:id/cancel", asyncHandler(async (request, response) => {
   response.json(await experiencesService.cancelSessionAsHost(userId(request), id(request), body(request).reason));
 }));
+homeCookRouter.post("/me/sessions/:id/repeat", asyncHandler(async (request, response) => {
+  response.status(201).json(await experiencesService.repeatSession(userId(request), id(request), body(request)));
+}));
+homeCookRouter.post("/me/sessions/:id/message", asyncHandler(async (request, response) => {
+  response.json(await experiencesService.messageGuests(userId(request), id(request), body(request)));
+}));
 homeCookRouter.get("/me/sessions/:id/guests", asyncHandler(async (request, response) => {
   response.json(await experiencesService.guests(userId(request), id(request)));
 }));

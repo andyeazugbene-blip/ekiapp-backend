@@ -22,7 +22,7 @@ export const weekOf = (date: string): string => addDays(date, -((weekdayOf(date)
 export const dayInWeek = (week: string, weekday: number): string => addDays(week, (weekday + 6) % 7);
 
 /** The first Friday, the second Friday and so on. A fifth one becomes the fourth, which every month has. */
-function monthlyDate(first: string, monthsLater: number): string {
+export function monthlyDate(first: string, monthsLater: number): string {
   const day = Number(first.slice(8));
   const nth = Math.min(4, Math.ceil(day / 7));
   const start = new Date(Date.UTC(Number(first.slice(0, 4)), Number(first.slice(5, 7)) - 1 + monthsLater, 1)).toISOString().slice(0, 10);

@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 
 import { prisma } from "../../lib/prisma";
 import { esc } from "../public-stores/page-widgets";
+import { experiencesService, readGuestListToken } from "./experiences.service";
 import { dayToDate } from "./kitchen-calendar";
 import { labelsFor, ordersFor, prepTotals, readSheetToken, type MealLabel, type PrepOrder } from "./kitchen-prep.service";
 
@@ -61,18 +62,30 @@ function page(title: string, hint: string, body: string): string {
 <body><div class="bar"><p>${esc(hint)}</p>${body ? `<button type="button" onclick="window.print()">Print or save as PDF</button>` : ""}</div>${body}</body></html>`;
 }
 
+/** E08: names, dietary needs and a box to tick at the door. */
+async function sendGuestList(link: { vendorId: string; sessionId: string }, response: Response): Promise<void> {
+  const list = await experiencesService.guestList(link.vendorId, link.sessionId);
+  const title = `${list.session.title}, ${day(list.session.date, { weekday: "long", day: "numeric", month: "long" })}`;
+  const rows = list.guests.map((guest) => `<tr><td>${guest.checkedIn ? "In" : `<span class="box"></span>`}</td><td><strong>${esc(guest.name)}</strong><br />${esc(guest.orderNumber)}</td><td>${guest.dietary ? `<strong>${esc(guest.dietary)}</strong>` : "No dietary needs given"}</td></tr>`).join("");
+  response.send(page(`Guest list, ${title}`, `${list.guests.length} guest${list.guests.length === 1 ? "" : "s"}. Keep this list private and throw it away after the event.`, `<div class="sheet"><h1>${esc(title)}</h1>
+    <p>${esc(list.session.fromTime)} to ${esc(list.session.toTime)} · ${esc(list.session.venueName)}</p>
+    <table>${rows || "<tr><td>No paid guests yet</td></tr>"}</table></div>`));
+}
+
 /** Labels, prep list and packing list for one day, behind a link that lasts an hour. */
 export async function getKitchenSheets(request: Request, response: Response): Promise<void> {
   response.setHeader("Content-Type", "text/html; charset=utf-8");
   response.setHeader("Cache-Control", "no-store");
   response.setHeader("Referrer-Policy", "no-referrer");
   response.setHeader("X-Robots-Tag", "noindex");
-  const link = readSheetToken(String(request.params.token ?? ""));
+  const guests = readGuestListToken(String(request.params.token ?? ""));
+  const link = guests ?? readSheetToken(String(request.params.token ?? ""));
   const vendor = link ? await prisma.vendor.findUnique({ where: { id: link.vendorId }, select: { storeName: true, isSuspended: true } }) : null;
   if (!link || !vendor || vendor.isSuspended) {
-    response.status(404).send(page("Link ended", "This link has ended. Open your prep list in the Eki app again.", ""));
+    response.status(404).send(page("Link ended", "This link has ended. Open it from the Eki app again.", ""));
     return;
   }
+  if ("sessionId" in link) return sendGuestList(link, response);
   const title = day(link.date, { weekday: "long", day: "numeric", month: "long" });
 
   if (request.query.type === "labels") {
