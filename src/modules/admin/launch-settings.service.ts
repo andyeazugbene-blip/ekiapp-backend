@@ -334,6 +334,16 @@ export const LAUNCH_SETTINGS = {
     kind: "toggle",
     source: "Home Cook handbook, 19 Dec 2026, GL11 and GL12. One order per kitchen is the payment split; confirm with Andy",
   },
+  GIFT_CARD_AT_CHECKOUT: {
+    group: "Home Cook",
+    label: "Gift cards for meals",
+    help: "On: buyers can buy an Eki gift card on the web and use it to pay for meals, bookings and tickets. Off: both stop. Gift cards can still be added to an Eki wallet in the app, and refunds to a gift card still work.",
+    default: 1,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    source: "Home Cook handbook, 19 Dec 2026, F07: gift cards for eligible meals and bookings only",
+  },
 } as const satisfies Record<string, SettingDefinition>;
 
 export type LaunchSettingKey = keyof typeof LAUNCH_SETTINGS;

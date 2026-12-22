@@ -18,7 +18,7 @@ import { resolveVendorCommission } from "../subscriptions/subscription-plan-util
 import { refundBookingOrder } from "./booking-money";
 import { BOOKING_TERMS, TERMS_NAME, buyerRefundPercent, readTerms, shareRefund, termsInWords, type BookingTerms } from "./booking-terms";
 import { tellAdmins, tellCook } from "./buyer-messages";
-import { blockersFor, localDay } from "./home-cook-eligibility";
+import { blockersFor, localDay, type BlockerCode } from "./home-cook-eligibility";
 import { loadKitchen, requireKitchen } from "./home-cook-setup.service";
 import { asList, asObject, clockText, dayText, oneOf, optionalText, optionalWholeNumber, requiredText, wholeNumber, type Input } from "./input";
 import { dateToDay, dayToDate, momentOf } from "./kitchen-calendar";
@@ -110,12 +110,16 @@ async function timeZoneOf(vendorId: string): Promise<string> {
   return (await prisma.homeCookProfile.findUnique({ where: { vendorId }, select: { timeZone: true } }))?.timeZone ?? "UTC";
 }
 
-/** The seller must still be allowed to take money for this kind of booking. */
-async function assertSellerCanTakePayment(vendorId: string, kind: Kind) {
+/** Papers that ran out pause new bookings only. A guest who already booked can still pay the rest. */
+const STOPS_NEW_BOOKINGS_ONLY: BlockerCode[] = ["CHECK_MISSING", "CHECK_EXPIRED", "METHOD_NOT_CHOSEN"];
+
+/** The seller must still be allowed to take money for this kind of booking. Only the seller is told why not. */
+async function assertSellerCanTakePayment(vendorId: string, kind: Kind, asker: "SELLER" | "BUYER", alreadyBooked = false) {
   const kitchen = await loadKitchen(vendorId);
-  const blockers = kitchen ? blockersFor(kind, kitchen.eligibility) : [{ message: "This seller isn't taking bookings." }];
-  if (blockers.length > 0) throw new AppError(blockers[0].message, 409, undefined, "SELLER_CANT_TAKE_BOOKINGS");
-  return kitchen!;
+  if (!kitchen) throw new AppError("This seller isn't taking bookings.", 409, undefined, "SELLER_CANT_TAKE_BOOKINGS");
+  const blocker = blockersFor(kind, kitchen.eligibility).find((entry) => !alreadyBooked || !STOPS_NEW_BOOKINGS_ONLY.includes(entry.code));
+  if (blocker) throw new AppError(asker === "SELLER" ? blocker.message : `${kitchen.vendor.storeName} isn't taking new bookings right now.`, 409, undefined, "SELLER_CANT_TAKE_BOOKINGS");
+  return kitchen;
 }
 
 /** What the seller can check before sending a quote, and again before the buyer pays. */
@@ -258,7 +262,7 @@ export const bookingsService = {
     const buyer = await prisma.user.findUnique({ where: { id: buyerId }, select: { isTest: true } });
     if (!buyer || buyer.isTest !== vendor.isTest) throw new AppError("Demo and real accounts can't be mixed.", 403, undefined, "TEST_ACCOUNT_ISOLATION");
     const kind = oneOf(input.kind, "kind of booking", KINDS);
-    const kitchen = await assertSellerCanTakePayment(vendor.id, kind);
+    const kitchen = await assertSellerCanTakePayment(vendor.id, kind, "BUYER");
     if (kind === "PRIVATE_CHEF" && !(await prisma.chefProfile.findUnique({ where: { vendorId: vendor.id }, select: { vendorId: true } }))) throw new AppError("This chef isn't taking bookings yet.", 409, undefined, "SELLER_CANT_TAKE_BOOKINGS");
     const request = await readRequest(input, kind, kitchen.profile.timeZone);
     const start = momentOf(request.day, request.fromTime, kitchen.profile.timeZone);
@@ -308,7 +312,7 @@ export const bookingsService = {
   async editRequest(id: string, input: Input) {
     const booking = await load(id);
     if (!["REQUESTED", "DECLINED", "EXPIRED"].includes(booking.status)) throw new AppError("This request can't be changed now.", 409, undefined, "BOOKING_CHANGED");
-    const kitchen = await assertSellerCanTakePayment(booking.vendorId, booking.kind as Kind);
+    const kitchen = await assertSellerCanTakePayment(booking.vendorId, booking.kind as Kind, "BUYER");
     const request = await readRequest({ ...input, kind: booking.kind, handover: input.handover ?? booking.handover }, booking.kind as Kind, kitchen.profile.timeZone);
     const start = momentOf(request.day, request.fromTime, kitchen.profile.timeZone);
     if (start.getTime() - Date.now() < 48 * HOUR) throw new AppError("Ask at least 2 days before, so the seller has time to reply.", 400, undefined, "TOO_SOON");
@@ -326,7 +330,7 @@ export const bookingsService = {
     const { vendor } = await requireKitchen(userId);
     const booking = await load(id);
     if (booking.vendorId !== vendor.id) throw new AppError("Booking not found", 404);
-    const kitchen = await assertSellerCanTakePayment(vendor.id, booking.kind as Kind);
+    const kitchen = await assertSellerCanTakePayment(vendor.id, booking.kind as Kind, "SELLER");
     const date = input.date === undefined ? dateToDay(booking.date) : dayText(input.date, "Date");
     const fromTime = input.fromTime === undefined ? booking.fromTime : clockText(input.fromTime, "Start time");
     const toTime = clockText(input.toTime, "End time");
@@ -411,7 +415,7 @@ export const bookingsService = {
     const view = await buyerView(booking);
     if (!view.due) throw new AppError(booking.status === "QUOTED" || booking.status === "BOOKED" ? "There's nothing to pay right now." : "This quote can't be paid any more.", 409, undefined, "NOTHING_DUE");
     const quote = (view.due.part === "BALANCE" ? acceptedQuote(booking) : liveQuote(booking))!;
-    await assertSellerCanTakePayment(booking.vendorId, booking.kind as Kind);
+    await assertSellerCanTakePayment(booking.vendorId, booking.kind as Kind, "BUYER", view.due.part === "BALANCE");
     if (view.due.part !== "BALANCE") {
       const clash = await roomFor(booking, { date: dateToDay(quote.date), fromTime: quote.fromTime, toTime: quote.toTime, portions: quote.portions });
       if (clash) throw new AppError(`${booking.vendor.storeName} can't take this date any more. Send them a message.`, 409, undefined, "NO_ROOM");

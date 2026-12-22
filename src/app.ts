@@ -62,6 +62,7 @@ import {
 } from "./modules/public-stores/public-stores.page";
 import { getKitchenSheets } from "./modules/home-cook/kitchen-sheets.page";
 import { getPayPage } from "./modules/public-stores/pay-page";
+import { getGiftCardShop } from "./modules/public-stores/gift-card-shop";
 import { getGiftPage } from "./modules/public-stores/gift-page";
 import { getStallPage } from "./modules/public-stores/stall-page";
 import { getTogetherPage } from "./modules/public-stores/together-page";
@@ -91,7 +92,7 @@ const swaggerAndPublicPagePaths = (req: { path: string }) =>
 // Private pages opened from a signed link run their own inline scripts and show
 // uploaded photos. They hold order details, so everything else stays closed:
 // no outside scripts, and nothing on the page can send data to another site.
-const PRIVATE_LINK_PAGES = ["/track/", "/gift/", "/group/", "/group-organiser/", "/meal-box/", "/stall/", "/together/", "/pay/", "/booking/", "/kitchen-sheets/"];
+const PRIVATE_LINK_PAGES = ["/track/", "/gift/", "/gift-cards", "/group/", "/group-organiser/", "/meal-box/", "/stall/", "/together/", "/pay/", "/booking/", "/kitchen-sheets/"];
 const privateLinkHelmet = helmet({
   contentSecurityPolicy: { directives: { "script-src": ["'self'", "'unsafe-inline'"], "script-src-attr": ["'unsafe-inline'"], "img-src": ["'self'", "data:", "https:"], "connect-src": ["'self'"] } },
 });
@@ -334,6 +335,9 @@ app.get("/track/:token", (req, res, next) => {
 });
 app.get("/gift/:token", (req, res, next) => {
   Promise.resolve(getGiftPage(req, res)).catch(next);
+});
+app.get("/gift-cards", (req, res, next) => {
+  Promise.resolve(getGiftCardShop(req, res)).catch(next);
 });
 app.get("/group/:token", (req, res, next) => {
   Promise.resolve(getJoinGroupPage(req, res)).catch(next);

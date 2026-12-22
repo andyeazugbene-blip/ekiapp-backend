@@ -10,6 +10,7 @@ import { blockersFor } from "../home-cook/home-cook-eligibility";
 import { loadKitchen } from "../home-cook/home-cook-setup.service";
 import { dateToDay } from "../home-cook/kitchen-calendar";
 import { createGuestAccount } from "./guest-account";
+import { giftCardBox, readGiftCardCode } from "./gift-card-box";
 import { TERMS_LINKS } from "./menu-widgets";
 import { readOrderTrackToken } from "./order-track-link";
 import { esc } from "./page-widgets";
@@ -327,7 +328,7 @@ function quoteBox(quote: NonNullable<BuyerBooking["quote"]>, title: string): str
   </div>`;
 }
 
-function renderBooking(view: BuyerBooking, token: string, buyer: { firstName: string; lastName: string; email: string }): string {
+function renderBooking(view: BuyerBooking, token: string, buyer: { firstName: string; lastName: string; email: string }, giftCard: string): string {
   const status = STATUS_WORDS[view.status] ?? STATUS_WORDS.REQUESTED;
   const kindWord = view.kind === "PRIVATE_CHEF" ? "Private chef" : "Party food";
   const handover = view.handover === "COLLECTION" ? "You collect" : view.handover === "LOCAL_DELIVERY" ? "Delivered to you" : "The chef comes to you";
@@ -355,6 +356,7 @@ function renderBooking(view: BuyerBooking, token: string, buyer: { firstName: st
       <label>Email for your receipt<input value="${esc(buyer.email)}" disabled /></label>
       ${field("phone", "Phone", "tel", "tel")}
       ${view.askAddress && due.part !== "BALANCE" ? field("deliveryAddress", view.kind === "PRIVATE_CHEF" ? "Address where the chef cooks" : "Delivery address", "text", "street-address") : ""}
+      ${giftCard}
       <button class="bk-btn" type="submit">${label}: ${money(due.amountInCents, view.currency)}</button>
       <p class="bk-small">You pay by card on the next page. The seller sees your phone${view.askAddress ? " and address" : ""} only after you pay.<br />${TERMS_LINKS}</p>
     </form>`);
@@ -379,7 +381,7 @@ function renderBooking(view: BuyerBooking, token: string, buyer: { firstName: st
     var pay = document.getElementById('pay-form');
     if(pay) pay.addEventListener('submit', function(event){
       event.preventDefault();
-      var data = fields(pay), button = pay.querySelector('button');
+      var data = fields(pay), button = pay.querySelector('button[type=submit]');
       var missing = Array.prototype.find.call(pay.querySelectorAll('input[required]'), function(input){ return !input.value.trim() || !input.checkValidity(); });
       if(missing){ note.textContent = missingWords(missing); missing.focus(); return; }
       button.disabled = true; note.textContent = '';
@@ -428,7 +430,7 @@ export async function getBookingPage(request: Request, response: Response): Prom
     const view = await bookingsService.forBuyer(id);
     const booking = await prisma.serviceBooking.findUniqueOrThrow({ where: { id }, select: { buyer: { select: { name: true, email: true } } } });
     const [firstName, ...rest] = (booking.buyer.name ?? "").split(" ");
-    response.status(200).send(renderBooking(view, String(request.params.token), { firstName: firstName ?? "", lastName: rest.join(" "), email: booking.buyer.email }));
+    response.status(200).send(renderBooking(view, String(request.params.token), { firstName: firstName ?? "", lastName: rest.join(" "), email: booking.buyer.email }, view.due ? await giftCardBox(view.currency) : ""));
   } catch (error) {
     if (!(error instanceof AppError) || error.statusCode !== 404) throw error;
     response.status(404).send(closedPage("This link doesn't work", "Check you have the whole link from your email."));
@@ -445,7 +447,7 @@ export async function postBookingAction(request: Request, response: Response): P
       const owner = await prisma.serviceBooking.findUniqueOrThrow({ where: { id }, select: { buyer: { select: { email: true } } } });
       response.status(201).json(await bookingsService.pay(id, {
         email: owner.buyer.email, phone: text(input.phone, "Phone", 40), firstName: text(input.firstName, "First name", 60), lastName: text(input.lastName, "Last name", 60),
-        country: "", deliveryAddress: text(input.deliveryAddress, "Address", 300, false),
+        country: "", deliveryAddress: text(input.deliveryAddress, "Address", 300, false), giftCardCode: readGiftCardCode(input.giftCardCode),
       }));
       return;
     }
@@ -473,7 +475,7 @@ export async function postBookingAction(request: Request, response: Response): P
 
 type PublicExperience = NonNullable<Awaited<ReturnType<typeof experiencesService.publicExperience>>>;
 
-function renderExperience(storeSlug: string, storeName: string, experience: PublicExperience, invite: string | null): string {
+function renderExperience(storeSlug: string, storeName: string, experience: PublicExperience, invite: string | null, giftCard: string): string {
   const sessions = experience.sessions;
   const options = sessions.map((session) => `<label class="bk-line" style="cursor:pointer;align-items:center"><span><input type="radio" name="session" value="${esc(session.id)}" data-price="${session.priceInCents}" data-left="${session.seatsLeft}" data-max="${session.maxPerOrder}" ${session.seatsLeft === 0 ? "disabled" : ""} style="width:auto;min-height:0;display:inline;margin:0 8px 0 0" />
       ${esc(session.dateWords)}, ${esc(session.fromTime)} to ${esc(session.toTime)}<small>${esc(session.area)} · ${session.seatsLeft === 0 ? "Full" : `${session.seatsLeft} ${session.seatsLeft === 1 ? "seat" : "seats"} left`}${session.movedFrom ? " · New date" : ""}</small><small>${esc(session.termsInWords)}</small></span>
@@ -496,6 +498,7 @@ function renderExperience(storeSlug: string, storeName: string, experience: Publ
       <div class="bk-two"><label>First name<input name="firstName" autocomplete="given-name" maxlength="60" required /></label><label>Last name<input name="lastName" autocomplete="family-name" maxlength="60" required /></label></div>
       <label>Email for your tickets<input name="email" type="email" autocomplete="email" maxlength="254" required /></label>
       <label>Phone<input name="phone" type="tel" autocomplete="tel" maxlength="40" required /></label>
+      ${giftCard}
       <button class="bk-btn" type="submit" id="pay">Choose a date</button>
       <p class="bk-note" id="note" role="alert"></p>
       <p class="bk-small">You pay by card on the next page. No account needed.<br />${TERMS_LINKS}</p>
@@ -528,7 +531,7 @@ function renderExperience(storeSlug: string, storeName: string, experience: Publ
       if(missing){ note.textContent = missingWords(missing); missing.focus(); return; }
       var names = guests.querySelectorAll('[data-guest=name]'), diets = guests.querySelectorAll('[data-guest=dietary]'), list = [];
       for(var i = 0; i < names.length; i++) list.push({ name: names[i].value.trim(), dietary: diets[i].value.trim() });
-      var data = { seats: Number(seats.value), guests: list, firstName: form.elements.firstName.value.trim(), lastName: form.elements.lastName.value.trim(), email: form.elements.email.value.trim(), phone: form.elements.phone.value.trim(), invite: invite };
+      var data = { seats: Number(seats.value), guests: list, firstName: form.elements.firstName.value.trim(), lastName: form.elements.lastName.value.trim(), email: form.elements.email.value.trim(), phone: form.elements.phone.value.trim(), invite: invite, giftCardCode: form.elements.giftCardCode ? form.elements.giftCardCode.value.trim() : '' };
       pay.disabled = true; note.textContent = '';
       post('/api/public/sessions/' + encodeURIComponent(s.value) + '/checkout', data).then(function(r){ location.href = r.checkoutUrl; }).catch(function(e){ note.textContent = e.message; pay.disabled = false; });
     });
@@ -548,7 +551,7 @@ export async function getExperiencePage(request: Request, response: Response): P
     response.status(404).send(closedPage("Not found", "This experience isn't available. It may have ended."));
     return;
   }
-  response.status(200).send(renderExperience(vendor.storeSlug, vendor.storeName, experience, null));
+  response.status(200).send(renderExperience(vendor.storeSlug, vendor.storeName, experience, null, await giftCardBox(experience.currency)));
 }
 
 export async function getInvitePage(request: Request, response: Response): Promise<void> {
@@ -561,13 +564,13 @@ export async function getInvitePage(request: Request, response: Response): Promi
     response.status(404).send(closedPage("This invitation doesn't work", "The date may have ended or been cancelled."));
     return;
   }
-  response.status(200).send(renderExperience(session.vendor.storeSlug, session.vendor.storeName, { ...experience, sessions: experience.sessions.filter((entry) => entry.id === sessionId) }, token));
+  response.status(200).send(renderExperience(session.vendor.storeSlug, session.vendor.storeName, { ...experience, sessions: experience.sessions.filter((entry) => entry.id === sessionId) }, token, await giftCardBox(experience.currency)));
 }
 
 export async function postSessionCheckout(request: Request, response: Response): Promise<void> {
   const input = body(request);
   const result = await experiencesService.buy(String(request.params.id ?? ""), input, {
-    signedInUserId: undefined, email: emailOf(input.email), phone: text(input.phone, "Phone", 40), firstName: text(input.firstName, "First name", 60), lastName: text(input.lastName, "Last name", 60), country: "",
+    signedInUserId: undefined, email: emailOf(input.email), phone: text(input.phone, "Phone", 40), firstName: text(input.firstName, "First name", 60), lastName: text(input.lastName, "Last name", 60), country: "", giftCardCode: readGiftCardCode(input.giftCardCode),
   }, typeof input.invite === "string" ? input.invite : null);
   response.status(201).json({ checkoutUrl: result.checkoutUrl });
 }

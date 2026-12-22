@@ -179,6 +179,8 @@ export interface PublicStoreTrackedOrder {
   delivery: number;
   platformFee: number;
   total: number;
+  /** The part of the total a gift card paid. */
+  giftCardPaid?: number;
   createdAt: string;
   estimatedDeliveryLabel: string;
   items: PublicStoreEventItemInput[];

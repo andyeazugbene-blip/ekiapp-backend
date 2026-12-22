@@ -6,10 +6,12 @@ import { waitAfterLostRace } from "../../lib/lost-race";
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
 import { AppError } from "../../shared/errors/app-error";
+import { holdGiftCard } from "../gift-cards/gift-card-payment";
+import { closeIfGiftCardChanged, remainderLine, settleWithGiftCard } from "./gift-card-settle";
 import { ensureGuestBuyer, resumeCheckoutAttempt, type CheckoutSessionResult, type PublicStoreCheckoutInput } from "./public-stores.service";
 import { releaseUnpaidCheckout } from "./unpaid-checkout";
 
-export type AgreedBuyer = Pick<PublicStoreCheckoutInput, "signedInUserId" | "email" | "phone" | "firstName" | "lastName" | "country">;
+export type AgreedBuyer = Pick<PublicStoreCheckoutInput, "signedInUserId" | "email" | "phone" | "firstName" | "lastName" | "country"> & { giftCardCode?: string };
 
 export interface AgreedPayment {
   /** Where the buyer lands after paying. */
@@ -42,6 +44,8 @@ export async function startAgreedPayment(input: AgreedPayment): Promise<Checkout
   const base = process.env.FRONTEND_URL ?? "https://www.culinarytales.app";
   const totalInCents = lines.reduce((sum, line) => sum + line.amountInCents, 0);
   if (totalInCents <= 0) throw new AppError("The total must be more than zero", 400);
+  const { giftCardCode } = input.buyer;
+  await closeIfGiftCardChanged(input.attemptKey, giftCardCode);
   const earlier = await resumeCheckoutAttempt(input.attemptKey, input.vendorIds ?? [vendor.id], base, vendor.storeSlug);
   if (earlier) return earlier;
   const buyer = await ensureGuestBuyer(input.buyer);
@@ -54,7 +58,9 @@ export async function startAgreedPayment(input: AgreedPayment): Promise<Checkout
       },
       select: { id: true },
     });
-    return { checkoutId: checkout.id, orders: await input.place(tx, { checkoutId: checkout.id, buyer }) };
+    const orders = await input.place(tx, { checkoutId: checkout.id, buyer });
+    if (giftCardCode) await holdGiftCard(tx, { code: giftCardCode, checkoutId: checkout.id });
+    return { checkoutId: checkout.id, orders };
   }, { isolationLevel: "Serializable" });
 
   let placed: Awaited<ReturnType<typeof place>> | null = null;
@@ -72,6 +78,8 @@ export async function startAgreedPayment(input: AgreedPayment): Promise<Checkout
   }
 
   const { checkoutId, orders } = placed;
+  const { share, paidUrl } = giftCardCode ? await settleWithGiftCard({ checkoutId, totalInCents, base, storeSlug: vendor.storeSlug }) : { share: 0, paidUrl: null };
+  if (paidUrl) return { checkoutUrl: paidUrl, orderNumber: orders[0].orderNumber, checkoutId };
   const metadata = { kind: "public_store_checkout", checkoutId, buyerId: buyer.id, orderIds: orders.map((order) => order.id).join(","), vendorIds: (input.vendorIds ?? [vendor.id]).join(","), orderNumber: orders[0].orderNumber, storeSlug: vendor.storeSlug, walletDeduction: "0", promoCode: "", discountAmount: "0" };
   let sessionId: string | null = null;
   try {
@@ -83,7 +91,7 @@ export async function startAgreedPayment(input: AgreedPayment): Promise<Checkout
       cancel_url: `${base}${input.returnPath}`,
       metadata,
       payment_intent_data: { metadata },
-      line_items: lines.filter((line) => line.amountInCents > 0).map((line) => ({ quantity: 1, price_data: { currency, unit_amount: line.amountInCents, product_data: { name: line.name.slice(0, 250), ...(line.description ? { description: line.description.slice(0, 250) } : {}) } } })),
+      line_items: share > 0 ? [remainderLine({ storeName: vendor.storeName, currency, amountInCents: totalInCents - share, share })] : lines.filter((line) => line.amountInCents > 0).map((line) => ({ quantity: 1, price_data: { currency, unit_amount: line.amountInCents, product_data: { name: line.name.slice(0, 250), ...(line.description ? { description: line.description.slice(0, 250) } : {}) } } })),
     }, { idempotencyKey: `web-checkout-${checkoutId}` });
     sessionId = session.id;
     if (!session.url) throw new AppError("Could not open the payment page", 502);

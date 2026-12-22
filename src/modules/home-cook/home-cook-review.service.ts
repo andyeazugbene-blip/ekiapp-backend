@@ -7,7 +7,7 @@ import { AppError } from "../../shared/errors/app-error";
 import { recordAudit } from "../../shared/utils/audit";
 import { notifyUserInAppAndEmail } from "../community-buy/community-buy-notices";
 import { homeCookCountry } from "./food-rules";
-import { checksFor, type CheckKey } from "./home-cook-eligibility";
+import { checksFor, holdsUpKitchen, type CheckKey } from "./home-cook-eligibility";
 import { removeUnusedEvidence } from "./home-cook-records";
 import { RENEWAL_SUFFIX, placeSummary } from "./home-cook-setup.service";
 import { kitchenChangesService } from "./kitchen-changes.service";
@@ -162,7 +162,7 @@ export const homeCookReviewService = {
       if (renewal && decision === "APPROVED") {
         await tx.homeCookCheck.update({
           where: { vendorId_key: { vendorId, key: mainKey } },
-          data: { ...review, reference: row.reference, authority: row.authority, expiresOn: row.expiresOn, evidenceKey: row.evidenceKey, ruleId: row.ruleId, submittedAt: row.submittedAt, ...(row.effectiveOn ? { effectiveOn: row.effectiveOn } : {}) },
+          data: { ...review, reference: row.reference, authority: row.authority, expiresOn: row.expiresOn, evidenceKey: row.evidenceKey, ruleId: row.ruleId, submittedAt: row.submittedAt, expiryNotice: null, ...(row.effectiveOn ? { effectiveOn: row.effectiveOn } : {}) },
         });
         await tx.homeCookCheck.delete({ where: { id: row.id } });
       }
@@ -184,7 +184,7 @@ export const homeCookReviewService = {
     if (action.to === "APPROVED") {
       const place = await marketFoodRulesService.resolve(seller.homeCookProfile.countryCode, seller.homeCookProfile.regionCode);
       const open = checksFor(place.rules, seller.homeCookProfile).filter(
-        (definition) => definition.required && seller.homeCookChecks.find((check) => check.key === definition.key)?.status !== "APPROVED",
+        (definition) => holdsUpKitchen(definition, seller.homeCookProfile.methods) && seller.homeCookChecks.find((check) => check.key === definition.key)?.status !== "APPROVED",
       );
       if (open.length > 0) throw new AppError(`Review these checks first: ${open.map((entry) => entry.title).join(", ")}`, 409, undefined, "CHECKS_OPEN");
     }

@@ -1,3 +1,4 @@
+import { readGiftCardCode } from "./gift-card-box";
 import type { Request, Response } from "express";
 
 import { buyerOrderAction } from "../home-cook/buyer-order-actions";
@@ -178,6 +179,7 @@ function parseCheckoutBody(body: unknown) {
     newBuyerProof: typeof raw.newBuyerProof === "string" && raw.newBuyerProof.length <= 800 ? raw.newBuyerProof : undefined,
     newBuyerShown: raw.newBuyerShown === true,
     gift: readGift(raw.gift),
+    giftCardCode: readGiftCardCode(raw.giftCardCode),
     items,
     meals,
   };

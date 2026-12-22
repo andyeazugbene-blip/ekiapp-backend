@@ -63,8 +63,8 @@ ${info.message ? `<blockquote style="border-left:3px solid #096B4A;margin:16px 0
 <p style="margin:0;color:#6b7280;font-size:13px;">Your gift card code</p>
 <p style="margin:8px 0 0;font-size:22px;letter-spacing:2px;font-weight:700;color:#111827;font-family:monospace;">${esc(code)}</p>
 </div>
-<p style="color:#6b7280;font-size:14px;">Redeem it in the Eki app under Wallet &rarr; Redeem gift card. Valid until ${esc(expiry)}.</p>`),
-        text: `${info.buyerName ?? "Someone"} sent you an Eki gift card worth ${value}. Code: ${code}. Redeem it in the Eki app (Wallet > Redeem gift card). Valid until ${expiry}.`,
+<p style="color:#6b7280;font-size:14px;">Type the code when you pay for a meal or a booking on Eki. You can also add it to your wallet in the Eki app, under Wallet, Redeem gift card. Valid until ${esc(expiry)}.</p>`),
+        text: `${info.buyerName ?? "Someone"} sent you an Eki gift card worth ${value}. Code: ${code}. Type the code when you pay for a meal or a booking on Eki. You can also add it to your wallet in the Eki app (Wallet > Redeem gift card). Valid until ${expiry}.`,
       });
     }
 

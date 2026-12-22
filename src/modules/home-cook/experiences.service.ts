@@ -453,8 +453,8 @@ export const experiencesService = {
     if (session.inviteOnly && (!inviteToken_ || readInviteToken(inviteToken_) !== session.id)) throw new AppError("This date is by invitation only.", 403, undefined, "INVITE_ONLY");
     if (session.bookBy <= new Date()) throw new AppError("Booking for this date has closed.", 409, undefined, "SESSION_CLOSED");
     const kitchen = await loadKitchen(session.vendorId);
-    const blockers = kitchen ? blockersFor("DINING_EXPERIENCE", kitchen.eligibility) : [{ message: "This host isn't taking bookings." }];
-    if (blockers.length > 0) throw new AppError(blockers[0].message, 409, undefined, "SELLER_CANT_TAKE_BOOKINGS");
+    // The guest isn't told which of the host's papers is missing.
+    if (!kitchen || blockersFor("DINING_EXPERIENCE", kitchen.eligibility).length > 0) throw new AppError("This host isn't taking bookings right now.", 409, undefined, "SELLER_CANT_TAKE_BOOKINGS");
     const seats = wholeNumber(input.seats, "Seats", 1, session.maxPerOrder);
     const guests = asList(input.guests ?? [], "Guests", seats).map((entry) => {
       const guest = asObject(entry, "Guest");
@@ -580,7 +580,7 @@ export const experiencesService = {
     const venue = await prisma.diningVenue.findUnique({ where: { id } });
     if (!venue) throw new AppError("Venue not found", 404);
     const expiresOn = decision === "APPROVED" && input.expiresOn ? dayToDate(dayText(input.expiresOn, "Check valid until")) : null;
-    await prisma.diningVenue.update({ where: { id }, data: { status: decision, sellerNote: note, reviewedAt: new Date(), reviewedById: adminId, expiresOn } });
+    await prisma.diningVenue.update({ where: { id }, data: { status: decision, sellerNote: note, reviewedAt: new Date(), reviewedById: adminId, expiryNotice: null, expiresOn } });
     await recordAudit({ actorId: adminId, action: `VENUE_${decision}`, entityType: "DiningVenue", entityId: id, reason: note?.slice(0, 300), request, failClosed: true });
     await tellCook(venue.vendorId, {
       title: decision === "APPROVED" ? "Your venue is approved" : decision === "CHANGES_NEEDED" ? "Your venue needs a change" : "Your venue wasn't approved",

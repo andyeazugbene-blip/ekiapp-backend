@@ -3,7 +3,7 @@ import type { HomeCookCheck, HomeCookMethod, HomeCookProfile, SellingCategorySta
 import type { FoodRules } from "./food-rules";
 import type { ResolvedFoodRules } from "./market-food-rules.service";
 
-export const CHECK_KEYS = ["FOOD_REGISTRATION", "KITCHEN_PERMIT", "FOOD_TRAINING", "CHEF_SERVICE", "HOST_VENUE"] as const;
+export const CHECK_KEYS = ["FOOD_REGISTRATION", "KITCHEN_PERMIT", "FOOD_TRAINING", "SERVICE_INSURANCE", "CHEF_SERVICE", "HOST_VENUE", "SERVICE_LICENCE"] as const;
 export type CheckKey = (typeof CHECK_KEYS)[number];
 
 export interface CheckDefinition {
@@ -15,6 +15,7 @@ export interface CheckDefinition {
   required: boolean;
   needsDate: boolean;
   needsDocument: boolean;
+  needsExpiry: boolean;
   /** Empty means every selling method. */
   methods: HomeCookMethod[];
 }
@@ -22,9 +23,12 @@ export interface CheckDefinition {
 type ProfileInput = Pick<HomeCookProfile, "premisesType" | "methods" | "timeZone" | "buyerFacingAddress" | "kitchenDeclaredAt" | "allergenDeclaredAt">;
 type CheckInput = Pick<HomeCookCheck, "key" | "status" | "effectiveOn" | "expiresOn">;
 
+const SERVICE_METHODS: HomeCookMethod[] = ["PRIVATE_CHEF", "DINING_EXPERIENCE"];
+
 /** Only the checks this seller's place, kitchen and selling methods call for. */
 export function checksFor(rules: FoodRules, profile: Pick<ProfileInput, "premisesType" | "methods">): CheckDefinition[] {
-  const list: CheckDefinition[] = [];
+  const list: Array<Omit<CheckDefinition, "needsExpiry"> & { needsExpiry?: boolean }> = [];
+  const service = SERVICE_METHODS.some((method) => profile.methods.includes(method));
   if (rules.registrationQuestion) {
     list.push({
       key: "FOOD_REGISTRATION",
@@ -64,6 +68,20 @@ export function checksFor(rules: FoodRules, profile: Pick<ProfileInput, "premise
       methods: [],
     });
   }
+  if (service && rules.serviceInsurance) {
+    list.push({
+      key: "SERVICE_INSURANCE",
+      title: "Liability insurance",
+      why: "Public liability cover for the services you offer.",
+      authority: "your insurer",
+      evidence: "A photo or PDF of your certificate, showing your name and the date it ends.",
+      required: true,
+      needsDate: false,
+      needsDocument: true,
+      needsExpiry: true,
+      methods: SERVICE_METHODS,
+    });
+  }
   if (rules.chefEvidence && profile.methods.includes("PRIVATE_CHEF")) {
     list.push({
       key: "CHEF_SERVICE",
@@ -90,21 +108,44 @@ export function checksFor(rules: FoodRules, profile: Pick<ProfileInput, "premise
       methods: ["DINING_EXPERIENCE"],
     });
   }
-  return list;
+  if (service) {
+    list.push({
+      key: "SERVICE_LICENCE",
+      title: "Licences",
+      why: "Only if you serve alcohol or offer something else that needs a licence.",
+      authority: rules.authority,
+      evidence: "A photo or PDF of the licence.",
+      required: false,
+      needsDate: false,
+      needsDocument: true,
+      methods: SERVICE_METHODS,
+    });
+  }
+  return list.map((entry) => ({ needsExpiry: false, ...entry }));
 }
+
+/** A chef's insurance must not hold up a kitchen that can already sell meals another way. */
+export const holdsUpKitchen = (check: CheckDefinition, methods: HomeCookMethod[]): boolean =>
+  check.required && (check.methods.length === 0 || methods.every((method) => check.methods.includes(method)));
 
 /** Calendar day where the seller is, as YYYY-MM-DD. */
 export function localDay(date: Date, timeZone: string): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 }
 
+/** Dates without a time are stored at midnight UTC. */
+const storedDay = (date: Date): string => date.toISOString().slice(0, 10);
+
+export const EXPIRY_WARNING_DAYS = 30;
+/** Whole days a document still counts for. Today is 0, and below that it has run out. */
+export const daysLeft = (expiresOn: Date, timeZone: string, now = new Date()): number =>
+  Math.round((Date.parse(storedDay(expiresOn)) - Date.parse(localDay(now, timeZone))) / 86_400_000);
+
 const addDays = (day: string, count: number): string => {
   const date = new Date(`${day}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + count);
   return date.toISOString().slice(0, 10);
 };
-/** Dates without a time are stored at midnight UTC. */
-const storedDay = (date: Date): string => date.toISOString().slice(0, 10);
 
 /** First local day a cook may take a paid order under the waiting rule, or null when no date is known yet. */
 export function firstTradingDay(rules: FoodRules, registration: CheckInput | undefined): string | null {

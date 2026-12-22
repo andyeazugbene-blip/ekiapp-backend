@@ -5,6 +5,7 @@ import { dateToDay } from "../home-cook/kitchen-calendar";
 import { manualOrdersService, readManualPayToken } from "../home-cook/manual-orders.service";
 import { mealLineTitle } from "../home-cook/meal-orders";
 import type { AgreedBuyer } from "./agreed-payment";
+import { giftCardBox, readGiftCardCode } from "./gift-card-box";
 import { TERMS_LINKS } from "./menu-widgets";
 import { esc } from "./page-widgets";
 import { NO_INDEX, scriptJson } from "./public-seo";
@@ -98,7 +99,7 @@ const STYLES = `<style>
     .pay form input:focus-visible,.pay form button:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
   </style>`;
 
-function renderPay(request: PayRequest, token: string): string {
+function renderPay(request: PayRequest, token: string, giftCard: string): string {
   const money = (cents: number) => esc(formatMoney(cents / 100, request.currency));
   const [firstName, ...rest] = request.buyerName.split(" ");
   const field = (name: string, label: string, type: string, autocomplete: string, value = "") => `<label>${label}<input name="${name}" type="${type}" autocomplete="${autocomplete}" value="${esc(value)}" required /></label>`;
@@ -123,7 +124,8 @@ function renderPay(request: PayRequest, token: string): string {
         ${field("email", "Email for your receipt", "email", "email")}
         ${field("phone", "Phone", "tel", "tel")}
         ${request.askAddress ? field("deliveryAddress", "Delivery address", "text", "street-address") : ""}
-        <button type="submit">Pay ${money(request.totalInCents)}</button>
+        ${giftCard}
+        <button type="submit" id="pay-send">Pay ${money(request.totalInCents)}</button>
         <p class="pay-note" id="pay-note" role="alert"></p>
         <p class="pay-small">You pay by card on the next page. No account needed.<br />${TERMS_LINKS}</p>
       </form>
@@ -133,14 +135,14 @@ function renderPay(request: PayRequest, token: string): string {
     (function(){
       var form = document.getElementById('pay-form');
       var note = document.getElementById('pay-note');
-      var button = form.querySelector('button');
+      var button = document.getElementById('pay-send');
       form.addEventListener('submit', function(event){
         event.preventDefault();
         var body = {}; var missing = null;
         Array.prototype.forEach.call(form.elements, function(input){
           if(!input.name) return;
           body[input.name] = input.value.trim();
-          if(!missing && (!body[input.name] || !input.checkValidity())) missing = input;
+          if(!missing && input.required && (!body[input.name] || !input.checkValidity())) missing = input;
         });
         if(missing){ note.textContent = 'Check this: ' + missing.closest('label').firstChild.textContent.toLowerCase() + '.'; missing.focus(); return; }
         note.textContent = ''; button.disabled = true;
@@ -165,7 +167,7 @@ export async function getPayPage(request: Request, response: Response): Promise<
   try {
     const { kind, id } = find(token);
     const details = await kind.load(id);
-    response.status(200).send(details.closed ? renderClosed("Nothing to pay", details.closed) : renderPay(details, token));
+    response.status(200).send(details.closed ? renderClosed("Nothing to pay", details.closed) : renderPay(details, token, await giftCardBox(details.currency)));
   } catch (error) {
     if (!(error instanceof AppError) || error.statusCode !== 404) throw error;
     response.status(404).send(renderClosed("This link doesn't work", "Check you have the whole link, or ask the seller to send it again."));

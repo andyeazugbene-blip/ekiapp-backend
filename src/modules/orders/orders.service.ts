@@ -14,6 +14,7 @@ import { giftOfOrder, payerGift, sellerGift } from "../public-stores/gifts";
 import { executeOrderRefund } from "../admin/admin-refunds.controller";
 import { buyerHandoverOf, handoverOf } from "../home-cook/meal-handover";
 import { handoverService } from "../home-cook/handover.service";
+import { giftCardPaidOn } from "../gift-cards/gift-card-payment";
 import { openChangeFor } from "../home-cook/kitchen-changes.service";
 import type { ListBuyerOrdersQuery, ListVendorOrdersQuery } from "./orders.types";
 import { VENDOR_STATUS_TRANSITIONS, BUYER_STATUS_TRANSITIONS } from "./orders.types";
@@ -125,7 +126,7 @@ export const ordersService = {
       throw new AppError("Forbidden", 403);
     }
 
-    return Object.assign(order, { handover: await buyerHandoverOf(order), dateChange: await openChangeFor(order), gift: payerGift(await giftOfOrder(order.id), order.status) });
+    return Object.assign(order, { handover: await buyerHandoverOf(order), dateChange: await openChangeFor(order), giftCardPaid: await giftCardPaidOn(order.id), gift: payerGift(await giftOfOrder(order.id), order.status) });
   },
 
   async listVendorOrders(

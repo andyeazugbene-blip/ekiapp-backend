@@ -1,4 +1,5 @@
 /** The page behind a stall's QR code: see what's there, choose, pay on your phone (handbook U06). */
+import { giftCardBox, readGiftCardCode } from "./gift-card-box";
 import type { Request, Response } from "express";
 
 import { AppError } from "../../shared/errors/app-error";
@@ -47,6 +48,7 @@ export async function getStallPage(request: Request, response: Response): Promis
           <label class="line">Email for your receipt and code<input type="email" name="email" autocomplete="email" maxlength="254" /></label>
           <label class="line">Phone<input type="tel" name="phone" autocomplete="tel" maxlength="40" /></label>
         </fieldset>
+        ${await giftCardBox(kitchen.vendor.currency)}
         <button type="submit" class="grp-send">Pay</button>
         <p class="say" id="stl-say" role="alert"></p>
         <p class="grp-small">You pay by card on the next page. No account needed. ${TERMS_LINKS}</p>
@@ -68,6 +70,7 @@ export async function getStallPage(request: Request, response: Response): Promis
           if(gap) return say('Check this: ' + pay.elements[gap].closest('label').firstChild.textContent.toLowerCase() + '.', pay.elements[gap]);
           var time = times[Number(on.value)], body = { from:time.from, to:time.to, totalInCents:total(), attemptKey:key, items:lines.map(function(line){ return { mealId:line.id, sizeId:line.size, optionIds:line.options, quantity:line.quantity }; }) };
           ['firstName','lastName','email','phone'].forEach(function(name){ body[name] = read(name); });
+          if(pay.elements.giftCardCode) body.giftCardCode = read('giftCardCode');
           send.disabled = true; send.textContent = 'One moment...'; say('');
           fetch('/api/public/stalls/' + encodeURIComponent(${scriptJson(stall.id)}) + '/order', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(body) })
             .then(function(response){ return response.json().catch(function(){ return {}; }).then(function(data){ if(!response.ok) throw new Error(data.message || data.error || 'The payment page did not open. Please try again.'); return data; }); })
@@ -95,7 +98,7 @@ export function readBuyer(request: Request): AgreedBuyer {
   };
   const email = read("email", "Email", 254).toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new AppError("Enter a valid email", 400);
-  return { signedInUserId: request.user?.id, email, phone: read("phone", "Phone", 40), firstName: read("firstName", "First name", 60), lastName: read("lastName", "Last name", 60), country: "" };
+  return { signedInUserId: request.user?.id, email, phone: read("phone", "Phone", 40), firstName: read("firstName", "First name", 60), lastName: read("lastName", "Last name", 60), country: "", giftCardCode: readGiftCardCode(body.giftCardCode) };
 }
 
 export async function postStallOrder(request: Request, response: Response): Promise<void> {

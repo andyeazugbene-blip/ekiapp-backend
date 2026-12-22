@@ -1,4 +1,5 @@
 /** Two kitchens, two menus, one payment (handbook GL12). */
+import { giftCardBox } from "./gift-card-box";
 import type { Request, Response } from "express";
 
 import { cookTogetherService } from "../home-cook/cook-together.service";
@@ -84,6 +85,7 @@ export async function getTogetherPage(request: Request, response: Response): Pro
           <label class="line">Email for your receipt and codes<input type="email" name="email" autocomplete="email" maxlength="254" /></label>
           <label class="line">Phone<input type="tel" name="phone" autocomplete="tel" maxlength="40" /></label>
         </fieldset>
+        ${await giftCardBox(currency)}
         <button type="submit" class="grp-send">Pay</button>
         <p class="say" id="stl-say" role="alert"></p>
         <p class="grp-small">One checkout for both. You get one order and one code for each kitchen. ${TERMS_LINKS}</p>
@@ -127,6 +129,7 @@ export async function getTogetherPage(request: Request, response: Response): Pro
           if(checkFirst) return post('/price', body).then(function(data){ quote = { of:JSON.stringify(body), fees:data.fees }; send.disabled = false; draw(); }).catch(failed);
           body.totalInCents = total() + fees(); body.attemptKey = key; body.address = delivers() ? read('address') : null;
           ['firstName','lastName','email','phone'].forEach(function(name){ body[name] = read(name); });
+          if(pay.elements.giftCardCode) body.giftCardCode = read('giftCardCode');
           post('/order', body).then(function(data){ location.href = data.checkoutUrl; }).catch(failed);
         });
         // Coming back from the payment page: what is left may have changed.

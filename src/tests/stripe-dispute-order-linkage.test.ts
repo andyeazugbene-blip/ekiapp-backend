@@ -18,6 +18,7 @@ import { Prisma } from "@prisma/client";
 vi.mock("../lib/prisma", () => ({
   prisma: {
     order: { findUnique: vi.fn(), update: vi.fn() },
+    purchasedGiftCard: { findFirst: async () => null },
     webhookEvent: { create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     stripeDispute: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), upsert: vi.fn() },
     $transaction: vi.fn(),
@@ -46,6 +47,7 @@ beforeEach(() => vi.clearAllMocks());
 
 function mockTxCreated(overrides: Record<string, unknown> = {}) {
   return {
+    purchasedGiftCard: { findFirst: async () => null },
     webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
     checkout: { findUnique: vi.fn().mockResolvedValue(null) },
     communityBuyPaymentAuthorisation: { findUnique: vi.fn().mockResolvedValue(null) },
@@ -117,6 +119,7 @@ describe("charge.dispute.closed — WON restores the pre-dispute status", () => 
     const orderUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
     const disputeUpdate = vi.fn().mockResolvedValue({});
     m.$transaction.mockImplementation(async (cb: any) => cb({
+      purchasedGiftCard: { findFirst: async () => null },
       webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
       stripeDispute: {
         findUnique: vi.fn().mockResolvedValue({
@@ -151,6 +154,7 @@ describe("charge.dispute.closed — LOST marks REFUNDED and flags already-releas
     const orderUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
     const walletTxFindFirst = vi.fn().mockResolvedValue({ id: "wtx-1" }); // earnings already released
     m.$transaction.mockImplementation(async (cb: any) => cb({
+      purchasedGiftCard: { findFirst: async () => null },
       webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
       stripeDispute: {
         findUnique: vi.fn().mockResolvedValue({
@@ -182,6 +186,7 @@ describe("charge.dispute.closed — LOST marks REFUNDED and flags already-releas
 
     const walletTxFindFirst = vi.fn().mockResolvedValue(null); // never released
     m.$transaction.mockImplementation(async (cb: any) => cb({
+      purchasedGiftCard: { findFirst: async () => null },
       webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
       stripeDispute: {
         findUnique: vi.fn().mockResolvedValue({
@@ -210,6 +215,7 @@ describe("charge.dispute.closed — idempotency and out-of-order delivery", () =
 
     const orderUpdateMany = vi.fn();
     m.$transaction.mockImplementation(async (cb: any) => cb({
+      purchasedGiftCard: { findFirst: async () => null },
       webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
       stripeDispute: {
         findUnique: vi.fn().mockResolvedValue({
@@ -237,6 +243,7 @@ describe("charge.dispute.closed — idempotency and out-of-order delivery", () =
     });
     const orderUpdateMany = vi.fn();
     m.$transaction.mockImplementation(async (cb: any) => cb({
+      purchasedGiftCard: { findFirst: async () => null },
       webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
       checkout: { findUnique: vi.fn().mockResolvedValue(null) },
       stripeDispute: { findUnique: vi.fn().mockResolvedValue(null), create: disputeCreate, update: vi.fn().mockResolvedValue({}) },
@@ -261,6 +268,7 @@ describe("charge.dispute.closed — idempotency and out-of-order delivery", () =
     });
 
     m.$transaction.mockImplementation(async (cb: any) => cb({
+      purchasedGiftCard: { findFirst: async () => null },
       webhookEvent: {
         create: vi.fn().mockRejectedValue(new Prisma.PrismaClientKnownRequestError("Unique constraint", { code: "P2002", clientVersion: "6.0.0" })),
       },

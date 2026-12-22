@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 
+import { releaseHeldGiftCard } from "../gift-cards/gift-card-payment";
 import { returnStock } from "../products/kit-stock";
 
 export interface PendingOrderStockItem {
@@ -38,6 +39,7 @@ export async function failPendingOrderAndReleaseStock(
   for (const item of input.items) {
     await returnStock(tx, item);
   }
+  await releaseHeldGiftCard(tx, input.orderId);
 
   return true;
 }

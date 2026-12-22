@@ -13,6 +13,7 @@ import { keepAlive } from "../../lib/after-response";
 import { logger, serializeError } from "../../lib/logger";
 import { prisma } from "../../lib/prisma";
 import { launchSettingsService } from "../admin/launch-settings.service";
+import { finishGiftCardRefunds } from "../gift-cards/gift-card-payment";
 import { campaignsService } from "../growth/campaigns.service";
 import { bookingsService } from "../home-cook/bookings.service";
 import { decideCookingDays } from "../home-cook/cooking-day-minimum";
@@ -32,6 +33,7 @@ const TASKS: [string, () => Promise<Record<string, unknown>>][] = [
   ["Home Cook: requests running out, balance reminders, booking refunds", () => bookingsService.sweep()],
   ["Home Cook: event minimums and finished events", () => experiencesService.sweep()],
   ["Home Cook: regular meal boxes", () => mealPlansService.sweep()],
+  ["Gift cards: refunds that were cut off", () => finishGiftCardRefunds()],
   ["Waitlists: tell waiting buyers once a meal is back", () => demandService.sweep()],
 ];
 

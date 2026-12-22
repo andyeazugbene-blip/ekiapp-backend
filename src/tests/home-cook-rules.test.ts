@@ -1,12 +1,13 @@
 /** Home Cook: country food rules and the paid-order decision. */
-import type { MarketFoodRule } from "@prisma/client";
+import type { HomeCookMethod, MarketFoodRule } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../lib/prisma", () => ({ prisma: {} }));
 
 import { LAUNCH_MARKET_COUNTRIES } from "../shared/currency";
 import { ALLERGEN_LISTS, HOME_COOK_COUNTRIES, HOME_COOK_METHODS, parseFoodRules, requirePlace, startingRulesFor } from "../modules/home-cook/food-rules";
-import { blockersFor, checksFor, firstTradingDay, type EligibilityInput } from "../modules/home-cook/home-cook-eligibility";
+import { blockersFor, checksFor, daysLeft, firstTradingDay, holdsUpKitchen, type EligibilityInput } from "../modules/home-cook/home-cook-eligibility";
+import { expiryStage } from "../modules/home-cook/expiring-checks";
 import { resolveFromRows } from "../modules/home-cook/market-food-rules.service";
 
 const row = (over: Partial<MarketFoodRule>): MarketFoodRule =>
@@ -112,7 +113,7 @@ describe("can this kitchen take a paid order", () => {
     ["there is no address for buyers", { profile: { ...profile, buyerFacingAddress: null } }, "BUYER_ADDRESS_MISSING"],
   ])("no when %s", (_name, change, code) => expect(codes(ok(change))).toContain(code));
 
-  it("no for a method the seller didn't choose", () => expect(codes(ok(), "DINING_EXPERIENCE")).toEqual(["METHOD_NOT_CHOSEN"]));
+  it("no for a method the seller didn't choose", () => expect(codes(ok(), "PARTY_ORDER")).toEqual(["METHOD_NOT_CHOSEN"]));
 
   it("a permit is still good on its last day", () => {
     expect(codes(ok({ checks: [{ ...registered, expiresOn: new Date("2026-12-21T00:00:00Z") }] }))).toEqual([]);
@@ -136,18 +137,45 @@ describe("can this kitchen take a paid order", () => {
     const uk = startingRulesFor("GB").rules;
     const place = resolveFromRows("GB", "ENG", [row({ rules: { ...uk, fromHome: { ...uk.fromHome, COOKING_DAY: "NOT_ALLOWED" } } as never })]);
     expect(codes(ok({ place }))).toEqual(["NOT_ALLOWED_FROM_HOME"]);
-    expect(codes(ok({ place }), "PRIVATE_CHEF")).toEqual([]);
+    expect(codes(ok({ place }), "PRIVATE_CHEF")).not.toContain("NOT_ALLOWED_FROM_HOME");
     const shared = { ...profile, premisesType: "PERMITTED_KITCHEN" };
     expect(codes(ok({ place, profile: shared }))).toEqual(["CHECK_MISSING"]);
     expect(codes(ok({ place, profile: shared, checks: [registered, { key: "KITCHEN_PERMIT", status: "APPROVED", effectiveOn: null, expiresOn: null }] }))).toEqual([]);
   });
 
   it("chef checks appear only for chefs and block only chefs", () => {
-    const rules = { ...startingRulesFor("GB").rules, chefEvidence: "Public liability insurance" };
+    const rules = { ...startingRulesFor("GB").rules, serviceInsurance: false, chefEvidence: "Right to work" };
     expect(checksFor(rules, { premisesType: "HOME", methods: ["COOKING_DAY"] }).map((check) => check.key)).not.toContain("CHEF_SERVICE");
     const place = resolveFromRows("GB", "ENG", [row({ rules: rules as never })]);
     expect(codes(ok({ place }))).toEqual([]);
     expect(codes(ok({ place }), "PRIVATE_CHEF")).toEqual(["CHECK_MISSING"]);
+  });
+
+  it("chefs and hosts need cover that is still running, and meals never wait for it", () => {
+    const both = { ...profile, methods: ["COOKING_DAY", "PRIVATE_CHEF", "DINING_EXPERIENCE"] as HomeCookMethod[] };
+    const insured = (expiresOn: string) => [registered, { key: "SERVICE_INSURANCE", status: "APPROVED" as const, effectiveOn: null, expiresOn: new Date(expiresOn) }];
+    expect(codes(ok({ profile: both }), "DINING_EXPERIENCE")).toEqual(["CHECK_MISSING"]);
+    expect(codes(ok({ profile: both }), "COOKING_DAY")).toEqual([]);
+    expect(codes(ok({ profile: both, checks: insured("2099-01-01") }), "PRIVATE_CHEF")).toEqual([]);
+    expect(codes(ok({ profile: both, checks: insured("2020-01-01") }), "PRIVATE_CHEF")).toEqual(["CHECK_EXPIRED"]);
+    expect(codes(ok({ profile: both, checks: insured("2020-01-01") }), "COOKING_DAY")).toEqual([]);
+    const insurance = checksFor(startingRulesFor("GB").rules, both).find((check) => check.key === "SERVICE_INSURANCE")!;
+    expect(insurance).toMatchObject({ required: true, needsExpiry: true });
+    expect(holdsUpKitchen(insurance, both.methods)).toBe(false);
+    expect(holdsUpKitchen(insurance, ["PRIVATE_CHEF"])).toBe(true);
+  });
+
+  it("rules saved before the insurance choice existed ask for it, and an admin can turn it off", () => {
+    const { serviceInsurance: _gone, ...older } = startingRulesFor("GB").rules;
+    expect(parseFoodRules(older).serviceInsurance).toBe(true);
+    expect(parseFoodRules({ ...older, serviceInsurance: false }).serviceInsurance).toBe(false);
+  });
+
+  it("warns at 30 days, 7 days and once it ran out, counted where the cook lives", () => {
+    expect([31, 30, 8, 7, 0, -1].map(expiryStage)).toEqual([null, 30, 30, 7, 7, 0]);
+    const lateInSydney = new Date("2027-01-31T14:00:00Z");
+    expect(daysLeft(new Date("2027-01-31"), "Australia/Sydney", lateInSydney)).toBe(-1);
+    expect(daysLeft(new Date("2027-01-31"), "Europe/London", lateInSydney)).toBe(0);
   });
 
   it("optional training never blocks", () => {

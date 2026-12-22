@@ -802,6 +802,7 @@ model Checkout {
   attemptKey            String?       @unique
   stripeSessionId       String?
   gift                  OrderGift?
+  giftCardPayments      GiftCardPayment[]
 
   @@index([buyerId])
   @@index([status])
@@ -1700,6 +1701,7 @@ model PurchasedGiftCard {
   buyer       User                 @relation(fields: [buyerId], references: [id], onDelete: Restrict)
   giftCard    GiftCard             @relation(fields: [giftCardId], references: [id], onDelete: Restrict)
   redemptions GiftCardRedemption[]
+  payments    GiftCardPayment[]
 
   @@index([buyerId])
   @@index([isRedeemed])
@@ -1723,6 +1725,33 @@ model GiftCardRedemption {
 
   @@index([purchasedGiftCardId, createdAt])
   @@index([redeemerId])
+}
+
+/// HELD while the buyer pays, then SPENT, or RELEASED when the order ended unpaid.
+enum GiftCardPaymentStatus {
+  HELD
+  SPENT
+  RELEASED
+}
+
+/// The part of one meal or booking order that a gift card pays.
+model GiftCardPayment {
+  id                  String                @id @default(cuid())
+  purchasedGiftCardId String
+  checkoutId          String
+  orderId             String                @unique
+  amountMinor         Int
+  refundedMinor       Int                   @default(0)
+  currency            String
+  status              GiftCardPaymentStatus @default(HELD)
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+
+  purchasedGiftCard PurchasedGiftCard @relation(fields: [purchasedGiftCardId], references: [id], onDelete: Restrict)
+  checkout          Checkout          @relation(fields: [checkoutId], references: [id], onDelete: Cascade)
+
+  @@index([purchasedGiftCardId])
+  @@index([checkoutId])
 }
 
 // ─── Phase 8: Subscriptions ─────────────────────────────────────────────────
@@ -5175,6 +5204,8 @@ model HomeCookCheck {
   reviewedAt   DateTime?
   reviewedById String?
   sellerNote   String?
+  // The last expiry message sent: 30 or 7 days before, or 0 once it ran out.
+  expiryNotice Int?
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
   vendor       Vendor              @relation(fields: [vendorId], references: [id], onDelete: Cascade)
@@ -5856,6 +5887,8 @@ model DiningVenue {
   reviewedAt   DateTime?
   reviewedById String?
   expiresOn    DateTime?           @db.Date
+  // Same meaning as HomeCookCheck.expiryNotice.
+  expiryNotice Int?
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
   vendor       Vendor              @relation(fields: [vendorId], references: [id], onDelete: Cascade)

@@ -8,7 +8,7 @@ import { launchSettingsService } from "../admin/launch-settings.service";
 import { resolveCurrencyForMarket, vendorMarketsService } from "../vendors/vendor-markets.service";
 import { vendorsService } from "../vendors/vendors.service";
 import { ALLERGEN_LISTS, HOME_COOK_COUNTRIES, HOME_COOK_METHODS, homeCookCountry, requirePlace } from "./food-rules";
-import { blockersFor, checksFor, firstTradingDay, localDay, type EligibilityInput } from "./home-cook-eligibility";
+import { blockersFor, checksFor, daysLeft, EXPIRY_WARNING_DAYS, firstTradingDay, holdsUpKitchen, localDay, type EligibilityInput } from "./home-cook-eligibility";
 import { evidenceKeysOf, removeUnusedEvidence } from "./home-cook-records";
 import { marketFoodRulesService, type ResolvedFoodRules } from "./market-food-rules.service";
 
@@ -79,7 +79,14 @@ const countryCodeOf = (raw: string | null): string | null =>
   resolveMarketCode(raw) ?? HOME_COOK_COUNTRIES.find((country) => country.name.toLowerCase() === raw?.trim().toLowerCase())?.code ?? null;
 
 const isExpired = (check: Pick<HomeCookCheck, "expiresOn">, timeZone: string): boolean =>
-  check.expiresOn !== null && check.expiresOn.toISOString().slice(0, 10) < localDay(new Date(), timeZone);
+  check.expiresOn !== null && daysLeft(check.expiresOn, timeZone) < 0;
+
+/** What the seller should be told about an approved document's end date. */
+function expiryOf(check: Pick<HomeCookCheck, "status" | "expiresOn"> | undefined, timeZone: string): "SOON" | "EXPIRED" | null {
+  if (check?.status !== "APPROVED" || !check.expiresOn) return null;
+  const left = daysLeft(check.expiresOn, timeZone);
+  return left < 0 ? "EXPIRED" : left <= EXPIRY_WARNING_DAYS ? "SOON" : null;
+}
 
 export function placeSummary(place: ResolvedFoodRules) {
   const { rules } = place;
@@ -157,7 +164,7 @@ function missingForReview(profile: HomeCookProfile, checks: HomeCookCheck[], pla
   if (profile.methods.length === 0) missing.push("Choose how you want to sell");
   for (const definition of checksFor(place.rules, profile)) {
     const status = checks.find((check) => check.key === definition.key)?.status;
-    if (definition.required && status !== "SUBMITTED" && status !== "APPROVED") missing.push(definition.title);
+    if (holdsUpKitchen(definition, profile.methods) && status !== "SUBMITTED" && status !== "APPROVED") missing.push(definition.title);
   }
   if (place.rules.buyerAddressRequired && !profile.buyerFacingAddress) missing.push("Business address for buyers");
   if (!profile.kitchenDeclaredAt || !profile.allergenDeclaredAt) missing.push("Confirm the two statements");
@@ -219,6 +226,7 @@ export const homeCookSetupService = {
       checks: definitions.map((definition) => ({
         ...definition,
         ...publicCheck(vendor.homeCookChecks.find((check) => check.key === definition.key)),
+        expiry: expiryOf(vendor.homeCookChecks.find((check) => check.key === definition.key), profile.timeZone),
         renewal: (() => {
           const renewal = vendor.homeCookChecks.find((check) => check.key === `${definition.key}${RENEWAL_SUFFIX}`);
           return renewal ? publicCheck(renewal) : null;
@@ -353,6 +361,7 @@ export const homeCookSetupService = {
     const today = localDay(new Date(), profile.timeZone);
     if (definition.needsDate && !effectiveOn) throw new AppError("Add the date you registered or got your permit", 400);
     if (effectiveOn && effectiveOn.toISOString().slice(0, 10) > today) throw new AppError("The date can't be in the future", 400);
+    if (definition.needsExpiry && !expiresOn) throw new AppError("Add the date it ends", 400);
     if (expiresOn && expiresOn.toISOString().slice(0, 10) < today) throw new AppError("This document has already expired", 400);
 
     const current = vendor.homeCookChecks.find((check) => check.key === key);
@@ -375,6 +384,7 @@ export const homeCookSetupService = {
       reviewedAt: null,
       reviewedById: null,
       ruleId: place.ruleId,
+      expiryNotice: null,
     };
     await prisma.homeCookCheck.upsert({ where: { vendorId_key: { vendorId: vendor.id, key: targetKey } }, create: { vendorId: vendor.id, key: targetKey, ...data }, update: data });
     if (existing?.evidenceKey && existing.evidenceKey !== document) await removeUnusedEvidence([existing.evidenceKey]);

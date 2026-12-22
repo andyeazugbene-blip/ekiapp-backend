@@ -1,4 +1,6 @@
 import crypto from "crypto";
+import { giftCardPaidOn, holdGiftCard } from "../gift-cards/gift-card-payment";
+import { giftCardPaidUrl, readGiftCardPaid, remainderLine, settleWithGiftCard } from "./gift-card-settle";
 import { PROMO_HOLD_MINUTES, releaseUnusedRedemption } from "../promos/promos.service";
 
 import { eventsService, EVENT_NAMES } from "../events/events.service";
@@ -112,6 +114,8 @@ export interface PublicStoreCheckoutInput {
   newBuyerShown?: boolean;
   /** Set when the food is for someone else. */
   gift?: GiftInput | null;
+  /** Pays for the meals in this basket, never for foodstuff. */
+  giftCardCode?: string;
 }
 
 function normalizeStoreSlugKey(value: string): string {
@@ -756,7 +760,7 @@ async function closeCheckoutAttempt(attemptKey: string, vendorId: string): Promi
 export async function resumeCheckoutAttempt(attemptKey: string, vendorId: string | string[], publicBaseUrl: string, storeSlug: string): Promise<CheckoutSessionResult | null> {
   const read = () => prisma.checkout.findUnique({
     where: { attemptKey },
-    select: { id: true, stripeSessionId: true, createdAt: true, orders: { select: { orderNumber: true, vendorId: true, status: true } } },
+    select: { id: true, status: true, stripeSessionId: true, createdAt: true, orders: { select: { orderNumber: true, vendorId: true, status: true } } },
   });
 
   let checkout = await read();
@@ -777,6 +781,8 @@ export async function resumeCheckoutAttempt(attemptKey: string, vendorId: string
 
   const order = checkout.orders[0];
   if (!checkout.stripeSessionId) {
+    // A gift card covered all of it, so there never was a payment page.
+    if (checkout.status === "SUCCEEDED") return { checkoutUrl: giftCardPaidUrl(publicBaseUrl, storeSlug, checkout.id), orderNumber: order.orderNumber, checkoutId: checkout.id };
     if (order?.status !== "PENDING") throw attemptClosed();
     throw new AppError("Your payment page is still opening. Please wait a moment and try again.", 409, undefined, "CHECKOUT_IN_PROGRESS");
   }
@@ -1328,6 +1334,8 @@ export const publicStoresService = {
         ? await createMealOrders(tx, { kitchen, groups: mealGroups, checkoutId: checkout.id, buyer, currency, deliveryAddress })
         : [];
       if (sellerDiscount && welcomeMealDiscount > 0 && discountedMeal !== null) await holdSellerDiscount(tx, sellerDiscount, mealOrders[discountedMeal].id, welcomeMealDiscount, true);
+      const { giftCardCode } = input;
+      if (giftCardCode) await holdGiftCard(tx, { code: giftCardCode, checkoutId: checkout.id });
       if (!hasFoodstuff) {
         if (saveSellerEmailOptIn) {
           await sellerPermissionService.grantAtCheckout(tx, { vendorId: vendor.id, userId: buyer.id, orderId: mealOrders[0].id, storeName: vendor.storeName });
@@ -1450,6 +1458,9 @@ export const publicStoresService = {
 
     void dispatchNotificationsAfterCommit();
 
+    const { share, paidUrl } = input.giftCardCode ? await settleWithGiftCard({ checkoutId, totalInCents: checkoutTotalAmount, base: publicBaseUrl, storeSlug: vendor.storeSlug }) : { share: 0, paidUrl: null };
+    if (paidUrl) return { checkoutUrl: paidUrl, orderNumber, checkoutId };
+
     let session;
     try {
       session = await stripe.checkout.sessions.create({
@@ -1485,7 +1496,7 @@ export const publicStoresService = {
             discountAmount: String(discountAmount),
           },
         },
-        line_items: [
+        line_items: share > 0 ? [remainderLine({ storeName: vendor.storeName, currency, amountInCents: checkoutTotalAmount - share, share })] : [
           ...discountedLineItems.filter((item) => item.checkoutAmount > 0).map((item) => ({
             quantity: 1,
             price_data: {
@@ -1571,13 +1582,18 @@ export const publicStoresService = {
     if (!found || !vendor) throw new AppError("Order not found", 404);
     const [store, record] = await Promise.all([this.getStoreBySlug(vendor.storeSlug), findVendorBySlug(vendor.storeSlug)]);
     const ended = found.status === "REFUNDED" ? "refunded" : found.status === "CANCELLED" || found.status === "FAILED" ? "cancelled" : null;
-    return { store, order: await findTrackedOrderByNumber(record, found.orderNumber), ended, dateChange: ended ? null : await openChangeFor(found) };
+    return { store, order: { ...(await findTrackedOrderByNumber(record, found.orderNumber)), giftCardPaid: moneyFromCents(await giftCardPaidOn(found.id)) }, ended, dateChange: ended ? null : await openChangeFor(found) };
   },
 
   /** Every order paid for on one payment page. A basket with two cooking days makes two orders. */
   async getStoreOrdersByCheckoutSession(slug: string, sessionId: string): Promise<{ paid: boolean; orders: PlacedOrder[]; returnPath: string | null }> {
     const vendor = await findVendorBySlug(slug);
-    const session = await stripe.checkout.sessions.retrieve(sessionId);
+    const byGiftCard = readGiftCardPaid(sessionId);
+    const giftPaid = byGiftCard ? await prisma.checkout.findUnique({ where: { id: byGiftCard }, select: { status: true, orders: { orderBy: { id: "asc" }, take: 1, select: { orderNumber: true } } } }) : null;
+    if (sessionId.startsWith("gift_") && !giftPaid) throw new AppError("Order not found", 404);
+    const session = giftPaid
+      ? { metadata: { orderNumber: giftPaid.orders[0]?.orderNumber }, payment_status: giftPaid.status === "SUCCEEDED" ? "paid" : "unpaid" }
+      : await stripe.checkout.sessions.retrieve(sessionId);
     const orderNumber = session.metadata?.orderNumber;
     if (!orderNumber) {
       throw new AppError("Order not found", 404);

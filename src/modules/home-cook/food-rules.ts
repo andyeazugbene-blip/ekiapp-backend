@@ -55,6 +55,8 @@ export interface FoodRules {
   /** A chef or host needs these local service checks as well. */
   chefEvidence: string | null;
   hostEvidence: string | null;
+  /** Chefs and hosts show public liability cover before they take bookings. */
+  serviceInsurance: boolean;
   buyerAddressRequired: boolean;
   allergenList: AllergenListKey;
   units: { volume: "L" | "QT"; weight: "KG" | "LB"; distance: "KM" | "MI" };
@@ -88,6 +90,7 @@ const UK: FoodRules = {
   training: { label: "Food hygiene training (Level 2)", required: false },
   chefEvidence: null,
   hostEvidence: null,
+  serviceInsurance: true,
   buyerAddressRequired: true,
   allergenList: "UK_EU_14",
   units: { volume: "L", weight: "KG", distance: "MI" },
@@ -136,6 +139,7 @@ const US: FoodRules = {
   training: { label: "Food manager or food handler certificate", required: true },
   chefEvidence: null,
   hostEvidence: null,
+  serviceInsurance: true,
   buyerAddressRequired: false,
   allergenList: "US_9",
   units: { volume: "QT", weight: "LB", distance: "MI" },
@@ -379,6 +383,8 @@ export function parseFoodRules(raw: unknown): FoodRules {
     training: { label: trainingLabel, required: trainingRequired },
     chefEvidence: optionalText(input.chefEvidence, "Private chef evidence", 200),
     hostEvidence: optionalText(input.hostEvidence, "Dining host evidence", 200),
+    // Rules saved before this choice existed ask for it, which is Eki's policy.
+    serviceInsurance: input.serviceInsurance !== false,
     buyerAddressRequired: yesNo(input.buyerAddressRequired, "Business address for buyers"),
     allergenList: oneOf(input.allergenList, "Allergen list", Object.keys(ALLERGEN_LISTS) as AllergenListKey[]),
     units: {

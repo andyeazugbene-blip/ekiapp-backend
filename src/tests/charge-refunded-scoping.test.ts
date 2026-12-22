@@ -5,7 +5,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const tx = {
-  webhookEvent: { create: vi.fn(), update: vi.fn() },
+  giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
+  webhookEvent: { create: vi.fn(), update: vi.fn(), findUnique: vi.fn() },
   checkout: { findUnique: vi.fn() },
   refund: { groupBy: vi.fn() },
   order: { updateMany: vi.fn() },
@@ -50,6 +51,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   tx.webhookEvent.create.mockResolvedValue({});
   tx.webhookEvent.update.mockResolvedValue({});
+  tx.webhookEvent.findUnique.mockResolvedValue(null);
   tx.checkout.findUnique.mockResolvedValue(checkout);
   tx.walletTransaction.findFirst.mockResolvedValue(null);
 });
@@ -91,11 +93,9 @@ describe("charge.refunded scoping", () => {
 
   it("each order is reversed exactly once: a second charge.refunded does not re-restock it", async () => {
     tx.refund.groupBy.mockResolvedValue([]);
-    // the per-order reversal marker already exists (unique violation) for ord-A
-    tx.webhookEvent.create
-      .mockResolvedValueOnce({}) // the event claim itself
-      .mockRejectedValueOnce(Object.assign(new Error("unique"), { code: "P2002" })) // marker for ord-A
-      .mockResolvedValueOnce({}); // marker for ord-B
+    // ord-A was already reversed, so its marker is on record.
+    tx.webhookEvent.findUnique.mockImplementation(async (args: { where: { stripeEventId: string } }) =>
+      args.where.stripeEventId === "refund-reversal:ord-A" ? { id: "marker" } : null);
     await fire({ amount_refunded: 10000 });
 
     const refundedIds = tx.order.updateMany.mock.calls.map((c) => (c[0] as { where: { id: string } }).where.id);

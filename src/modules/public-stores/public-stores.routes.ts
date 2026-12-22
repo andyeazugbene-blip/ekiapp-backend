@@ -29,6 +29,8 @@ import {
   getPublicPoll,
   votePublicPoll,
 } from "./public-stores.controller";
+import { postGiftCardCheck } from "./gift-card-box";
+import { postBuyGiftCard } from "./gift-card-shop";
 import { postGiftArrived } from "./gift-page";
 import { postCloseGroup, postStartGroup } from "./group-pages";
 import { postStallOrder } from "./stall-page";
@@ -41,6 +43,8 @@ import { getTicketCalendar, postBookingAction, postBookingCode, postBookingReque
 export const privateLinksRouter = Router();
 privateLinksRouter.post("/orders/:token/actions", paymentsRateLimiter, asyncHandler(postOrderAction));
 privateLinksRouter.post("/gifts/:token/arrived", paymentsRateLimiter, asyncHandler(postGiftArrived));
+privateLinksRouter.post("/gift-cards/check", paymentsRateLimiter, asyncHandler(postGiftCardCheck));
+privateLinksRouter.post("/gift-cards/buy", paymentsRateLimiter, optionalAuthenticate, asyncHandler(postBuyGiftCard));
 privateLinksRouter.post("/groups/:token/close", paymentsRateLimiter, asyncHandler(postCloseGroup));
 privateLinksRouter.post("/meal-boxes/:token/:action", paymentsRateLimiter, asyncHandler(postMealPlanAction));
 privateLinksRouter.post("/orders/:token/review", paymentsRateLimiter, asyncHandler(postWebReview));

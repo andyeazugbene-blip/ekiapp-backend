@@ -17,6 +17,7 @@ import type { PublicStall } from "../home-cook/stalls.service";
 import type { OpenDateChange } from "../home-cook/kitchen-changes.service";
 import { ORDER_ACTION_STYLES, renderOrderActions } from "./order-actions";
 import { APP_INVITE_STYLES, renderConfirmationInvite, renderTrackInvite } from "./app-invite";
+import { giftCardBox } from "./gift-card-box";
 import { GIFT_JS, payerGiftSection, renderGiftFields } from "./gift-page";
 import { mealLock, type MealLock } from "./group-pages";
 import { renderReviewSection } from "./review-widget";
@@ -1661,7 +1662,7 @@ function renderCartPage(store: PublicStore, products: PublicProduct[], menu: Pub
 </html>`;
 }
 
-function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cancelled: boolean, promoCodeRaw: string | undefined, features: WebStoreFeatures, menu: PublicMenu | null): string {
+function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cancelled: boolean, promoCodeRaw: string | undefined, features: WebStoreFeatures, menu: PublicMenu | null, giftCard = ""): string {
   const serializedProducts = JSON.stringify(products.map((product) => ({
     id: product.id,
     title: product.title,
@@ -1709,6 +1710,7 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
               <div id="promo-message" style="margin-top:6px;font-size:11px;color:#6b7280"></div>
             </div>
             ${renderNewBuyerCard(features)}
+            ${giftCard}
             ${renderSellerPermission(store, features)}
             <div class="form-card">
               <p class="section-label">Payment</p>
@@ -1857,6 +1859,7 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
           .then(function(response){ return response.json().then(function(data){ if(run !== quoteRun) return; if(!response.ok) throw new Error(data.message); quote = data; show(''); renderSummary(); askNewBuyer(); }); })
           .catch(function(error){ if(run !== quoteRun) return; renderSummary(); show(error && error.message && !/fetch|JSON/i.test(error.message) ? error.message : "We couldn't check your meals. Try again."); });
       }
+      var giftBox = document.getElementById('gift-card-box');
       function renderSummary(){
         var cart = readCart();
         var subtotal = 0;
@@ -1865,6 +1868,7 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
         var mealTotal = quote ? quote.groups.reduce(function(sum, group){ return sum + group.subtotalInCents; }, 0) : meals ? meals.total() : 0;
         var mealDelivery = quote ? quote.groups.reduce(function(sum, group){ return sum + group.deliveryFeeInCents; }, 0) : 0;
         fitForm(cart.length > 0);
+        if(giftBox) giftBox.hidden = !mealLines().length;
         // The welcome offer goes on the first meal order; the server checks it again.
         var mealOff = quote && quote.groups.length ? (welcome ? welcomeOff(quote.groups[0].subtotalInCents) : newBuyerOff()) : 0;
         if(!cart.length && mealLines().length){
@@ -1954,6 +1958,8 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
           sellerEmailOptIn: formData.get('sellerEmailOptIn') === 'yes',
           items: cart
         };
+        // Meals only, and only sent when a code was typed.
+        if(giftBox && mealLines().length && String(form.elements.giftCardCode.value || '').trim()) payload.giftCardCode = form.elements.giftCardCode.value.trim();
         var gift = readGift();
         if(gift) payload.gift = gift;
         if(appPass) payload.appToken = appPass;
@@ -2225,6 +2231,7 @@ function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder, end
             <div class="summary-line"><span>Subtotal</span><span>${escape(formatMoney(order.subtotal, order.currency))}</span></div>
             <div class="summary-line"><span>${order.handover?.kind === "COLLECTION" && order.delivery > 0 ? "Collection point fee" : "Delivery"}</span><span>${order.handover?.kind === "COLLECTION" && order.delivery === 0 ? "You collect" : order.delivery === 0 ? "Free" : escape(formatMoney(order.delivery, order.currency))}</span></div>
             <div class="summary-line total"><span>Total</span><span>${escape(formatMoney(order.total, order.currency))}</span></div>
+            ${order.giftCardPaid ? `<div class="summary-line"><span>Paid with a gift card</span><span>${escape(formatMoney(order.giftCardPaid, order.currency))}</span></div>` : ""}
           </div>
 
           <div class="vendor-info">
@@ -2423,7 +2430,7 @@ export async function getPublicStoreCheckoutPage(request: Request, response: Res
       publicStoresService.getMenu(slug, { cookie: request.headers.cookie }),
     ]);
     const promoParam = typeof request.query.promo === "string" ? request.query.promo : undefined;
-    const page = renderCheckoutPage(store, productsResult.items, request.query.cancelled === "true", promoParam, await loadWebStoreFeatures(store), menu);
+    const page = renderCheckoutPage(store, productsResult.items, request.query.cancelled === "true", promoParam, await loadWebStoreFeatures(store), menu, menu ? await giftCardBox(menu.currency) : "");
     const storeCurrency = productsResult.items[0]?.currency ?? menu?.currency ?? "GBP";
     response.status(200).send(page.replace("</body>", renderRatesInit(rates, storeCurrency) + "</body>"));
   } catch (error) {

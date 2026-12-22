@@ -1,12 +1,14 @@
 import { adminSuspensionService } from "../admin/admin-suspension.service";
 import { handoverService } from "../home-cook/handover.service";
 import { kitchenChangesService } from "../home-cook/kitchen-changes.service";
+import { remindExpiringChecks } from "../home-cook/expiring-checks";
 import { mealPlansService } from "../home-cook/meal-plans.service";
 import { bookingsService } from "../home-cook/bookings.service";
 import { decideCookingDays } from "../home-cook/cooking-day-minimum";
 import { groupOrdersService } from "../home-cook/group-orders.service";
 import { experiencesService } from "../home-cook/experiences.service";
 import { membershipTrialService } from "../subscriptions/membership-trial.service";
+import { finishGiftCardRefunds } from "../gift-cards/gift-card-payment";
 import { demandService } from "../home-cook/demand.service";
 import { sendAppWelcomeReminders } from "../growth/app-welcome-reminder";
 import { loyaltyService } from "../growth/loyalty.service";
@@ -429,7 +431,9 @@ const jobs: [string, string, () => Promise<Record<string, unknown>>][] = [
   ["home-cook-bookings", "Home Cook: requests running out, balance reminders, booking refunds", () => bookingsService.sweep()],
   ["home-cook-events", "Home Cook: event minimums and finished events", () => experiencesService.sweep()],
   ["home-cook-meal-boxes", "Home Cook: regular meal boxes", () => mealPlansService.sweep()],
+  ["home-cook-expiring-checks", "Home Cook: insurance, permits and venue checks that run out", () => remindExpiringChecks()],
   ["membership-trials", "Membership: card-free trial reminders and trial end", () => membershipTrialService.sweep()],
+  ["gift-card-refunds", "Gift cards: refunds that were cut off", () => finishGiftCardRefunds()],
   ["demand-alerts", "Waitlists: tell waiting buyers once a meal is back", () => demandService.sweep()],
   ["home-cook-tick", "Home Cook: everything due in the next few minutes", () => runHomeCookTick()],
   ["seller-campaigns", "Seller campaigns that are due", () => campaignsService.runDue()],

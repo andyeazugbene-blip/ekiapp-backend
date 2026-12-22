@@ -34,6 +34,7 @@ vi.mock("../lib/prisma", () => ({
     cartItem: { deleteMany: vi.fn() },
     wallet: { findUnique: vi.fn(), update: vi.fn() },
     walletTransaction: { create: vi.fn() },
+    giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
     webhookEvent: { create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     vendor: { findUnique: vi.fn() },
     stripeDispute: { upsert: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
@@ -161,6 +162,7 @@ describe("Wallet top-up (Stripe-based)", () => {
     // Make $transaction execute the callback
     $transaction.mockImplementation(async (cb: (tx: unknown) => unknown) => {
       const tx = {
+        giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
         webhookEvent: {
           create: vi.fn().mockResolvedValue({}),
           update: vi.fn().mockResolvedValue({}),
@@ -209,6 +211,7 @@ describe("Wallet top-up (Stripe-based)", () => {
     // Simulate unique constraint violation on webhookEvent.create (duplicate)
     $transaction.mockImplementation(async (cb: (tx: unknown) => unknown) => {
       const tx = {
+        giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
         webhookEvent: {
           create: vi.fn().mockRejectedValue(
             new Prisma.PrismaClientKnownRequestError("Unique constraint", {
@@ -298,6 +301,7 @@ describe("Webhook permanent validation failures", () => {
 
     $transaction.mockImplementation(async (cb: (tx: unknown) => unknown) => {
       const tx = {
+        giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
         webhookEvent: {
           create: vi.fn().mockResolvedValue({}),
           update: vi.fn().mockResolvedValue({}),
@@ -345,6 +349,7 @@ describe("Webhook permanent validation failures", () => {
 
     $transaction.mockImplementation(async (cb: (tx: unknown) => unknown) => {
       const tx = {
+        giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
         webhookEvent: {
           create: vi.fn().mockResolvedValue({}),
           update: vi.fn().mockResolvedValue({}),
@@ -384,6 +389,7 @@ describe("Webhook permanent validation failures", () => {
 
     $transaction.mockImplementation(async (cb: (tx: unknown) => unknown) => {
       const tx = {
+        giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
         webhookEvent: {
           create: vi.fn().mockResolvedValue({}),
           updateMany: vi.fn().mockResolvedValue({}),
@@ -441,6 +447,7 @@ describe("payment_intent.canceled", () => {
 
     $transaction.mockImplementation(async (cb: (tx: unknown) => unknown) => {
       const tx = {
+        giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
         webhookEvent: {
           create: vi.fn().mockResolvedValue({}),
           update: vi.fn().mockResolvedValue({}),
@@ -533,6 +540,7 @@ describe("payment_intent.canceled", () => {
 
     $transaction.mockImplementation(async (cb: (tx: unknown) => unknown) => {
       const tx = {
+        giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
         webhookEvent: {
           create: vi.fn().mockRejectedValue(
             new Prisma.PrismaClientKnownRequestError("Unique constraint", {
@@ -577,6 +585,7 @@ describe("Webhook out-of-order delivery (reliability scenario #3)", () => {
 
     $transaction.mockImplementationOnce(async (cb: (tx: unknown) => unknown) => {
       const tx = {
+        giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
         webhookEvent: {
           create: vi.fn().mockResolvedValue({}),
           updateMany: vi.fn().mockResolvedValue({}),
@@ -634,6 +643,7 @@ describe("Webhook out-of-order delivery (reliability scenario #3)", () => {
 
     $transaction.mockImplementationOnce(async (cb: (tx: unknown) => unknown) => {
       const tx = {
+        giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
         webhookEvent: {
           create: vi.fn().mockResolvedValue({}),
           updateMany: vi.fn().mockResolvedValue({}),
@@ -734,6 +744,7 @@ describe("Webhook processing — backend unavailable mid-delivery (reliability s
         loyaltyReward: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         newBuyerClaim: { findMany: vi.fn().mockResolvedValue([]) },
         event: { upsert: vi.fn().mockResolvedValue({ id: "event-paid-order" }) },
+        giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
         webhookEvent: {
           create: vi.fn().mockResolvedValue({}), // event id free again — the earlier attempt was rolled back
           update: vi.fn().mockResolvedValue({}),
@@ -795,6 +806,7 @@ describe("Webhook dispatch — regular_delivery_renewal / community_buy_pledge_c
     };
     constructEvent.mockReturnValue(fakeEvent);
     $transaction.mockImplementationOnce(async (cb: (tx: unknown) => unknown) => cb({
+      giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
       webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
     }));
     resolveProcessingPayment.mockResolvedValue({ handled: true });
@@ -814,6 +826,7 @@ describe("Webhook dispatch — regular_delivery_renewal / community_buy_pledge_c
     };
     constructEvent.mockReturnValue(fakeEvent);
     $transaction.mockImplementationOnce(async (cb: (tx: unknown) => unknown) => cb({
+      giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
       webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
     }));
     resolveProcessingPayment.mockResolvedValue({ handled: true });
@@ -831,6 +844,7 @@ describe("Webhook dispatch — regular_delivery_renewal / community_buy_pledge_c
     };
     constructEvent.mockReturnValue(fakeEvent);
     $transaction.mockImplementationOnce(async (cb: (tx: unknown) => unknown) => cb({
+      giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
       webhookEvent: {
         create: vi.fn().mockRejectedValue(new Prisma.PrismaClientKnownRequestError("Unique constraint", { code: "P2002", clientVersion: "6.0.0" })),
       },
@@ -850,6 +864,7 @@ describe("Webhook dispatch — regular_delivery_renewal / community_buy_pledge_c
     };
     constructEvent.mockReturnValue(fakeEvent);
     $transaction.mockImplementationOnce(async (cb: (tx: unknown) => unknown) => cb({
+      giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
       webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
     }));
     resolveProcessingCharge.mockResolvedValue({ handled: true });
@@ -868,6 +883,7 @@ describe("Webhook dispatch — regular_delivery_renewal / community_buy_pledge_c
     };
     constructEvent.mockReturnValue(fakeEvent);
     $transaction.mockImplementationOnce(async (cb: (tx: unknown) => unknown) => cb({
+      giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
       webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
     }));
     resolveProcessingCharge.mockResolvedValue({ handled: true });
@@ -900,6 +916,7 @@ describe("Webhook dispatch — charge.dispute.created persists a real chargeback
 
     const stripeDisputeUpsert = vi.fn().mockResolvedValue({});
     $transaction.mockImplementationOnce(async (cb: (tx: unknown) => unknown) => cb({
+      giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
       webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
       checkout: { findUnique: vi.fn().mockResolvedValue({ id: "co_disputed_1", buyerId: "buyer-disputed-1" }) },
       stripeDispute: { upsert: stripeDisputeUpsert },
@@ -933,6 +950,7 @@ describe("Webhook dispatch — charge.dispute.created persists a real chargeback
     constructEvent.mockReturnValue(fakeEvent);
 
     $transaction.mockImplementationOnce(async (cb: (tx: unknown) => unknown) => cb({
+      giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
       webhookEvent: {
         create: vi.fn().mockRejectedValue(new Prisma.PrismaClientKnownRequestError("Unique constraint", { code: "P2002", clientVersion: "6.0.0" })),
       },
