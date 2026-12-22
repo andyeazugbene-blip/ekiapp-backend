@@ -38,7 +38,7 @@ const STYLES = `<style>
 
 export async function renderReviewSection(orderId: string, token: string): Promise<string> {
   if (!(await launchSettingsService.isOn("HOME_COOK"))) return "";
-  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { status: true, guestLinkPending: true, buyerId: true, vendorId: true } });
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { status: true, guestLinkPending: true, buyerId: true, vendorId: true, bookingId: true, sessionId: true } });
   if (!order?.vendorId || order.guestLinkPending || (order.status !== "DELIVERED" && order.status !== "COMPLETED")) return "";
   const [vendor, review, items] = await Promise.all([
     prisma.vendor.findUnique({ where: { id: order.vendorId }, select: { storeName: true } }),
@@ -53,7 +53,7 @@ export async function renderReviewSection(orderId: string, token: string): Promi
   const status = review && { PENDING: "We check every review before it shows.", APPROVED: "It shows on the store page.", HIDDEN: "It isn't showing right now.", REJECTED: "It broke our review rules, so it isn't showing." }[review.status];
   const inner = review
     ? `<h2>Your review</h2><p class="rv-stars" role="img" aria-label="${review.rating} out of 5 stars">${"★".repeat(review.rating)}${"☆".repeat(5 - review.rating)}</p><p>${esc(review.comment ?? "")}</p>${shown.length > 0 ? `<div class="rv-photos">${shown.map((url, at) => `<span><img src="${esc(url)}" alt="Your photo ${at + 1}" /></span>`).join("")}</div>` : ""}<p>${status}</p>${review.comment ? share(review.shareOk) : ""}`
-    : `<h2>How was ${isFood ? "your meal" : "your order"}?</h2><p>Tell ${esc(store)} and other buyers what you really thought. Reviews come from completed orders only.</p>
+    : `<h2>How was ${order.bookingId ? `it with ${esc(store)}` : order.sessionId ? "the event" : isFood ? "your meal" : "your order"}?</h2><p>Tell ${esc(store)} and other buyers what you really thought. Reviews come from completed orders only.</p>
         <form id="rv-form">
           <fieldset><legend>Your rating</legend><div>${[5, 4, 3, 2, 1].map((n) => `<label title="${n} ${n === 1 ? "star" : "stars"}"><input type="radio" name="rating" value="${n}" aria-label="${n} ${n === 1 ? "star" : "stars"}" /><span aria-hidden="true">★</span></label>`).join("")}</div></fieldset>
           ${dishes.length > 1 ? `<label style="font-size:13px;font-weight:600">What is it about?<select name="productId" class="rv-pick"><option value="">The whole order</option>${dishes.map((dish) => `<option value="${esc(dish.id)}">${esc(dish.name)}</option>`).join("")}</select></label>` : ""}

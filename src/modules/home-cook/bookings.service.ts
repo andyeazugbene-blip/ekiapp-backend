@@ -518,6 +518,17 @@ export const bookingsService = {
 
   // ---------- Ending ----------
 
+  /** For the buyer's own calendar, once booked. Without an agreed end time it is three hours. */
+  async calendarEvent(id: string) {
+    const booking = await load(id);
+    if (booking.status !== "BOOKED") return null;
+    const day = dateToDay(booking.date);
+    const zone = await timeZoneOf(booking.vendorId);
+    const start = momentOf(day, booking.fromTime, zone);
+    const until = acceptedQuote(booking)?.toTime;
+    return { start, end: until ? momentOf(day, until, zone) : new Date(start.getTime() + 3 * 3_600_000), title: `${booking.occasion} with ${booking.vendor.storeName}`, place: booking.address ?? booking.area ?? "" };
+  },
+
   /** What a buyer would get back if they cancelled now. Nothing changes. */
   async cancelPreview(id: string) {
     const booking = await load(id);

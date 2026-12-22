@@ -18,8 +18,12 @@ import { shareOf } from "./share-results";
 import { giftCardBox, readGiftCardCode } from "./gift-card-box";
 import { TERMS_LINKS } from "./menu-widgets";
 import { readOrderTrackToken } from "./order-track-link";
-import { esc } from "./page-widgets";
-import { NO_INDEX, scriptJson } from "./public-seo";
+import { calendarFile, eventUrl, renderHost, renderMoreEvents, renderShareEvent, type EventCard } from "./event-extras";
+import { esc, loadWebStoreFeatures, WIDGET_STYLES, type WebStoreFeatures } from "./page-widgets";
+import { NO_INDEX, productHead, scriptJson } from "./public-seo";
+import { publicStoresService } from "./public-stores.service";
+import type { PublicStore } from "./public-stores.types";
+import { renderReviewList } from "./review-list";
 import { baseStyles, formatMoney, renderTopbar } from "./public-stores.page";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -48,7 +52,7 @@ const STYLES = `<style>
   .bk-line{display:flex;justify-content:space-between;gap:16px;padding:8px 0;font-size:15px}
   .bk-line+.bk-line{border-top:1px solid #ecf1ed}
   .bk-line small{display:block;font-size:13px;color:#6b7280}
-  .bk-line strong{white-space:nowrap}
+  .bk-line strong{max-width:72%;text-align:right;overflow-wrap:break-word}
   .bk-total{font-size:18px;font-weight:800}
   .bk-chip{display:inline-block;padding:4px 10px;border-radius:999px;background:#e8f3ec;color:#134f3b;font-size:13px;font-weight:700}
   .bk-chip.warn{background:#fff4e5;color:#8a4b00}.bk-chip.off{background:#f3f4f6;color:#4b5563}
@@ -84,7 +88,7 @@ const STYLES = `<style>
   .seat{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 </style>`;
 
-const page = (title: string, inner: string, script = "") => `${baseStyles(`${title} | Eki`, title, NO_INDEX)}
+const page = (title: string, inner: string, script = "", head = NO_INDEX) => `${baseStyles(`${title} | Eki`, title, head)}
   ${STYLES}
   <div class="shell">
     ${renderTopbar(`<span class="top-btn">Eki</span>`)}
@@ -137,13 +141,14 @@ export async function loadStoreServices(vendorId: string): Promise<StoreServices
   const rows = can("DINING_EXPERIENCE")
     ? await prisma.experience.findMany({ where: { vendorId, status: "LIVE", sessions: { some: { status: "OPEN", inviteOnly: false, bookBy: { gt: new Date() } } } }, include: { product: true, sessions: { where: { status: "OPEN", inviteOnly: false, bookBy: { gt: new Date() } }, orderBy: [{ date: "asc" }, { fromTime: "asc" }] } }, take: 12 })
     : [];
+  const day = new Intl.DateTimeFormat(kitchen.place.rules.dateLocale, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
   const services: StoreServices = {
     chef,
     party: can("PARTY_ORDER"),
     experiences: rows.map((row) => ({
       id: row.productId, title: row.product.title, image: row.product.images[0] ?? null, currency: row.product.currency,
       fromInCents: Math.min(...row.sessions.map((session) => session.priceInCents)),
-      next: row.sessions[0] ? `${dateToDay(row.sessions[0].date)} ${row.sessions[0].fromTime}` : null,
+      next: row.sessions[0] ? `${day.format(row.sessions[0].date)}, ${row.sessions[0].fromTime}` : null,
     })),
   };
   return services.chef || services.party || services.experiences.length > 0 ? services : null;
@@ -349,6 +354,7 @@ function renderBooking(view: BuyerBooking, token: string, buyer: { firstName: st
       <div class="bk-line"><span>Guests</span><strong>${view.guests}</strong></div>
       <div class="bk-line"><span>Where</span><strong>${esc(handover)}${view.area ? `, ${esc(view.area)}` : ""}</strong></div>
       ${view.dietary ? `<div class="bk-line"><span>Dietary needs<small>${esc(view.dietary)}</small></span></div>` : ""}
+      ${view.status === "BOOKED" && !view.started ? `<a class="bk-btn ghost" style="margin-top:12px" href="/api/public/bookings/${esc(token)}/calendar.ics">Add to calendar</a>` : ""}
     </div>`);
   if (view.revision) parts.push(`${quoteBox(view.revision, "The seller suggests a change")}<div class="bk-box"><p class="bk-muted" style="margin:0 0 12px">Nothing changes unless you accept.${view.revision.totalInCents > view.totalInCents ? " Your balance goes up to match." : ""}</p><button class="bk-btn" type="button" data-act="accept-change">Accept the change</button></div>`);
   if (view.quote && !view.revision) parts.push(quoteBox(view.quote, view.status === "QUOTED" ? "Your quote" : "What you agreed"));
@@ -487,16 +493,32 @@ export async function postBookingAction(request: Request, response: Response): P
 
 // ---------- Dining experiences ----------
 
+/** The host's other open events, never the one being looked at. */
+export async function moreEvents(vendorId: string, except: string): Promise<EventCard[]> {
+  const services = await loadStoreServices(vendorId);
+  return (services?.experiences ?? []).filter((entry) => entry.id !== except).map((entry) => ({ id: entry.id, title: entry.title, image: entry.image, next: entry.next, price: `From ${formatMoney(entry.fromInCents / 100, entry.currency)}` }));
+}
+
+interface EventExtras { store: PublicStore; features: WebStoreFeatures; reviews: string; more: EventCard[] }
+
+async function eventExtras(vendorId: string, slug: string, productId: string): Promise<EventExtras> {
+  const store = await publicStoresService.getStoreBySlug(slug);
+  const [features, reviews, more] = await Promise.all([loadWebStoreFeatures(store), renderReviewList({ vendorId }, "en-GB"), moreEvents(vendorId, productId)]);
+  return { store, features, reviews, more };
+}
+
 type PublicExperience = NonNullable<Awaited<ReturnType<typeof experiencesService.publicExperience>>>;
 
-function renderExperience(storeSlug: string, storeName: string, experience: PublicExperience, invite: string | null, giftCard: string): string {
+function renderExperience(experience: PublicExperience, invite: string | null, giftCard: string, extras: EventExtras): string {
+  const { store, features } = extras;
+  const { storeName, storeSlug } = store;
   const sessions = experience.sessions;
   const options = sessions.map((session) => `<label class="bk-line" style="cursor:pointer;align-items:center"><span><input type="radio" name="session" value="${esc(session.id)}" data-price="${session.priceInCents}" data-left="${session.seatsLeft}" data-max="${session.maxPerOrder}" ${session.seatsLeft === 0 ? "disabled" : ""} style="width:auto;min-height:0;display:inline;margin:0 8px 0 0" />
       ${esc(session.dateWords)}, ${esc(session.fromTime)} to ${esc(session.toTime)}<small>${esc(session.area)} · ${session.seatsLeft === 0 ? "Full" : `${session.seatsLeft} ${session.seatsLeft === 1 ? "seat" : "seats"} left`}${session.movedFrom ? " · New date" : ""}</small><small>${esc(session.termsInWords)}</small></span>
       <strong>${money(session.priceInCents, experience.currency)}</strong></label>`).join("");
   const inner = `<p class="bk-sub">with ${esc(storeName)}</p>
     ${experience.images[0] ? `<img src="${esc(experience.images[0])}" alt="" style="width:100%;border-radius:12px;margin-bottom:16px;aspect-ratio:16/10;object-fit:cover" />` : ""}
-    ${experience.description ? `<div class="bk-box"><p style="margin:0;white-space:pre-wrap">${esc(experience.description)}</p></div>` : ""}
+    ${experience.description ? `<div class="bk-box"><h2>What to expect</h2><p style="margin:0;white-space:pre-wrap">${esc(experience.description)}</p></div>` : ""}
     <div class="bk-box"><h2>The menu</h2><p style="margin:0;white-space:pre-wrap">${esc(experience.menu)}</p>
       <p class="bk-muted">${experience.allergens.length ? `Contains: ${esc(words(experience.allergens))}` : "No listed allergens"}${experience.mayContain.length ? `. May contain: ${esc(words(experience.mayContain))}` : ""}</p>
       ${experience.dietary.length ? `<p class="bk-muted">Suits: ${esc(words(experience.dietary))}</p>` : ""}
@@ -504,9 +526,9 @@ function renderExperience(storeSlug: string, storeName: string, experience: Publ
       ${experience.accessibility ? `<p class="bk-muted">Access: ${esc(experience.accessibility)}</p>` : ""}
       <p class="bk-muted">You get the exact address once you've paid.</p>
     </div>
-    ${sessions.length === 0 ? `<div class="bk-box"><p class="bk-muted" style="margin:0">No dates are open right now. Follow ${esc(storeName)} to hear about new ones.</p></div>` : `
+    ${sessions.length === 0 ? `<div class="bk-box"><p class="bk-muted" style="margin:0">No dates are open right now.${features.follow ? ` Follow ${esc(storeName)} below to hear about new ones.` : ""}</p></div>` : `
     <form id="buy" class="bk-box" novalidate>
-      <h2>Choose a date</h2>${options}
+      <h2>Book your seats</h2>${options}
       <label style="margin-top:12px">Seats<select name="seats" id="seats"></select></label>
       <div id="guests"></div>
       <div class="bk-two"><label>First name<input name="firstName" autocomplete="given-name" maxlength="60" required /></label><label>Last name<input name="lastName" autocomplete="family-name" maxlength="60" required /></label></div>
@@ -516,7 +538,11 @@ function renderExperience(storeSlug: string, storeName: string, experience: Publ
       <button class="bk-btn" type="submit" id="pay">Choose a date</button>
       <p class="bk-note" id="note" role="alert"></p>
       <p class="bk-small">You pay by card on the next page. No account needed.<br />${TERMS_LINKS}</p>
-    </form>`}`;
+    </form>`}
+    ${renderHost(store, features)}
+    ${extras.reviews}
+    ${renderMoreEvents(storeSlug, `More from ${storeName}`, extras.more)}
+    ${invite ? "" : renderShareEvent("Share this event", experience.title, eventUrl(storeSlug, experience.id))}`;
   const script = `<script>
   (function(){
     ${POST_JS}
@@ -552,8 +578,10 @@ function renderExperience(storeSlug: string, storeName: string, experience: Publ
     window.addEventListener('pageshow', function(){ pay.disabled = false; });
   })();
   </script>`;
-  void storeSlug;
-  return page(`${experience.title} | ${storeName}`, `<h1>${esc(experience.title)}</h1>${inner}`, script);
+  // An invitation is private, and an event with no open date has no price to show.
+  const listed = !invite && sessions.length > 0;
+  const head = listed ? productHead(store, { id: experience.id, title: experience.title, description: experience.description, images: experience.images, category: null, currency: experience.currency, priceInCents: Math.min(...sessions.map((session) => session.priceInCents)), stock: sessions.reduce((sum, session) => sum + session.seatsLeft, 0) }, eventUrl(storeSlug, experience.id)) : NO_INDEX;
+  return page(`${experience.title} | ${storeName}`, `<h1>${esc(experience.title)}</h1>${inner}`, script, WIDGET_STYLES + head);
 }
 
 export async function getExperiencePage(request: Request, response: Response): Promise<void> {
@@ -565,7 +593,7 @@ export async function getExperiencePage(request: Request, response: Response): P
     response.status(404).send(closedPage("Not found", "This experience isn't available. It may have ended."));
     return;
   }
-  response.status(200).send(renderExperience(vendor.storeSlug, vendor.storeName, experience, null, await giftCardBox(experience.currency)));
+  response.status(200).send(renderExperience(experience, null, await giftCardBox(experience.currency), await eventExtras(vendor.id, vendor.storeSlug, experience.id)));
 }
 
 export async function getInvitePage(request: Request, response: Response): Promise<void> {
@@ -578,7 +606,7 @@ export async function getInvitePage(request: Request, response: Response): Promi
     response.status(404).send(closedPage("This invitation doesn't work", "The date may have ended or been cancelled."));
     return;
   }
-  response.status(200).send(renderExperience(session.vendor.storeSlug, session.vendor.storeName, { ...experience, sessions: experience.sessions.filter((entry) => entry.id === sessionId) }, token, await giftCardBox(experience.currency)));
+  response.status(200).send(renderExperience({ ...experience, sessions: experience.sessions.filter((entry) => entry.id === sessionId) }, token, await giftCardBox(experience.currency), await eventExtras(session.vendor.id, session.vendor.storeSlug, experience.id)));
 }
 
 export async function postSessionCheckout(request: Request, response: Response): Promise<void> {
@@ -593,22 +621,24 @@ export async function postSessionCheckout(request: Request, response: Response):
 
 type TicketView = NonNullable<Awaited<ReturnType<typeof experiencesService.ticketsFor>>>;
 
-function icsStamp(date: Date): string {
-  return date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
-}
+/** Set once the event is over: the review form, and what else this host has planned. */
+export interface AfterEvent { storeSlug: string; review: string; more: EventCard[] }
 
-export function renderTicketPage(view: TicketView, token: string, storeName: string, orderNumber: string): string {
+export function renderTicketPage(view: TicketView, token: string, storeName: string, orderNumber: string, extra: AfterEvent): string {
+  const over = view.end <= new Date();
   const cancelled = view.sessionStatus === "CANCELLED";
   const inner = `<p class="bk-sub">with ${esc(storeName)} · ${esc(orderNumber)}</p>
     <div class="bk-box">
-      ${cancelled ? `<span class="bk-chip off">Cancelled</span><p class="bk-muted">${esc(view.cancelReason ?? "This date was cancelled.")} Your money is on its way back.</p>` : !view.paid ? `<span class="bk-chip warn">Not paid</span><p class="bk-muted">This booking wasn't paid, so there are no tickets.</p>` : `<span class="bk-chip">Booked</span>${view.movedFrom ? `<p class="bk-note">This event has a new date. Keep your seats, or cancel below for all your money back.</p>` : ""}`}
+      ${cancelled ? `<span class="bk-chip off">Cancelled</span><p class="bk-muted">${esc(view.cancelReason ?? "This date was cancelled.")} Your money is on its way back.</p>` : !view.paid ? `<span class="bk-chip warn">Not paid</span><p class="bk-muted">This booking wasn't paid, so there are no tickets.</p>` : `<span class="bk-chip">${over ? "Finished" : "You're booked"}</span>${over ? `<p class="bk-muted">Thanks for coming to ${esc(view.title)}.</p>` : ""}${view.movedFrom && !over ? `<p class="bk-note">This event has a new date. Keep your seats, or cancel below for all your money back.</p>` : ""}`}
       <div class="bk-line"><span>When</span><strong>${esc(view.dateWords)}, ${esc(view.fromTime)} to ${esc(view.toTime)}</strong></div>
       <div class="bk-line"><span>Where</span><strong>${view.address ? esc(view.address) : esc(view.area)}</strong></div>
       ${view.arrivalNote && view.paid ? `<p class="bk-muted">${esc(view.arrivalNote)}</p>` : ""}
       ${view.accessNotes && view.paid ? `<p class="bk-muted">Access: ${esc(view.accessNotes)}</p>` : ""}
-      ${view.paid && !cancelled ? `<a class="bk-btn ghost" style="margin-top:12px" href="/api/public/orders/${esc(token)}/calendar.ics">Add to my calendar</a>` : ""}
+      ${view.paid && !cancelled && !over ? `<a class="bk-btn ghost" style="margin-top:12px" href="/api/public/orders/${esc(token)}/calendar.ics">Add to calendar</a>${view.inviteOnly ? "" : renderShareEvent("Invite friends", view.title, eventUrl(extra.storeSlug, view.experienceId))}` : ""}
     </div>
-    ${view.tickets.length > 0 && !cancelled ? `<div class="bk-box"><h2>Your tickets</h2><p class="bk-muted" style="margin:0 0 8px">Show a code at the door, or give your name.</p>${view.tickets.map((ticket, index) => `<div style="margin-bottom:12px"><strong>${esc(ticket.guestName ?? `Guest ${index + 1}`)}</strong>${ticket.checkedIn ? ' <span class="bk-chip">Checked in</span>' : ""}<div class="bk-code">${esc(ticket.code)}</div></div>`).join("")}</div>` : ""}
+    ${extra.review}
+    ${over || cancelled ? renderMoreEvents(extra.storeSlug, "See next dates", extra.more) : ""}
+    ${view.tickets.length > 0 && !cancelled && !over ? `<div class="bk-box"><h2>Your tickets</h2><p class="bk-muted" style="margin:0 0 8px">Show a code at the door, or give your name.</p>${view.tickets.map((ticket, index) => `<div style="margin-bottom:12px"><strong>${esc(ticket.guestName ?? `Guest ${index + 1}`)}</strong>${ticket.checkedIn ? ' <span class="bk-chip">Checked in</span>' : ""}<div class="bk-code">${esc(ticket.code)}</div></div>`).join("")}</div>` : ""}
     ${view.refundPercentNow !== null && !cancelled ? `<div class="bk-box"><h2>Can't come?</h2><p class="bk-muted" style="margin:0 0 12px">${view.movedFrom ? "The date changed, so you can get all your money back." : esc(view.termsInWords)}</p><button class="bk-btn danger" type="button" id="cancel" data-percent="${view.refundPercentNow}">Cancel my seats${view.refundPercentNow > 0 ? ` (${view.refundPercentNow}% back)` : ""}</button></div>` : ""}
     ${view.canReport ? `<details class="bk-box"><summary style="cursor:pointer;font-weight:700">Report a problem</summary><form id="report-form" novalidate style="margin-top:12px"><label>What's wrong?<select name="about"><option value="NOT_AS_AGREED">It wasn't as described</option><option value="FOOD_SAFETY">Someone got ill or had a reaction</option><option value="PERSONAL_SAFETY">I felt unsafe</option></select></label><label>What happened<textarea name="description" maxlength="2000" required></textarea></label><button class="bk-btn danger" type="submit">Send to Eki</button></form></details>` : ""}
     <p class="bk-note" id="note" role="alert"></p><p class="bk-ok" id="ok" role="status"></p>
@@ -653,11 +683,20 @@ export async function getTicketCalendar(request: Request, response: Response): P
   const orderId = trackOrderId(request);
   const view = await experiencesService.ticketsFor(orderId);
   if (!view?.paid || view.sessionStatus === "CANCELLED") throw new AppError("Not found", 404);
-  const clean = (value: string) => value.replace(/[\\;,]/g, (match) => `\\${match}`).replace(/\r?\n/g, "\\n");
-  const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Eki//Tickets//EN", "BEGIN:VEVENT", `UID:${orderId}@eki`, `DTSTAMP:${icsStamp(new Date())}`,
-    `DTSTART:${icsStamp(view.start)}`, `DTEND:${icsStamp(view.end)}`, `SUMMARY:${clean(view.title)}`, `LOCATION:${clean(view.address ?? view.area)}`, "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+  sendCalendar(response, calendarFile({ uid: orderId, start: view.start, end: view.end, title: view.title, place: view.address ?? view.area }));
+}
+
+/** C08: the same for a chef or party booking. */
+export async function getBookingCalendar(request: Request, response: Response): Promise<void> {
+  const id = bookingId(request);
+  const event = await bookingsService.calendarEvent(id);
+  if (!event) throw new AppError("Not found", 404);
+  sendCalendar(response, calendarFile({ uid: id, ...event }));
+}
+
+function sendCalendar(response: Response, file: string): void {
   response.setHeader("Content-Type", "text/calendar; charset=utf-8");
   response.setHeader("Content-Disposition", 'attachment; filename="eki-event.ics"');
   response.setHeader("Cache-Control", "no-store");
-  response.status(200).send(ics);
+  response.status(200).send(file);
 }

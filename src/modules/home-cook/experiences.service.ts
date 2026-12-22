@@ -569,6 +569,7 @@ export const experiencesService = {
     const end = await sessionEnd(session);
     const now = new Date();
     return {
+      experienceId: session.productId, inviteOnly: session.inviteOnly,
       title: session.experience.product.title, date: dateToDay(session.date), dateWords: await longDay(session.vendorId, session.date), fromTime: session.fromTime, toTime: session.toTime,
       start, end, sessionStatus: session.status, cancelReason: session.cancelReason, movedFrom: session.movedFrom ? dateToDay(session.movedFrom) : null,
       address: paid && session.status === "OPEN" ? session.venue.address : null, area: session.venue.area, arrivalNote: session.experience.arrivalNote, accessNotes: session.venue.accessNotes,

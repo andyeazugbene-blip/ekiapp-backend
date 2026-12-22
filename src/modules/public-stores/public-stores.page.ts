@@ -4,7 +4,7 @@ import { APP_STORE_URL, PLAY_STORE_URL } from "./app-links";
 import { prisma } from "../../lib/prisma";
 import { bookingPath } from "../home-cook/bookings.service";
 import { experiencesService } from "../home-cook/experiences.service";
-import { homeCookPageData, renderServicesSection, renderTicketPage, type StoreServices } from "./booking-pages";
+import { homeCookPageData, moreEvents, renderServicesSection, renderTicketPage, type StoreServices } from "./booking-pages";
 import type { PublicMenu } from "../home-cook/meal-basket.service";
 import { renderMealBody } from "./meal-page";
 import { kitForDish, type DishKit } from "../home-cook/kits.service";
@@ -2519,8 +2519,12 @@ export async function getPrivateTrackPage(request: Request, response: Response):
     if (linked?.sessionId) {
       const tickets = await experiencesService.ticketsFor(orderId);
       if (tickets) {
-        const host = linked.vendorId ? await prisma.vendor.findUnique({ where: { id: linked.vendorId }, select: { storeName: true } }) : null;
-        response.status(200).send(renderTicketPage(tickets, String(request.params.token), host?.storeName ?? "", linked.orderNumber));
+        const host = linked.vendorId ? await prisma.vendor.findUnique({ where: { id: linked.vendorId }, select: { storeName: true, storeSlug: true } }) : null;
+        const finished = tickets.end <= new Date() || tickets.sessionStatus === "CANCELLED";
+        response.status(200).send(renderTicketPage(tickets, String(request.params.token), host?.storeName ?? "", linked.orderNumber, {
+          storeSlug: host?.storeSlug ?? "", review: tickets.paid ? await renderReviewSection(orderId, String(request.params.token)) : "",
+          more: finished && linked.vendorId ? await moreEvents(linked.vendorId, "") : [],
+        }));
         return;
       }
     }

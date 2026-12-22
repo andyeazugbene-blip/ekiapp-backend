@@ -42,7 +42,7 @@ import { postStallOrder } from "./stall-page";
 import { postTogetherOrder, postTogetherPrice } from "./together-page";
 import { postMealBoxQuote, postMealBoxStart, postMealPlanAction } from "./meal-box-pages";
 import { postPay } from "./pay-page";
-import { getTicketCalendar, postBookingAction, postBookingCode, postBookingRequest, postSessionCheckout, postTicketAction } from "./booking-pages";
+import { getBookingCalendar, getTicketCalendar, postBookingAction, postBookingCode, postBookingRequest, postSessionCheckout, postTicketAction } from "./booking-pages";
 
 /** Private links: whoever holds the signed token may act on that one order or payment. Mounted at /api/public. */
 export const privateLinksRouter = Router();
@@ -70,6 +70,7 @@ privateLinksRouter.post("/together/:id/order", paymentsRateLimiter, optionalAuth
 privateLinksRouter.post("/sessions/:id/checkout", paymentsRateLimiter, asyncHandler(postSessionCheckout));
 privateLinksRouter.post("/orders/:token/tickets/:action", paymentsRateLimiter, asyncHandler(postTicketAction));
 privateLinksRouter.get("/orders/:token/calendar.ics", asyncHandler(getTicketCalendar));
+privateLinksRouter.get("/bookings/:token/calendar.ics", asyncHandler(getBookingCalendar));
 
 /**
  * Public storefront router — no authentication required.
