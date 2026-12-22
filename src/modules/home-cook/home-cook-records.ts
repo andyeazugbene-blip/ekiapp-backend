@@ -42,6 +42,7 @@ export async function eraseKitchen(vendorId: string, tx: Prisma.TransactionClien
   await tx.kitchenSchedule.deleteMany({ where: { vendorId } });
   await tx.cookingDay.updateMany({ where: { vendorId, status: { in: ["DRAFT", "OPEN"] } }, data: { status: "CLOSED" } });
   await tx.mealBox.updateMany({ where: { vendorId }, data: { status: "ENDED" } });
+  await tx.stall.updateMany({ where: { vendorId, status: { in: ["DRAFT", "OPEN"] } }, data: { status: "CLOSED" } });
   await tx.recipe.deleteMany({ where: { vendorId } });
   await tx.shoppingList.deleteMany({ where: { vendorId } });
   await tx.kitchenStock.deleteMany({ where: { vendorId } });

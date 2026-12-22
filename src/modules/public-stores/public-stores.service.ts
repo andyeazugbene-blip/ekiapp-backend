@@ -18,6 +18,7 @@ import { vendorMilestoneNotificationsService } from "../vendors/vendor-milestone
 import { loadKitchen } from "../home-cook/home-cook-setup.service";
 import { openChangeFor, type OpenDateChange } from "../home-cook/kitchen-changes.service";
 import { buyerHandoverOf, type BuyerHandover } from "../home-cook/meal-handover";
+import { publicStalls, type PublicStall } from "../home-cook/stalls.service";
 import { assertCourierCountry, priceMealBasket, publicMenu, type MealLineInput, type PublicMenu } from "../home-cook/meal-basket.service";
 import { costMealGroups, createMealOrders, mealLineCharges, mealLineTitle } from "../home-cook/meal-orders";
 import { appWelcomeService } from "../growth/app-welcome.service";
@@ -991,6 +992,11 @@ export const publicStoresService = {
     const vendor = await findVendorBySlug(slug);
     const kitchen = await loadKitchen(vendor.id);
     return kitchen ? publicMenu(kitchen, new Date(), { early: () => earlyFor(vendor.id, who) }) : null;
+  },
+
+  /** Markets and pop-ups coming up. A cook can sell only there, so this doesn't need a menu. */
+  async getStalls(slug: string): Promise<PublicStall[]> {
+    return publicStalls((await findVendorBySlug(slug)).id);
   },
 
   /** Prices a basket for the screen. Checkout works everything out again. */

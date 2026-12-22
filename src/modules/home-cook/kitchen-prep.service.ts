@@ -66,16 +66,16 @@ export async function ordersFor(vendorId: string, date: string): Promise<{ sure:
     prisma.order.findMany({
       // A party balance is the same food as its deposit, and chef visits and events are not cooked here.
       where: { vendorId, fulfilOn: dayToDate(date), fulfilment: { in: ["COLLECTION", "LOCAL_DELIVERY", "COURIER"] }, OR: [{ bookingPart: null }, { bookingPart: { not: "BALANCE" } }], status: { in: [...AWAITING_HANDOVER, "DELIVERED", "COMPLETED"] } },
-      include: { buyer: { select: { name: true } }, checkout: { select: { gift: true } }, collectionPoint: { select: { name: true } }, groupOrder: { select: { organiserName: true, deliveryAddress: true } }, items: { include: { product: { select: { title: true } } } } }, orderBy: [{ fulfilFrom: "asc" }, { createdAt: "asc" }], take: 1000,
+      include: { buyer: { select: { name: true } }, checkout: { select: { gift: true } }, collectionPoint: { select: { name: true } }, stall: { select: { name: true } }, groupOrder: { select: { organiserName: true, deliveryAddress: true } }, items: { include: { product: { select: { title: true } } } } }, orderBy: [{ fulfilFrom: "asc" }, { createdAt: "asc" }], take: 1000,
     }),
     // A payment link that was paid shows as its Eki order, never twice.
-    prisma.kitchenManualOrder.findMany({ where: { vendorId, date: dayToDate(date), cancelledAt: null }, orderBy: [{ fromTime: "asc" }, { createdAt: "asc" }], take: 1000 }),
+    prisma.kitchenManualOrder.findMany({ where: { vendorId, date: dayToDate(date), stallId: null, cancelledAt: null }, orderBy: [{ fromTime: "asc" }, { createdAt: "asc" }], take: 1000 }),
   ]);
   const linked = new Set(orders.map((order) => order.id));
   const sure = orders.map((order): PrepOrder => ({
     id: order.id, kind: "EKI", number: order.orderNumber, buyer: firstName(order.checkout?.gift?.recipientName ?? order.buyer.name) || "Buyer", from: order.fulfilFrom ?? "", to: order.fulfilTo ?? "",
     fulfilment: order.fulfilment === "LOCAL_DELIVERY" || order.fulfilment === "COURIER" ? order.fulfilment : "COLLECTION", address: order.fulfilment !== "COLLECTION" ? (order.groupOrder ? order.groupOrder.deliveryAddress : order.deliveryAddress) : null,
-    place: [order.collectionPoint?.name, order.groupOrder ? `${order.groupOrder.organiserName}'s group order` : null].filter(Boolean).join(", ") || null,
+    place: [order.collectionPoint?.name, order.stall?.name, order.groupOrder ? `${order.groupOrder.organiserName}'s group order` : null].filter(Boolean).join(", ") || null,
     status: order.status === "DELIVERED" || order.status === "COMPLETED" ? "DONE" : order.status === "DISPATCHED" ? "READY" : "TO_DO", notes: order.checkout?.gift ? packingNote(order.checkout.gift) : null,
     lines: order.items.map((item) => lineFrom(item.productId, order.bookingId ? item.productTitle : item.product.title, item.quantity, item.portions, item.buyerNote, item.mealSnapshot)),
   }));

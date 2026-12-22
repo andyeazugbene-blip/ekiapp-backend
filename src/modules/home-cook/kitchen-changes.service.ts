@@ -21,9 +21,11 @@ export const CHANGE_REASONS = ["UNWELL", "EQUIPMENT", "INGREDIENTS", "EMERGENCY"
 
 /** Kept for the kitchen's record; a cook reaches it from the parcel, not from this list of reasons. */
 const PARCEL_REFUND = "PARCEL";
+/** A cook cancelled a market stall. */
+export const STALL_OFF = "STALL_OFF";
 
 const ORDER_SELECT = {
-  id: true, orderNumber: true, status: true, totalAmount: true, currency: true, fulfilment: true, fulfilOn: true, arriveOn: true, fulfilFrom: true, fulfilTo: true, checkoutId: true,
+  id: true, orderNumber: true, stallId: true, status: true, totalAmount: true, currency: true, fulfilment: true, fulfilOn: true, arriveOn: true, fulfilFrom: true, fulfilTo: true, checkoutId: true,
   buyer: { select: { name: true } },
   collectionPoint: { select: { name: true } },
   items: { select: { productTitle: true, quantity: true } },
@@ -31,16 +33,16 @@ const ORDER_SELECT = {
 } satisfies Prisma.OrderSelect;
 type AffectedOrder = Prisma.OrderGetPayload<{ select: typeof ORDER_SELECT }>;
 
-/** Every order still on for a date, or the ones named. */
+/** Every order still on for a date, or the ones named. A market stall is cancelled on its own screen. */
 async function affected(vendorId: string, date: string, orderIds: string[]) {
   const [orders, manual, finished] = await Promise.all([
     prisma.order.findMany({
       // Bookings and event tickets have their own cancel and refund rules.
-      where: { vendorId, fulfilment: { not: null }, bookingId: null, sessionId: null, status: { in: ["PENDING", ...AWAITING_HANDOVER] }, ...(orderIds.length > 0 ? { id: { in: orderIds } } : { fulfilOn: dayToDate(date) }) },
+      where: { vendorId, fulfilment: { not: null }, bookingId: null, sessionId: null, status: { in: ["PENDING", ...AWAITING_HANDOVER] }, ...(orderIds.length > 0 ? { id: { in: orderIds } } : { fulfilOn: dayToDate(date), stallId: null }) },
       select: ORDER_SELECT, orderBy: [{ fulfilFrom: "asc" }, { createdAt: "asc" }], take: 500,
     }),
-    orderIds.length > 0 ? [] : prisma.kitchenManualOrder.findMany({ where: { vendorId, date: dayToDate(date), doneAt: null, ...openManual(new Date()) }, orderBy: { fromTime: "asc" }, take: 500 }),
-    orderIds.length > 0 ? 0 : prisma.order.count({ where: { vendorId, fulfilOn: dayToDate(date), status: { in: ["DELIVERED", "COMPLETED"] } } }),
+    orderIds.length > 0 ? [] : prisma.kitchenManualOrder.findMany({ where: { vendorId, date: dayToDate(date), stallId: null, doneAt: null, ...openManual(new Date()) }, orderBy: { fromTime: "asc" }, take: 500 }),
+    orderIds.length > 0 ? 0 : prisma.order.count({ where: { vendorId, fulfilOn: dayToDate(date), stallId: null, status: { in: ["DELIVERED", "COMPLETED"] } } }),
   ]);
   return { orders, manual, finished };
 }
@@ -165,6 +167,7 @@ export const kitchenChangesService = {
     if ([...orders, ...manual].some((row) => !shown.has(row.id))) throw new AppError("A new order came in while you were deciding. Look at the list again.", 409, undefined, "ORDERS_CHANGED");
     if (orders.length + manual.length === 0 && orderIds.length > 0) throw new AppError("This order can't be changed any more.", 409, undefined, "ORDER_ENDED");
     if (kind === "MOVE" && orders.some((order) => order.kitchenChanges.length > 0)) throw new AppError("You already offered some of these buyers a new date. Wait for their answer.", 409, undefined, "ALREADY_ASKED");
+    if (kind === "MOVE" && orders.some((order) => order.stallId)) throw new AppError("An order for your stall can't move to another day. Refund it instead.", 409, undefined, "AT_A_STALL");
     const date = orderIds.length > 0 ? dateToDay(orders[0].fulfilOn!) : dayText(input.date, "Date");
     const reason = oneOf(input.reason, "reason", CHANGE_REASONS);
     const message = optionalText(input.message, "Message to buyers", 500);
@@ -235,7 +238,7 @@ export const kitchenChangesService = {
         title: "Your order was cancelled", status: "CANCELLED", dedupeKey: `kitchen-change-told:${row.id}`,
         body: row.change.reason === "NOT_ENOUGH_ORDERS"
           ? `Not enough orders came in for ${from}, so this cooking day won't go ahead. We're sending all your money back to the card you paid with. Banks usually take 5 to 10 days to show it.`
-          : row.change.reason === "NOT_ENOUGH_AT_POINT" || row.change.reason === PARCEL_REFUND
+          : row.change.reason === "NOT_ENOUGH_AT_POINT" || row.change.reason === STALL_OFF || row.change.reason === PARCEL_REFUND
           ? `${row.change.message ?? "Your order can't go ahead."} We're sending all your money back to the card you paid with. Banks usually take 5 to 10 days to show it.`
           : `The cook can't make your order for ${from}. We're sending all your money back to the card you paid with. Banks usually take 5 to 10 days to show it.${row.change.message ? `\n\nFrom the cook: ${row.change.message}` : ""}`,
       });

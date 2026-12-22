@@ -26,15 +26,15 @@ export const readLines = (value: Prisma.JsonValue): PricedMealLine[] => value as
 /**
  * What is already taken on each day, counted from the orders themselves. A
  * payment that fails or an order that is cancelled frees its place at once,
- * with no counter to put right.
+ * with no counter to put right. Food for a market stall has its own count.
  */
 export async function loadUse(client: Client, vendorId: string, from: string, to: string): Promise<Map<string, DayUse>> {
   const orders = await client.order.findMany({
-    where: { vendorId, fulfilOn: { gte: dayToDate(from), lte: dayToDate(to) }, status: { notIn: RELEASED } },
+    where: { vendorId, fulfilOn: { gte: dayToDate(from), lte: dayToDate(to) }, status: { notIn: RELEASED }, stallId: null },
     select: { fulfilOn: true, fulfilFrom: true, cookingDayId: true, collectionPointId: true, items: { select: { productId: true, portions: true } } },
   });
   const manual = await client.kitchenManualOrder.findMany({
-    where: { vendorId, date: { gte: dayToDate(from), lte: dayToDate(to) }, ...openManual(new Date()) },
+    where: { vendorId, date: { gte: dayToDate(from), lte: dayToDate(to) }, stallId: null, ...openManual(new Date()) },
     select: { date: true, fromTime: true, cookingDayId: true, lines: true },
   });
   const byDay = new Map<string, DayUse>();

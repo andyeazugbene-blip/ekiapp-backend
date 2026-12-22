@@ -1,5 +1,6 @@
 import { weekdayNames } from "../home-cook/kitchen-calendar";
 import type { PublicMenu } from "../home-cook/meal-basket.service";
+import type { PublicStall } from "../home-cook/stalls.service";
 import { APP_PASS_JS, esc } from "./page-widgets";
 import { scriptJson } from "./public-seo";
 import type { PublicStore } from "./public-stores.types";
@@ -194,9 +195,9 @@ export function areaFacts(area: NonNullable<PublicMenu["delivery"]>["areas"][num
   ].filter(Boolean).join(", ");
 }
 
-export function deadline(at: Date, menu: PublicMenu): string {
-  return new Intl.DateTimeFormat(menu.kitchen.dateLocale, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: menu.kitchen.timeZone }).format(at);
-}
+export const deadlineIn = (at: Date, locale: string, timeZone: string): string =>
+  new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone }).format(at);
+export const deadline = (at: Date, menu: PublicMenu): string => deadlineIn(at, menu.kitchen.dateLocale, menu.kitchen.timeZone);
 export const longDay = (date: string, locale: string): string => new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
 
 export const TERMS_LINKS = `<a href="/refund-policy" style="text-decoration:underline">Cancellations and refunds</a> · <a href="/terms" style="text-decoration:underline">Terms</a>`;
@@ -220,6 +221,10 @@ function renderEarlyAccess(store: PublicStore, menu: PublicMenu): string {
           .catch(function(){});
       })();</script>`;
 }
+
+/** Where this kitchen is selling next. Shown even when it takes no other orders. */
+export const renderStalls = (stalls: PublicStall[]): string =>
+  stalls.slice(0, 3).map((stall) => `<p class="menu-note"><strong>${esc(stall.phase === "OPEN" ? `At ${stall.name} now` : `At ${stall.name}, ${longDay(stall.date, stall.dateLocale)}`)}</strong><br />${esc([stall.area, `${stall.from} to ${stall.to}`].filter(Boolean).join(", "))}. <a href="/stall/${encodeURIComponent(stall.id)}" style="font-weight:700;text-decoration:underline">${stall.phase === "OPEN" ? "Order at the stall" : stall.phase === "PREORDER" ? "Pre-order and skip the queue" : "See what they're selling"}</a></p>`).join("");
 
 export function renderMenuSection(store: PublicStore, menu: PublicMenu): string {
   const { dateLocale, words, businessAddress, cuisines } = menu.kitchen;

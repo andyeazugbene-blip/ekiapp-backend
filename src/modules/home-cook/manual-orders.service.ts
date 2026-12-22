@@ -22,6 +22,16 @@ const PAYMENTS = ["PAID_OUTSIDE", "UNPAID", "LINK"] as const;
 export const manualPayUrl = (id: string): string => `${env.frontendUrl}/pay/${signId(LINK, id)}`;
 export const readManualPayToken = (token: string): string | null => readSignedId(LINK, token);
 
+export function readChosen(value: unknown) {
+  const chosen = asList(value, "Meals", 40).map((entry) => {
+    const line = asObject(entry, "Meal");
+    return { mealId: requiredText(line.mealId, "Meal", 60), sizeId: requiredText(line.sizeId, "Size", 40), optionIds: asList(line.optionIds, "Choices", 60).map((id) => requiredText(id, "Choice", 40)), quantity: wholeNumber(line.quantity, "Quantity", 1, 1000), note: optionalText(line.note, "Note", 300) };
+  });
+  if (chosen.length === 0) throw new AppError("Add at least one meal", 400);
+  return chosen;
+}
+export type ChosenLine = ReturnType<typeof readChosen>[number];
+
 /** Shares an agreed price over the lines, to the last penny. */
 export function shareAgreedPrice(lines: PricedMealLine[], agreedInCents: number): PricedMealLine[] {
   const listed = lines.reduce((sum, line) => sum + line.totalInCents, 0);
@@ -38,17 +48,18 @@ type Row = KitchenManualOrder;
 type State = "PAID_OUTSIDE" | "UNPAID" | "LINK_WAITING" | "LINK_EXPIRED" | "PAID_ON_EKI" | "DONE" | "CANCELLED";
 
 async function own(vendorId: string, id: string): Promise<Row> {
-  const row = await prisma.kitchenManualOrder.findFirst({ where: { id, vendorId } });
+  // Sales at a market stall belong to the stall's own screen.
+  const row = await prisma.kitchenManualOrder.findFirst({ where: { id, vendorId, stallId: null } });
   if (!row) throw new AppError("Order not found", 404);
   return row;
 }
 
-async function orderStatuses(rows: Row[]): Promise<Map<string, string>> {
+export async function orderStatuses(rows: Pick<Row, "orderId">[]): Promise<Map<string, string>> {
   const ids = rows.map((row) => row.orderId).filter((id): id is string => id !== null);
   return new Map((ids.length > 0 ? await prisma.order.findMany({ where: { id: { in: ids } }, select: { id: true, status: true } }) : []).map((order) => [order.id, order.status]));
 }
 
-function stateOf(row: Row, orderStatus: string | undefined, now = new Date()): State {
+export function stateOf(row: Row, orderStatus: string | undefined, now = new Date()): State {
   if (row.cancelledAt) return "CANCELLED";
   if (row.doneAt) return "DONE";
   if (row.payment !== "LINK") return row.payment;
@@ -102,12 +113,12 @@ export const manualOrdersService = {
   async list(userId: string) {
     const { vendor, profile } = await requireKitchen(userId);
     const today = localDay(new Date(), profile.timeZone);
-    const rows = await prisma.kitchenManualOrder.findMany({ where: { vendorId: vendor.id }, orderBy: [{ date: "desc" }, { fromTime: "asc" }], take: 200 });
+    const rows = await prisma.kitchenManualOrder.findMany({ where: { vendorId: vendor.id, stallId: null }, orderBy: [{ date: "desc" }, { fromTime: "asc" }], take: 200 });
     const statuses = await orderStatuses(rows);
     const items = rows.map((row) => view(row, stateOf(row, statuses.get(row.orderId ?? ""))));
     // Money taken outside Eki is shown for the cook's own records and is never part of a balance.
     const month = today.slice(0, 7);
-    const outside = await prisma.kitchenManualOrder.aggregate({ where: { vendorId: vendor.id, payment: "PAID_OUTSIDE", cancelledAt: null, date: { gte: dayToDate(`${month}-01`), lte: new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)) } }, _sum: { subtotalInCents: true, deliveryFeeInCents: true }, _count: true });
+    const outside = await prisma.kitchenManualOrder.aggregate({ where: { vendorId: vendor.id, stallId: null, payment: "PAID_OUTSIDE", cancelledAt: null, date: { gte: dayToDate(`${month}-01`), lte: new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)) } }, _sum: { subtotalInCents: true, deliveryFeeInCents: true }, _count: true });
     return { items, outsideThisMonth: { orders: outside._count, totalInCents: (outside._sum.subtotalInCents ?? 0) + (outside._sum.deliveryFeeInCents ?? 0), currency: vendor.currency } };
   },
 
@@ -129,11 +140,7 @@ export const manualOrdersService = {
     if (date < today) throw new AppError("Choose today or a later date", 400);
     const fulfilment = oneOf(input.fulfilment, "way to hand over", ["COLLECTION", "LOCAL_DELIVERY"] as const);
 
-    const chosen = asList(input.items, "Meals", 40).map((entry) => {
-      const line = asObject(entry, "Meal");
-      return { mealId: requiredText(line.mealId, "Meal", 60), sizeId: requiredText(line.sizeId, "Size", 40), optionIds: asList(line.optionIds, "Choices", 60).map((id) => requiredText(id, "Choice", 40)), quantity: wholeNumber(line.quantity, "Quantity", 1, 1000), note: optionalText(line.note, "Note", 300) };
-    });
-    if (chosen.length === 0) throw new AppError("Add at least one meal", 400);
+    const chosen = readChosen(input.items);
     const [meals, place, day] = await Promise.all([
       prisma.meal.findMany({ where: { vendorId: vendor.id, productId: { in: chosen.map((line) => line.mealId) } }, include: { product: { select: { title: true } } } }),
       marketFoodRulesService.resolve(profile.countryCode, profile.regionCode),
@@ -211,7 +218,7 @@ export const manualOrdersService = {
 
   /** What the buyer sees behind the payment link. */
   async forBuyer(id: string) {
-    const row = await prisma.kitchenManualOrder.findUnique({ where: { id }, include: { vendor: { select: { id: true, storeSlug: true, storeName: true, isSuspended: true } } } });
+    const row = await prisma.kitchenManualOrder.findUnique({ where: { id }, include: { stall: { select: { name: true } }, vendor: { select: { id: true, storeSlug: true, storeName: true, isSuspended: true } } } });
     if (!row || row.vendor.isSuspended) throw new AppError("This link doesn't work", 404);
     const status = (await orderStatuses([row])).get(row.orderId ?? "");
     return { row, vendor: row.vendor, lines: readLines(row.lines), state: stateOf(row, status), orderStatus: status };
@@ -227,7 +234,7 @@ export const manualOrdersService = {
     if (row.fulfilment === "LOCAL_DELIVERY" && !address) throw new AppError("Add your delivery address", 400);
     const group: MealGroup = {
       key: row.id, method: row.method, cookingDayId: row.cookingDayId, cookingDayName: null, date: dateToDay(row.date), from: row.fromTime, to: row.toTime,
-      fulfilment: row.fulfilment, lines, subtotalInCents: row.subtotalInCents, deliveryFeeInCents: row.deliveryFeeInCents,
+      stallId: row.stallId, fulfilment: row.fulfilment, lines, subtotalInCents: row.subtotalInCents, deliveryFeeInCents: row.deliveryFeeInCents,
     };
     const when = `${group.date}, ${group.from} to ${group.to}`;
     return startAgreedPayment({

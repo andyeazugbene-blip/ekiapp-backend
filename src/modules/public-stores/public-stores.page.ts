@@ -10,8 +10,9 @@ import { renderMealBody } from "./meal-page";
 import { kitForDish, type DishKit } from "../home-cook/kits.service";
 import { partLine } from "../products/kit-contents";
 import { renderFillThePot } from "./share-cards";
-import { MENU_STYLES, mealPath, renderMealBasketScript, renderMenuSection, renderSectionTabs, type MenuMeal } from "./menu-widgets";
+import { MENU_STYLES, mealPath, renderMealBasketScript, renderMenuSection, renderStalls, renderSectionTabs, type MenuMeal } from "./menu-widgets";
 import { readOrderTrackToken } from "./order-track-link";
+import type { PublicStall } from "../home-cook/stalls.service";
 import type { OpenDateChange } from "../home-cook/kitchen-changes.service";
 import { ORDER_ACTION_STYLES, renderOrderActions } from "./order-actions";
 import { APP_INVITE_STYLES, renderConfirmationInvite, renderTrackInvite } from "./app-invite";
@@ -809,7 +810,7 @@ function renderStoreHeader(store: PublicStore, features: WebStoreFeatures): stri
     </div>`;
 }
 
-function renderStorePage(store: PublicStore, products: PublicProduct[], features: WebStoreFeatures, menu: PublicMenu | null, services: StoreServices | null = null): string {
+function renderStorePage(store: PublicStore, products: PublicProduct[], features: WebStoreFeatures, menu: PublicMenu | null, services: StoreServices | null = null, stalls: PublicStall[] = []): string {
   const both = menu !== null && products.length > 0;
   const newest = (dates: Date[]) => Math.max(0, ...dates.map((date) => date.getTime()));
   const newestFirst = menu && newest(menu.meals.map((meal) => meal.createdAt)) >= newest(products.map((product) => product.createdAt)) ? "meals" : "foodstuffs";
@@ -835,7 +836,7 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
       </li>`;
   }).join("");
 
-  return `${baseStyles(`${store.storeName} | Eki`, store.description || store.storeName, storeHead(store, products) + WIDGET_STYLES + (menu ? MENU_STYLES : ""))}
+  return `${baseStyles(`${store.storeName} | Eki`, store.description || store.storeName, storeHead(store, products) + WIDGET_STYLES + (menu || stalls.length > 0 ? MENU_STYLES : ""))}
   <div class="shell">
     ${renderAppBar(store, features)}
     ${renderTopbar(`<a class="top-btn" id="top-cart-button" href="/store/${encodeURIComponent(store.storeSlug)}/cart">View Cart (0)</a>`)}
@@ -843,6 +844,7 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
     <div class="container">
       ${renderNewBuyerBanner(features)}
       ${both ? renderSectionTabs(store, newestFirst) : ""}
+      ${renderStalls(stalls)}
       ${menu ? renderMenuSection(store, menu) : ""}
       ${services ? renderServicesSection(store.storeSlug, store.storeName, services) : ""}
       ${(menu || services) && !both && products.length === 0 ? "" : `<section id="foodstuffs">
@@ -2311,16 +2313,17 @@ export async function getPublicStorePage(request: Request, response: Response): 
   }
 
   try {
-    const [store, productsResult, rates, menu] = await Promise.all([
+    const [store, productsResult, rates, menu, stalls] = await Promise.all([
       publicStoresService.getStoreBySlug(slug),
       publicStoresService.listStoreProducts(slug, { limit: PAGE_PRODUCTS_LIMIT }),
       getExchangeRates(),
       publicStoresService.getMenu(slug, { cookie: request.headers.cookie }),
+      publicStoresService.getStalls(slug),
     ]);
     const services = await homeCookPageData.services(store.vendorId);
     // Dates fill up quickly, so a page with a menu or bookings is kept for less time.
-    if (menu || services) response.setHeader("Cache-Control", inEarlyWindow(menu) ? "private, no-store" : MENU_CACHE);
-    const page = renderStorePage(store, productsResult.items, await loadWebStoreFeatures(store), menu, services);
+    if (menu || services || stalls.length > 0) response.setHeader("Cache-Control", inEarlyWindow(menu) ? "private, no-store" : MENU_CACHE);
+    const page = renderStorePage(store, productsResult.items, await loadWebStoreFeatures(store), menu, services, stalls);
     const storeCurrency = productsResult.items[0]?.currency ?? menu?.currency ?? "GBP";
     response.status(200).send(page.replace("</body>", renderRatesInit(rates, storeCurrency) + (await renderMadeWithEki(store)) + "</body>"));
   } catch (error) {

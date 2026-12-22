@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { Prisma } from "@prisma/client";
 
 import { logger } from "../../lib/logger";
+import { waitAfterLostRace } from "../../lib/lost-race";
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
 import { AppError } from "../../shared/errors/app-error";
@@ -62,7 +63,8 @@ export async function startAgreedPayment(input: AgreedPayment): Promise<Checkout
       if (!lostRace) throw error;
       const other = await resumeCheckoutAttempt(input.attemptKey, vendor.id, base, vendor.storeSlug);
       if (other) return other;
-      if (tries >= 3) throw new AppError("Lots of people are ordering right now. Please try again.", 409, undefined, "TRY_AGAIN");
+      if (tries >= 6) throw new AppError("Lots of people are ordering right now. Please try again.", 409, undefined, "TRY_AGAIN");
+      await waitAfterLostRace(tries);
     }
   }
 

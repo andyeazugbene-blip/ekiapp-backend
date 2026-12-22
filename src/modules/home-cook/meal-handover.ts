@@ -24,7 +24,7 @@ export interface Handover {
   /** Ready to show, such as "Thursday 24 December, 12:00 to 14:00". */
   when: string;
   address: string | null;
-  /** The collection point's name, or null when it is the kitchen or the buyer's own address. */
+  /** The collection point's or market stall's name, or null when it is the kitchen or the buyer's own address. */
   place: string | null;
   /** Such as "Ada's group order". */
   group: string | null;
@@ -53,7 +53,7 @@ export const handoverCode = (orderId: string): string => shortCode("handover", o
 /** Paid, still on, and the food hasn't changed hands. */
 export const AWAITING_HANDOVER: OrderStatus[] = ["PAID", "CONFIRMED", "PROCESSING", "DISPATCHED"];
 
-type HandoverOrder = Pick<Order, "id" | "vendorId" | "status" | "fulfilment" | "fulfilOn" | "fulfilFrom" | "fulfilTo" | "deliveryAddress" | "buyerArrivedAt" | "missedAt" | "earningsDueAt" | "collectionPointId" | "groupOrderId" | "arriveOn">;
+type HandoverOrder = Pick<Order, "id" | "vendorId" | "status" | "fulfilment" | "fulfilOn" | "fulfilFrom" | "fulfilTo" | "deliveryAddress" | "buyerArrivedAt" | "missedAt" | "earningsDueAt" | "collectionPointId" | "groupOrderId" | "arriveOn" | "stallId">;
 
 /** When and where a meal changes hands, or null for foodstuffs. The kitchen's address is given only for an order that is paid and still on. */
 export async function handoverOf(order: HandoverOrder): Promise<Handover | null> {
@@ -63,7 +63,7 @@ export async function handoverOf(order: HandoverOrder): Promise<Handover | null>
   const [profile, schedule, point, group, parcels, courier] = await Promise.all([
     prisma.homeCookProfile.findUnique({ where: { vendorId: order.vendorId }, select: { countryCode: true, regionCode: true } }),
     prisma.kitchenSchedule.findUnique({ where: { vendorId: order.vendorId }, select: { collectionAddress: true, collectionNote: true } }),
-    order.collectionPointId ? prisma.collectionPoint.findUnique({ where: { id: order.collectionPointId }, select: { name: true, address: true, note: true } }) : null,
+    order.collectionPointId ? prisma.collectionPoint.findUnique({ where: { id: order.collectionPointId }, select: { name: true, address: true, note: true } }) : order.stallId ? prisma.stall.findUnique({ where: { id: order.stallId }, select: { name: true, address: true, note: true } }) : null,
     order.groupOrderId ? prisma.groupOrder.findUnique({ where: { id: order.groupOrderId }, select: { organiserName: true, deliveryAddress: true } }) : null,
     byCourier ? prisma.mealParcel.findMany({ where: { orderId: order.id }, orderBy: { sentAt: "desc" } }) : [],
     byCourier ? prisma.kitchenCourier.findUnique({ where: { vendorId: order.vendorId }, select: { carrier: true } }) : null,

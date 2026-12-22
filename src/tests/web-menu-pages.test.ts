@@ -52,6 +52,7 @@ beforeEach(() => {
   vi.spyOn(publicStoresService, "getStoreBySlug").mockResolvedValue(store as never);
   vi.spyOn(publicStoresService, "listStoreProducts").mockResolvedValue({ items: [], nextCursor: null } as never);
   vi.spyOn(publicStoresService, "getMenu").mockResolvedValue(menu);
+  vi.spyOn(publicStoresService, "getStalls").mockResolvedValue([]);
   vi.spyOn(publicStoresService, "recordEvent").mockResolvedValue(undefined as never);
 });
 const page = async (path: string, status = 200) => (await request(app).get(path).expect(status)).text;
@@ -81,6 +82,15 @@ describe("a store with a kitchen", () => {
     const verified = await page("/store/ada");
     expect(verified).toContain("Verified Vendor");
     expect(verified).toContain("4.5 ★ (2 reviews)");
+  });
+
+  it("a cook with no menu still shows the next market stall, safely", async () => {
+    vi.spyOn(publicStoresService, "getMenu").mockResolvedValue(null);
+    vi.spyOn(publicStoresService, "getStalls").mockResolvedValue([{ id: "stall1", name: "<script>x</script> Market", area: "Peckham", date: "2026-07-11", from: "11:00", to: "16:00", phase: "PREORDER", dateLocale: "en-GB" }]);
+    const html = await page("/store/ada");
+    expect(html).toContain('href="/stall/stall1"');
+    expect(html).toContain("Pre-order and skip the queue");
+    expect(html).not.toContain("<script>x</script>");
   });
 
   it("a paused kitchen says so and offers no prices to order", async () => {

@@ -91,6 +91,8 @@ export interface MealGroup {
   deliveryFeeInCents: number;
   point?: { id: string; name: string } | null;
   groupOrder?: { id: string; organiserName: string } | null;
+  /** Sold at a market stall, from what the cook brings there. */
+  stallId?: string | null;
 }
 
 type PricedMeal = Pick<Meal, "productId" | "sizes" | "groups" | "allergens" | "mayContain" | "ingredients" | "prepacked" | "storage" | "useBy" | "version"> & Partial<Pick<Meal, "courierGrams">> & { product: { title: string } };

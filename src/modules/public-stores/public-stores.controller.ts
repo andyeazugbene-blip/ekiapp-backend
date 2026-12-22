@@ -271,7 +271,9 @@ export async function createPublicStoreCheckoutSession(request: Request, respons
 
 export async function getPublicMenu(request: Request, response: Response): Promise<void> {
   response.setHeader("Cache-Control", "private, no-store");
-  response.status(200).json({ menu: await publicStoresService.getMenu(parseSlug(request), { userId: request.user?.id, cookie: request.headers.cookie }) });
+  const slug = parseSlug(request);
+  const [menu, stalls] = await Promise.all([publicStoresService.getMenu(slug, { userId: request.user?.id, cookie: request.headers.cookie }), publicStoresService.getStalls(slug)]);
+  response.status(200).json({ menu, stalls });
 }
 
 /** Handbook AD09: swaps the Eki app's pass for an early access cookie on this store's pages. */

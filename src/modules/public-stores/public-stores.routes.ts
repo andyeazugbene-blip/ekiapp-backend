@@ -31,6 +31,7 @@ import {
 } from "./public-stores.controller";
 import { postGiftArrived } from "./gift-page";
 import { postCloseGroup, postStartGroup } from "./group-pages";
+import { postStallOrder } from "./stall-page";
 import { postMealBoxQuote, postMealBoxStart, postMealPlanAction } from "./meal-box-pages";
 import { postPay } from "./pay-page";
 import { getTicketCalendar, postBookingAction, postBookingCode, postBookingRequest, postSessionCheckout, postTicketAction } from "./booking-pages";
@@ -44,6 +45,7 @@ privateLinksRouter.post("/meal-boxes/:token/:action", paymentsRateLimiter, async
 privateLinksRouter.post("/orders/:token/review", paymentsRateLimiter, asyncHandler(postWebReview));
 privateLinksRouter.post("/pay/:token", paymentsRateLimiter, optionalAuthenticate, asyncHandler(postPay));
 privateLinksRouter.post("/bookings/:token/:action", paymentsRateLimiter, asyncHandler(postBookingAction));
+privateLinksRouter.post("/stalls/:id/order", paymentsRateLimiter, optionalAuthenticate, asyncHandler(postStallOrder));
 privateLinksRouter.post("/sessions/:id/checkout", paymentsRateLimiter, asyncHandler(postSessionCheckout));
 privateLinksRouter.post("/orders/:token/tickets/:action", paymentsRateLimiter, asyncHandler(postTicketAction));
 privateLinksRouter.get("/orders/:token/calendar.ics", asyncHandler(getTicketCalendar));

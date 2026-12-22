@@ -427,6 +427,7 @@ model Vendor {
   kitchenDateRules                KitchenDateRule[]
   cookingDays                     CookingDay[]
   collectionPoints                CollectionPoint[]
+  stalls                          Stall[]
   groupOrders                     GroupOrder[]
   kitchenManualOrders KitchenManualOrder[]
   mealBatches MealBatch[]
@@ -720,6 +721,9 @@ model Order {
   // Handed over somewhere other than the kitchen, or as part of a group. The place and address are read from there.
   collectionPointId     String?
   collectionPoint       CollectionPoint?     @relation(fields: [collectionPointId], references: [id], onDelete: SetNull)
+  // Bought at, or ahead for, a market stall. Its food is counted there, not in the kitchen's day.
+  stallId               String?
+  stall                 Stall?               @relation(fields: [stallId], references: [id], onDelete: SetNull)
   groupOrderId          String?
   groupOrder            GroupOrder?          @relation(fields: [groupOrderId], references: [id], onDelete: SetNull)
   packedAt              DateTime?
@@ -763,6 +767,7 @@ model Order {
   @@index([commissionTierId])
   @@index([vendorId, fulfilOn])
   @@index([collectionPointId])
+  @@index([stallId])
   @@index([groupOrderId])
   @@index([createdAt])
   @@index([bookingId])
@@ -5265,6 +5270,7 @@ model Meal {
   product            Product          @relation(fields: [productId], references: [id], onDelete: Cascade)
   vendor             Vendor           @relation(fields: [vendorId], references: [id], onDelete: Cascade)
   cookingDays        CookingDayMeal[]
+  stalls             StallMeal[]
   recipe             Recipe?
   kit                Kit?
 
@@ -5509,13 +5515,64 @@ model KitchenManualOrder {
   // The Eki order, once the buyer opens the payment link.
   orderId            String?         @unique
   linkExpiresAt      DateTime?
+  // A sale at a stall. The key comes from the phone, so a sale sent twice after a lost connection is saved once.
+  stallId            String?
+  clientKey          String?
+  soldAt             DateTime?
   doneAt             DateTime?
   cancelledAt        DateTime?
   createdAt          DateTime        @default(now())
   updatedAt          DateTime        @updatedAt
   vendor             Vendor          @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  stall              Stall?          @relation(fields: [stallId], references: [id], onDelete: SetNull)
+
+  @@unique([vendorId, clientKey])
+  @@index([vendorId, date])
+  @@index([stallId])
+}
+
+/// A market, festival or pop-up where the cook sells. One count of the food
+/// covers pre-orders, orders at the stall and sales taken outside Eki.
+model Stall {
+  id           String               @id @default(cuid())
+  vendorId     String
+  name         String
+  area         String?
+  address      String
+  note         String?
+  date         DateTime             @db.Date
+  fromTime     String
+  toTime       String
+  // Null when the stall takes no pre-orders.
+  preorderBy   DateTime?
+  // Collection times for pre-orders: [{ from, to, maxOrders }]. Empty means any time the stall is open.
+  slots        Json                 @default("[]")
+  status       CookingDayStatus     @default(DRAFT)
+  permissionAt DateTime
+  publishedAt  DateTime?
+  closedAt     DateTime?
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+  vendor       Vendor               @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  meals        StallMeal[]
+  orders       Order[]
+  manualOrders KitchenManualOrder[]
 
   @@index([vendorId, date])
+}
+
+model StallMeal {
+  stallId   String
+  productId String
+  // How many the cook is bringing.
+  stock     Int
+  // Prices for this event, by size id. A size left out keeps its menu price.
+  prices    Json   @default("{}")
+  stall     Stall  @relation(fields: [stallId], references: [id], onDelete: Cascade)
+  meal      Meal   @relation(fields: [productId], references: [productId], onDelete: Cascade)
+
+  @@id([stallId, productId])
+  @@index([productId])
 }
 
 /// What the cook wrote down about one meal cooked for one day. Labels and any

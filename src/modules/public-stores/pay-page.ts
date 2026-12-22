@@ -42,7 +42,7 @@ const manualOrder: PayKind = {
     return {
       storeName: vendor.storeName, title: "Your order", currency: row.currency,
       when: `${longDay(dateToDay(row.date))}, ${row.fromTime} to ${row.toTime}`,
-      handover: row.fulfilment === "COLLECTION" ? "You collect. We show you the address once you've paid." : row.deliveryAddress ? `Delivered to ${row.deliveryAddress}` : "Delivered to you",
+      handover: row.stall ? `Collect at ${row.stall.name}. Show the code you get after you pay.` : row.fulfilment === "COLLECTION" ? "You collect. We show you the address once you've paid." : row.deliveryAddress ? `Delivered to ${row.deliveryAddress}` : "Delivered to you",
       lines: lines.map((line) => ({ name: mealLineTitle(line), quantity: line.quantity, totalInCents: line.totalInCents, note: line.note })),
       extras: row.deliveryFeeInCents > 0 ? [{ name: "Delivery", totalInCents: row.deliveryFeeInCents }] : [],
       totalInCents: row.subtotalInCents + row.deliveryFeeInCents,

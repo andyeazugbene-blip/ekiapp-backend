@@ -27,6 +27,7 @@ import { kitchenPrepService } from "./kitchen-prep.service";
 import { kitchenScheduleService } from "./kitchen-schedule.service";
 import { kitsService } from "./kits.service";
 import { mealBoxesService } from "./meal-boxes.service";
+import { stallsService } from "./stalls.service";
 import { mealPlansService } from "./meal-plans.service";
 import { manualOrdersService } from "./manual-orders.service";
 import { marketFoodRulesService } from "./market-food-rules.service";
@@ -388,6 +389,38 @@ homeCookRouter.post("/me/meal-boxes/:id/status", asyncHandler(async (request, re
 }));
 homeCookRouter.put("/me/meal-boxes/:id/week", asyncHandler(async (request, response) => {
   response.json(await mealBoxesService.setWeek(userId(request), id(request), body(request)));
+}));
+
+homeCookRouter.get("/me/stalls", asyncHandler(async (request, response) => {
+  response.json(await stallsService.list(userId(request)));
+}));
+homeCookRouter.post("/me/stalls", asyncHandler(async (request, response) => {
+  response.status(201).json(await stallsService.save(userId(request), null, body(request)));
+}));
+homeCookRouter.get("/me/stalls/:id", asyncHandler(async (request, response) => {
+  response.json(await stallsService.get(userId(request), id(request)));
+}));
+homeCookRouter.put("/me/stalls/:id", asyncHandler(async (request, response) => {
+  response.json(await stallsService.save(userId(request), id(request), body(request)));
+}));
+homeCookRouter.delete("/me/stalls/:id", asyncHandler(async (request, response) => {
+  await stallsService.remove(userId(request), id(request));
+  response.status(204).end();
+}));
+homeCookRouter.post("/me/stalls/:id/status", asyncHandler(async (request, response) => {
+  response.json(await stallsService.setStatus(userId(request), id(request), body(request).status));
+}));
+homeCookRouter.post("/me/stalls/:id/cancel", asyncHandler(async (request, response) => {
+  response.json(await stallsService.cancel(userId(request), id(request), body(request)));
+}));
+homeCookRouter.post("/me/stalls/:id/sales", asyncHandler(async (request, response) => {
+  response.status(201).json(await stallsService.addSale(userId(request), id(request), body(request)));
+}));
+homeCookRouter.get("/me/stalls/:id/sales/:saleId", asyncHandler(async (request, response) => {
+  response.json(await stallsService.getSale(userId(request), id(request), String(request.params.saleId)));
+}));
+homeCookRouter.post("/me/stalls/:id/sales/:saleId/remove", asyncHandler(async (request, response) => {
+  response.json(await stallsService.removeSale(userId(request), id(request), String(request.params.saleId)));
 }));
 
 homeCookRouter.get("/me/chef", asyncHandler(async (request, response) => {
