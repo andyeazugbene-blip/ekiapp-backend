@@ -2,6 +2,8 @@ import { logger } from "../../lib/logger";
 import { prisma } from "../../lib/prisma";
 import { tellBuyer, tellCook } from "./buyer-messages";
 import { decideCollectionPoints } from "./collection-points.service";
+import { endTogetherOn } from "./cook-together-notices";
+import { dateToDay } from "./kitchen-calendar";
 import { kitchenChangesService } from "./kitchen-changes.service";
 import { RELEASED } from "./kitchen-use";
 import { AWAITING_HANDOVER } from "./meal-handover";
@@ -51,6 +53,7 @@ export async function decideCookingDays(where: { vendorId?: string } = {}, now =
         if (orders.length > 0) await tx.kitchenChangeOrder.createMany({ data: orders.map((order) => ({ changeId: saved.id, orderId: order.id, outcome: "REFUNDING" as const })) });
         return saved;
       });
+      await endTogetherOn(day.vendorId, dateToDay(day.date));
       await kitchenChangesService.runRefunds(change.id, day.vendor.userId);
       await tellCook(day.vendorId, { title: "Your cooking day didn't reach its minimum", body: `${portions} of ${day.minPortions} portions were paid by the deadline. Every buyer is getting all their money back. You don't need to do anything.`, dedupeKey: `cooking-day-off:${day.id}` });
     } catch (error) {

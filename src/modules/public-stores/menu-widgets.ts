@@ -1,5 +1,6 @@
 import { weekdayNames } from "../home-cook/kitchen-calendar";
 import type { PublicMenu } from "../home-cook/meal-basket.service";
+import type { PublicTogether } from "../home-cook/cook-together.service";
 import type { PublicStall } from "../home-cook/stalls.service";
 import { APP_PASS_JS, esc } from "./page-widgets";
 import { scriptJson } from "./public-seo";
@@ -221,6 +222,10 @@ function renderEarlyAccess(store: PublicStore, menu: PublicMenu): string {
           .catch(function(){});
       })();</script>`;
 }
+
+/** Days this kitchen shares with another one. */
+export const renderTogether = (days: PublicTogether[]): string =>
+  days.slice(0, 3).map((day) => `<p class="menu-note"><strong>${esc(`Cooking with ${day.with}, ${longDay(day.date, day.dateLocale)}`)}</strong><br />Two menus, one payment. <a href="/together/${encodeURIComponent(day.id)}" style="font-weight:700;text-decoration:underline">See both menus</a></p>`).join("");
 
 /** Where this kitchen is selling next. Shown even when it takes no other orders. */
 export const renderStalls = (stalls: PublicStall[]): string =>

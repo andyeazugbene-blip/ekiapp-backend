@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { logger } from "../../lib/logger";
 import { prisma } from "../../lib/prisma";
 import { deleteStoredObject } from "../../lib/storage";
+import { TOGETHER_ACTIVE } from "./cook-together-notices";
 
 type Client = Prisma.TransactionClient | typeof prisma;
 
@@ -43,6 +44,7 @@ export async function eraseKitchen(vendorId: string, tx: Prisma.TransactionClien
   await tx.cookingDay.updateMany({ where: { vendorId, status: { in: ["DRAFT", "OPEN"] } }, data: { status: "CLOSED" } });
   await tx.mealBox.updateMany({ where: { vendorId }, data: { status: "ENDED" } });
   await tx.stall.updateMany({ where: { vendorId, status: { in: ["DRAFT", "OPEN"] } }, data: { status: "CLOSED" } });
+  await tx.cookTogether.updateMany({ where: { status: { in: [...TOGETHER_ACTIVE] }, OR: [{ hostId: vendorId }, { guestId: vendorId }] }, data: { status: "ENDED", endedAt: new Date(), endedById: vendorId } });
   await tx.recipe.deleteMany({ where: { vendorId } });
   await tx.shoppingList.deleteMany({ where: { vendorId } });
   await tx.kitchenStock.deleteMany({ where: { vendorId } });

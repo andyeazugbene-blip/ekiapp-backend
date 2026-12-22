@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
+import { TOGETHER_ACTIVE } from "./cook-together-notices";
 import { decideCookingDays } from "./cooking-day-minimum";
 import { localDay } from "./home-cook-eligibility";
 import { membershipTrialService } from "../subscriptions/membership-trial.service";
@@ -20,6 +21,12 @@ async function own(vendorId: string, id: string): Promise<CookingDayRow> {
   const row = await prisma.cookingDay.findFirst({ where: { id, vendorId }, include: INCLUDE });
   if (!row) throw new AppError("Cooking day not found", 404);
   return row;
+}
+
+/** Another kitchen agreed to this date, so it can't move or go away without telling them. */
+async function assertNotShared(id: string): Promise<void> {
+  const shared = await prisma.cookTogether.count({ where: { status: { in: [...TOGETHER_ACTIVE] }, OR: [{ hostDayId: id }, { guestDayId: id }] } });
+  if (shared > 0) throw new AppError("You're cooking this day together with another kitchen. Stop cooking together first.", 409, undefined, "DAY_SHARED");
 }
 
 /** An open day stops by itself when its deadline passes; nobody has to press anything. */
@@ -105,6 +112,7 @@ export const cookingDaysService = {
     const wrong = known.find((meal) => !meal.soldBy.includes("COOKING_DAY"));
     if (wrong) throw new AppError(`Turn on cooking days for "${wrong.product.title}" first`, 409);
 
+    if (existing && dateToDay(existing.date) !== date) await assertNotShared(existing.id);
     const maxPortions = optionalWholeNumber(input.maxPortions, "Most portions", 1, 100_000);
     // P05: cook only if enough people order. Fixed once ordering has closed.
     const minPortions = optionalWholeNumber(input.minPortions, "Fewest portions to cook", 1, 100_000);
@@ -195,6 +203,7 @@ export const cookingDaysService = {
     const { vendor } = await requireKitchen(userId);
     const day = await own(vendor.id, id);
     if (day.status !== "DRAFT" || (await prisma.order.count({ where: { cookingDayId: id } })) > 0) throw new AppError("Only a draft with no orders can be deleted", 409);
+    await assertNotShared(id);
     await prisma.cookingDay.delete({ where: { id } });
   },
 };

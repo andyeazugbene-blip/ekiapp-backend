@@ -19,6 +19,7 @@ import { loadKitchen } from "../home-cook/home-cook-setup.service";
 import { openChangeFor, type OpenDateChange } from "../home-cook/kitchen-changes.service";
 import { buyerHandoverOf, type BuyerHandover } from "../home-cook/meal-handover";
 import { publicStalls, type PublicStall } from "../home-cook/stalls.service";
+import { publicTogether, type PublicTogether } from "../home-cook/cook-together.service";
 import { assertCourierCountry, priceMealBasket, publicMenu, type MealLineInput, type PublicMenu } from "../home-cook/meal-basket.service";
 import { costMealGroups, createMealOrders, mealLineCharges, mealLineTitle } from "../home-cook/meal-orders";
 import { appWelcomeService } from "../growth/app-welcome.service";
@@ -683,6 +684,9 @@ async function findTrackedOrderByNumber(vendor: VendorStoreRecord, orderNumber: 
   return mapTrackedOrder(order, vendor, await buyerHandoverOf(order));
 }
 
+/** An order on the "thank you" page. */
+export type PlacedOrder = PublicStoreTrackedOrder & { trackPath: string; madeBy: string | null };
+
 /** Who is looking at a menu: a signed-in app account, or the early access cookie the store page set. */
 export interface MenuWho { userId?: string | null; cookie?: string }
 
@@ -749,7 +753,7 @@ async function closeCheckoutAttempt(attemptKey: string, vendorId: string): Promi
  * the key is new. Two orders can't come from one attempt: the key is unique
  * in the database, and this is what every repeat gets instead.
  */
-export async function resumeCheckoutAttempt(attemptKey: string, vendorId: string, publicBaseUrl: string, storeSlug: string): Promise<CheckoutSessionResult | null> {
+export async function resumeCheckoutAttempt(attemptKey: string, vendorId: string | string[], publicBaseUrl: string, storeSlug: string): Promise<CheckoutSessionResult | null> {
   const read = () => prisma.checkout.findUnique({
     where: { attemptKey },
     select: { id: true, stripeSessionId: true, createdAt: true, orders: { select: { orderNumber: true, vendorId: true, status: true } } },
@@ -757,7 +761,8 @@ export async function resumeCheckoutAttempt(attemptKey: string, vendorId: string
 
   let checkout = await read();
   if (!checkout) return null;
-  if (checkout.orders[0]?.vendorId !== vendorId) throw attemptClosed();
+  const sellers = [vendorId].flat();
+  if (!checkout.orders[0]?.vendorId || !sellers.includes(checkout.orders[0].vendorId)) throw attemptClosed();
 
   const deadline = Date.now() + ATTEMPT_WAIT_MS;
   while (!checkout.stripeSessionId && checkout.orders[0]?.status === "PENDING" && Date.now() < deadline) {
@@ -997,6 +1002,11 @@ export const publicStoresService = {
   /** Markets and pop-ups coming up. A cook can sell only there, so this doesn't need a menu. */
   async getStalls(slug: string): Promise<PublicStall[]> {
     return publicStalls((await findVendorBySlug(slug)).id);
+  },
+
+  /** Days this kitchen cooks with another one. */
+  async getTogether(slug: string): Promise<PublicTogether[]> {
+    return publicTogether((await findVendorBySlug(slug)).id);
   },
 
   /** Prices a basket for the screen. Checkout works everything out again. */
@@ -1565,18 +1575,28 @@ export const publicStoresService = {
   },
 
   /** Every order paid for on one payment page. A basket with two cooking days makes two orders. */
-  async getStoreOrdersByCheckoutSession(slug: string, sessionId: string): Promise<{ paid: boolean; orders: (PublicStoreTrackedOrder & { trackPath: string })[] }> {
+  async getStoreOrdersByCheckoutSession(slug: string, sessionId: string): Promise<{ paid: boolean; orders: PlacedOrder[]; returnPath: string | null }> {
     const vendor = await findVendorBySlug(slug);
     const session = await stripe.checkout.sessions.retrieve(sessionId);
     const orderNumber = session.metadata?.orderNumber;
     if (!orderNumber) {
       throw new AppError("Order not found", 404);
     }
-    const first = await findTrackedOrderByNumber(vendor, orderNumber);
-    const row = await prisma.order.findUnique({ where: { id: first.id }, select: { checkoutId: true } });
-    const rest = row?.checkoutId ? await prisma.order.findMany({ where: { checkoutId: row.checkoutId, vendorId: vendor.id, id: { not: first.id } }, select: { orderNumber: true }, orderBy: [{ fulfilOn: "asc" }, { fulfilFrom: "asc" }] }) : [];
-    const orders = [first, ...await Promise.all(rest.map((order) => findTrackedOrderByNumber(vendor, order.orderNumber)))];
-    return { paid: session.payment_status === "paid", orders: orders.map((order) => ({ ...order, trackPath: orderTrackPath(order.id) })) };
+    const row = await prisma.order.findUnique({ where: { orderNumber }, select: { checkoutId: true, vendorId: true, checkout: { select: { metadata: true } } } });
+    if (!row) throw new AppError("Order not found", 404);
+    const all = row.checkoutId ? await prisma.order.findMany({ where: { checkoutId: row.checkoutId }, select: { orderNumber: true, vendorId: true, togetherId: true }, orderBy: [{ fulfilOn: "asc" }, { fulfilFrom: "asc" }] }) : [];
+    // Two kitchens cooking together share one payment, so the page shows both orders. Any other page shows this store's only.
+    const shared = all.some((order) => order.togetherId !== null) && all.some((order) => order.vendorId === vendor.id);
+    if (!shared && row.vendorId !== vendor.id) throw new AppError("Order not found", 404);
+    const shown = [{ orderNumber, vendorId: row.vendorId }, ...all.filter((order) => order.orderNumber !== orderNumber && (shared || order.vendorId === vendor.id))];
+    const makers = shared ? await prisma.vendor.findMany({ where: { id: { in: shown.flatMap((order) => order.vendorId ?? []) } } }) : [];
+    const orders = await Promise.all(shown.map(async (order) => {
+      const maker = makers.find((entry) => entry.id === order.vendorId);
+      const tracked = await findTrackedOrderByNumber(maker ?? vendor, order.orderNumber);
+      return { ...tracked, trackPath: orderTrackPath(tracked.id), madeBy: maker?.storeName ?? null };
+    }));
+    const meta = row.checkout?.metadata as { returnPath?: unknown } | null | undefined;
+    return { paid: session.payment_status === "paid", orders, returnPath: typeof meta?.returnPath === "string" && /^\/[a-z]/.test(meta.returnPath) ? meta.returnPath : null };
   },
 
   async recordEvent(slug: string, input: TrackPublicStoreEventInput, viewerId?: string): Promise<PublicStoreAnalyticsSummary> {

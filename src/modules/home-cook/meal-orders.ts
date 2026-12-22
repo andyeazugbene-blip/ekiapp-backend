@@ -93,6 +93,7 @@ export async function createMealOrders(
         collectionPointId: group.point?.id ?? null,
         groupOrderId: group.groupOrder?.id ?? null,
         stallId: group.stallId ?? null,
+        togetherId: group.togetherId ?? null,
         items: {
           create: group.lines.map((line) => ({
             productId: line.productId,

@@ -52,6 +52,7 @@ beforeEach(() => {
   vi.spyOn(publicStoresService, "getStoreProductById").mockResolvedValue(product);
   vi.spyOn(publicStoresService, "getMenu").mockResolvedValue(null);
   vi.spyOn(publicStoresService, "getStalls").mockResolvedValue([]);
+  vi.spyOn(publicStoresService, "getTogether").mockResolvedValue([]);
   vi.spyOn(publicStoresService, "recordEvent").mockResolvedValue(undefined as never);
 });
 

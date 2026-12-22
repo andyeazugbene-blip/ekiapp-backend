@@ -10,8 +10,9 @@ import { renderMealBody } from "./meal-page";
 import { kitForDish, type DishKit } from "../home-cook/kits.service";
 import { partLine } from "../products/kit-contents";
 import { renderFillThePot } from "./share-cards";
-import { MENU_STYLES, mealPath, renderMealBasketScript, renderMenuSection, renderStalls, renderSectionTabs, type MenuMeal } from "./menu-widgets";
+import { MENU_STYLES, mealPath, renderMealBasketScript, renderMenuSection, renderStalls, renderTogether, renderSectionTabs, type MenuMeal } from "./menu-widgets";
 import { readOrderTrackToken } from "./order-track-link";
+import type { PublicTogether } from "../home-cook/cook-together.service";
 import type { PublicStall } from "../home-cook/stalls.service";
 import type { OpenDateChange } from "../home-cook/kitchen-changes.service";
 import { ORDER_ACTION_STYLES, renderOrderActions } from "./order-actions";
@@ -21,7 +22,7 @@ import { mealLock, type MealLock } from "./group-pages";
 import { renderReviewSection } from "./review-widget";
 import { APP_PASS_JS, loadWebStoreFeatures, renderMadeWithEki, renderAppBar, renderFollow, renderNewBuyerBanner, renderNewBuyerCard, renderSellerPermission, WIDGET_STYLES, type WebStoreFeatures } from "./page-widgets";
 import { NO_INDEX, productHead, publicOrigin, scriptJson, storeHead } from "./public-seo";
-import { publicStoresService } from "./public-stores.service";
+import { publicStoresService, type PlacedOrder } from "./public-stores.service";
 import type { PublicProduct, PublicStore, PublicStoreTrackedOrder } from "./public-stores.types";
 import { getExchangeRates } from "../../shared/exchange-rates";
 
@@ -810,7 +811,7 @@ function renderStoreHeader(store: PublicStore, features: WebStoreFeatures): stri
     </div>`;
 }
 
-function renderStorePage(store: PublicStore, products: PublicProduct[], features: WebStoreFeatures, menu: PublicMenu | null, services: StoreServices | null = null, stalls: PublicStall[] = []): string {
+function renderStorePage(store: PublicStore, products: PublicProduct[], features: WebStoreFeatures, menu: PublicMenu | null, services: StoreServices | null = null, stalls: PublicStall[] = [], together: PublicTogether[] = []): string {
   const both = menu !== null && products.length > 0;
   const newest = (dates: Date[]) => Math.max(0, ...dates.map((date) => date.getTime()));
   const newestFirst = menu && newest(menu.meals.map((meal) => meal.createdAt)) >= newest(products.map((product) => product.createdAt)) ? "meals" : "foodstuffs";
@@ -836,7 +837,7 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
       </li>`;
   }).join("");
 
-  return `${baseStyles(`${store.storeName} | Eki`, store.description || store.storeName, storeHead(store, products) + WIDGET_STYLES + (menu || stalls.length > 0 ? MENU_STYLES : ""))}
+  return `${baseStyles(`${store.storeName} | Eki`, store.description || store.storeName, storeHead(store, products) + WIDGET_STYLES + (menu || stalls.length + together.length > 0 ? MENU_STYLES : ""))}
   <div class="shell">
     ${renderAppBar(store, features)}
     ${renderTopbar(`<a class="top-btn" id="top-cart-button" href="/store/${encodeURIComponent(store.storeSlug)}/cart">View Cart (0)</a>`)}
@@ -844,6 +845,7 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
     <div class="container">
       ${renderNewBuyerBanner(features)}
       ${both ? renderSectionTabs(store, newestFirst) : ""}
+      ${renderTogether(together)}
       ${renderStalls(stalls)}
       ${menu ? renderMenuSection(store, menu) : ""}
       ${services ? renderServicesSection(store.storeSlug, store.storeName, services) : ""}
@@ -2074,8 +2076,9 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
 }
 
 /** What happens next for each order. A basket for two cooking days makes two orders. */
-function renderPlacedOrder(order: PublicStoreTrackedOrder & { trackPath: string }): string {
+function renderPlacedOrder(order: PlacedOrder): string {
   return `<div class="placed">
+      ${order.madeBy ? `<p class="confirm-sub" style="font-weight:700">Made by ${escape(order.madeBy)}</p>` : ""}
       <span class="order-chip">${escape(order.orderNumber)}</span>
       ${renderHandover(order)}
       <a class="find-link" style="display:flex;align-items:center;justify-content:center;max-width:340px;min-height:48px;margin:18px auto 0" href="${escape(order.trackPath)}">Track my order</a>
@@ -2094,14 +2097,14 @@ function renderHandover(order: PublicStoreTrackedOrder): string {
       </div>`;
 }
 
-function renderConfirmationPage(store: PublicStore, orders: (PublicStoreTrackedOrder & { trackPath: string })[], features: WebStoreFeatures): string {
+function renderConfirmationPage(store: PublicStore, orders: PlacedOrder[], features: WebStoreFeatures): string {
   return `${baseStyles(`Order confirmed | ${store.storeName}`, `Order ${orders[0].orderNumber} confirmed.`, NO_INDEX + WIDGET_STYLES + `<style>${APP_INVITE_STYLES}</style>`)}
   <div class="shell">
     ${renderTopbar(`<span class="top-btn" style="min-width:120px">Order confirmed</span>`)}
     <div class="confirm-shell">
       <div class="confirm-badge">✓</div>
       <h1>${orders.length > 1 ? "Orders confirmed" : "Order confirmed"}</h1>
-      <p class="confirm-sub">${escape(store.storeName)} received your ${orders.length > 1 ? `${orders.length} orders, one for each time you get food` : "order"}. We'll email your receipt.</p>
+      <p class="confirm-sub">${orders.length > 1 && orders[0].madeBy ? "You paid once. Each kitchen has its own part of your order" : `${escape(store.storeName)} received your ${orders.length > 1 ? `${orders.length} orders, one for each time you get food` : "order"}`}. We'll email your receipt.</p>
       ${orders.map(renderPlacedOrder).join(`<hr style="max-width:340px;margin:28px auto;border:0;border-top:1px solid #dbe7dd" />`)}
       <!--eki-app-invite-->
       ${renderFollow(store, features)}
@@ -2119,14 +2122,14 @@ function renderConfirmationPage(store: PublicStore, orders: (PublicStoreTrackedO
 </html>`;
 }
 
-function renderUnpaidPage(store: PublicStore): string {
+function renderUnpaidPage(store: PublicStore, returnPath: string | null): string {
   return `${baseStyles(`Payment not finished | ${store.storeName}`, "Payment not finished", NO_INDEX)}
   <div class="shell">
     ${renderTopbar(`<span class="top-btn" style="min-width:120px">Payment</span>`)}
     <div class="confirm-shell">
       <h1>Your payment isn't finished</h1>
       <p class="confirm-sub">Your bank may still be checking it. If it goes through we'll email your receipt, so please don't pay twice.</p>
-      <a class="ghost-link" href="/store/${encodeURIComponent(store.storeSlug)}/checkout">Back to checkout →</a>
+      <a class="ghost-link" href="${escape(returnPath ?? `/store/${encodeURIComponent(store.storeSlug)}/checkout`)}">Back to checkout →</a>
     </div>
   </div>
 </body>
@@ -2313,17 +2316,18 @@ export async function getPublicStorePage(request: Request, response: Response): 
   }
 
   try {
-    const [store, productsResult, rates, menu, stalls] = await Promise.all([
+    const [store, productsResult, rates, menu, stalls, together] = await Promise.all([
       publicStoresService.getStoreBySlug(slug),
       publicStoresService.listStoreProducts(slug, { limit: PAGE_PRODUCTS_LIMIT }),
       getExchangeRates(),
       publicStoresService.getMenu(slug, { cookie: request.headers.cookie }),
       publicStoresService.getStalls(slug),
+      publicStoresService.getTogether(slug),
     ]);
     const services = await homeCookPageData.services(store.vendorId);
     // Dates fill up quickly, so a page with a menu or bookings is kept for less time.
-    if (menu || services || stalls.length > 0) response.setHeader("Cache-Control", inEarlyWindow(menu) ? "private, no-store" : MENU_CACHE);
-    const page = renderStorePage(store, productsResult.items, await loadWebStoreFeatures(store), menu, services, stalls);
+    if (menu || services || stalls.length + together.length > 0) response.setHeader("Cache-Control", inEarlyWindow(menu) ? "private, no-store" : MENU_CACHE);
+    const page = renderStorePage(store, productsResult.items, await loadWebStoreFeatures(store), menu, services, stalls, together);
     const storeCurrency = productsResult.items[0]?.currency ?? menu?.currency ?? "GBP";
     response.status(200).send(page.replace("</body>", renderRatesInit(rates, storeCurrency) + (await renderMadeWithEki(store)) + "</body>"));
   } catch (error) {
@@ -2440,13 +2444,13 @@ export async function getPublicStoreConfirmedPage(request: Request, response: Re
   }
 
   try {
-    const [store, { paid, orders }, rates] = await Promise.all([
+    const [store, { paid, orders, returnPath }, rates] = await Promise.all([
       publicStoresService.getStoreBySlug(slug),
       publicStoresService.getStoreOrdersByCheckoutSession(slug, sessionId),
       getExchangeRates(),
     ]);
     const features = await loadWebStoreFeatures(store);
-    let page = paid ? renderConfirmationPage(store, orders, features) : renderUnpaidPage(store);
+    let page = paid ? renderConfirmationPage(store, orders, features) : renderUnpaidPage(store, returnPath);
     if (paid) {
       const invite = await renderConfirmationInvite(store, orders.map((order) => order.id), features).catch(() => "");
       // A function, so "$" in a store name or price is never read as a replace pattern.

@@ -9,6 +9,7 @@ import { tellAdmins, tellBuyer, tellCook } from "./buyer-messages";
 import { localDay } from "./home-cook-eligibility";
 import { requireKitchen } from "./home-cook-setup.service";
 import { asList, clockText, dayText, oneOf, optionalText, requiredText, type Input } from "./input";
+import { endTogetherOn, stillOnText } from "./cook-together-notices";
 import { waitsInDepot } from "./courier-rules";
 import { addDays, dateToDay, dayToDate, momentOf, weekdayOf } from "./kitchen-calendar";
 import { openManual, readLines } from "./kitchen-use";
@@ -205,6 +206,7 @@ export const kitchenChangesService = {
       return saved;
     });
 
+    if (orderIds.length === 0) await endTogetherOn(vendor.id, date, move !== null);
     const from = await dayName(vendor.id, date);
     const words = message ? `\n\nFrom the cook: ${message}` : "";
     if (move) {
@@ -236,11 +238,11 @@ export const kitchenChangesService = {
       if (after.outcome !== "REFUNDED" && after.outcome !== "REFUNDING") continue;
       await tellBuyer(row.orderId, {
         title: "Your order was cancelled", status: "CANCELLED", dedupeKey: `kitchen-change-told:${row.id}`,
-        body: row.change.reason === "NOT_ENOUGH_ORDERS"
+        body: `${row.change.reason === "NOT_ENOUGH_ORDERS"
           ? `Not enough orders came in for ${from}, so this cooking day won't go ahead. We're sending all your money back to the card you paid with. Banks usually take 5 to 10 days to show it.`
           : row.change.reason === "NOT_ENOUGH_AT_POINT" || row.change.reason === STALL_OFF || row.change.reason === PARCEL_REFUND
           ? `${row.change.message ?? "Your order can't go ahead."} We're sending all your money back to the card you paid with. Banks usually take 5 to 10 days to show it.`
-          : `The cook can't make your order for ${from}. We're sending all your money back to the card you paid with. Banks usually take 5 to 10 days to show it.${row.change.message ? `\n\nFrom the cook: ${row.change.message}` : ""}`,
+          : `The cook can't make your order for ${from}. We're sending all your money back to the card you paid with. Banks usually take 5 to 10 days to show it.${row.change.message ? `\n\nFrom the cook: ${row.change.message}` : ""}`}${await stillOnText(row.orderId)}`,
       });
     }
   },

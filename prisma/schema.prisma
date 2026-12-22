@@ -428,6 +428,8 @@ model Vendor {
   cookingDays                     CookingDay[]
   collectionPoints                CollectionPoint[]
   stalls                          Stall[]
+  togetherHosted                  CookTogether[] @relation("TogetherHost")
+  togetherJoined                  CookTogether[] @relation("TogetherGuest")
   groupOrders                     GroupOrder[]
   kitchenManualOrders KitchenManualOrder[]
   mealBatches MealBatch[]
@@ -724,6 +726,9 @@ model Order {
   // Bought at, or ahead for, a market stall. Its food is counted there, not in the kitchen's day.
   stallId               String?
   stall                 Stall?               @relation(fields: [stallId], references: [id], onDelete: SetNull)
+  /// Bought on a page two kitchens share. Each kitchen still has its own order.
+  togetherId            String?
+  together              CookTogether?        @relation(fields: [togetherId], references: [id], onDelete: SetNull)
   groupOrderId          String?
   groupOrder            GroupOrder?          @relation(fields: [groupOrderId], references: [id], onDelete: SetNull)
   packedAt              DateTime?
@@ -768,6 +773,7 @@ model Order {
   @@index([vendorId, fulfilOn])
   @@index([collectionPointId])
   @@index([stallId])
+  @@index([togetherId])
   @@index([groupOrderId])
   @@index([createdAt])
   @@index([bookingId])
@@ -5398,6 +5404,9 @@ model CookingDay {
   points      CollectionPoint[]
   groups      GroupOrder[]
 
+  togetherHosting CookTogether[] @relation("TogetherHostDay")
+  togetherJoining CookTogether[] @relation("TogetherGuestDay")
+
   @@index([vendorId, date])
   @@index([status, date])
 }
@@ -6554,4 +6563,43 @@ model MealPlanBox {
   plan      MealPlan          @relation(fields: [planId], references: [id], onDelete: Cascade)
 
   @@unique([planId, date])
+}
+
+enum CookTogetherStatus {
+  INVITED
+  // The guest said yes and chose their cooking day. The host looks at their menu next.
+  ACCEPTED
+  LIVE
+  DECLINED
+  ENDED
+}
+
+/// Two kitchens cooking on the same day, sold from one page (handbook GL11 and GL12).
+model CookTogether {
+  id         String             @id @default(cuid())
+  hostId     String
+  guestId    String
+  hostDayId  String
+  guestDayId String?
+  date       DateTime           @db.Date
+  message    String?
+  status     CookTogetherStatus @default(INVITED)
+  // Each cook agrees that they are paid for the food they make.
+  hostAgreedAt  DateTime
+  guestAgreedAt DateTime?
+  liveAt     DateTime?
+  endedAt    DateTime?
+  endedById  String?
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+  host       Vendor             @relation("TogetherHost", fields: [hostId], references: [id], onDelete: Cascade)
+  guest      Vendor             @relation("TogetherGuest", fields: [guestId], references: [id], onDelete: Cascade)
+  hostDay    CookingDay         @relation("TogetherHostDay", fields: [hostDayId], references: [id], onDelete: Cascade)
+  guestDay   CookingDay?        @relation("TogetherGuestDay", fields: [guestDayId], references: [id], onDelete: SetNull)
+  orders     Order[]
+
+  @@index([hostId, date])
+  @@index([guestId, date])
+  @@index([hostDayId])
+  @@index([guestDayId])
 }

@@ -53,6 +53,7 @@ beforeEach(() => {
   vi.spyOn(publicStoresService, "listStoreProducts").mockResolvedValue({ items: [], nextCursor: null } as never);
   vi.spyOn(publicStoresService, "getMenu").mockResolvedValue(menu);
   vi.spyOn(publicStoresService, "getStalls").mockResolvedValue([]);
+  vi.spyOn(publicStoresService, "getTogether").mockResolvedValue([]);
   vi.spyOn(publicStoresService, "recordEvent").mockResolvedValue(undefined as never);
 });
 const page = async (path: string, status = 200) => (await request(app).get(path).expect(status)).text;

@@ -324,6 +324,16 @@ export const LAUNCH_SETTINGS = {
     kind: "toggle",
     source: "Home Cook handbook, 19 Dec 2026. Starts off until the whole build is accepted",
   },
+  COOK_TOGETHER: {
+    group: "Home Cook",
+    label: "Two kitchens cooking together",
+    help: "On: two kitchens can share one cooking day page. The buyer pays once and each kitchen is paid for the food it makes. Off: no new invites, and shared pages stop taking orders. Orders already paid stay on.",
+    default: 1,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    source: "Home Cook handbook, 19 Dec 2026, GL11 and GL12. One order per kitchen is the payment split; confirm with Andy",
+  },
 } as const satisfies Record<string, SettingDefinition>;
 
 export type LaunchSettingKey = keyof typeof LAUNCH_SETTINGS;

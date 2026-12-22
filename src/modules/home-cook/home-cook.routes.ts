@@ -10,6 +10,7 @@ import { requireAuditReason } from "../../shared/utils/audit";
 import { addFoodstuffs, bothSidesTotals, sidesReport, todayList } from "./both-sides.service";
 import { bookingsService, cancelForLateBalance } from "./bookings.service";
 import { chefService } from "./chef.service";
+import { cookTogetherService } from "./cook-together.service";
 import { cookingDaysService } from "./cooking-days.service";
 import { demandService } from "./demand.service";
 import { demandDashboard } from "./demand-dashboard.service";
@@ -391,6 +392,24 @@ homeCookRouter.put("/me/meal-boxes/:id/week", asyncHandler(async (request, respo
   response.json(await mealBoxesService.setWeek(userId(request), id(request), body(request)));
 }));
 
+homeCookRouter.get("/me/together", asyncHandler(async (request, response) => {
+  response.json(await cookTogetherService.list(userId(request)));
+}));
+homeCookRouter.post("/me/together", asyncHandler(async (request, response) => {
+  response.status(201).json(await cookTogetherService.invite(userId(request), body(request)));
+}));
+homeCookRouter.get("/me/together/:id", asyncHandler(async (request, response) => {
+  response.json(await cookTogetherService.get(userId(request), id(request)));
+}));
+homeCookRouter.post("/me/together/:id/accept", asyncHandler(async (request, response) => {
+  response.json(await cookTogetherService.accept(userId(request), id(request), body(request)));
+}));
+homeCookRouter.post("/me/together/:id/open", asyncHandler(async (request, response) => {
+  response.json(await cookTogetherService.open(userId(request), id(request)));
+}));
+homeCookRouter.post("/me/together/:id/end", asyncHandler(async (request, response) => {
+  response.json(await cookTogetherService.end(userId(request), id(request)));
+}));
 homeCookRouter.get("/me/stalls", asyncHandler(async (request, response) => {
   response.json(await stallsService.list(userId(request)));
 }));

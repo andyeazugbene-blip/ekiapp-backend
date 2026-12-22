@@ -12,7 +12,10 @@ import { releaseUnpaidCheckout } from "./unpaid-checkout";
 export type AgreedBuyer = Pick<PublicStoreCheckoutInput, "signedInUserId" | "email" | "phone" | "firstName" | "lastName" | "country">;
 
 export interface AgreedPayment {
+  /** Where the buyer lands after paying. */
   vendor: { id: string; storeSlug: string; storeName: string };
+  /** Every seller in this payment, when there is more than one. */
+  vendorIds?: string[];
   buyer: AgreedBuyer;
   currency: string;
   /** Unique per payment, so a second tap or a second tab gets the same payment page. */
@@ -39,7 +42,7 @@ export async function startAgreedPayment(input: AgreedPayment): Promise<Checkout
   const base = process.env.FRONTEND_URL ?? "https://www.culinarytales.app";
   const totalInCents = lines.reduce((sum, line) => sum + line.amountInCents, 0);
   if (totalInCents <= 0) throw new AppError("The total must be more than zero", 400);
-  const earlier = await resumeCheckoutAttempt(input.attemptKey, vendor.id, base, vendor.storeSlug);
+  const earlier = await resumeCheckoutAttempt(input.attemptKey, input.vendorIds ?? [vendor.id], base, vendor.storeSlug);
   if (earlier) return earlier;
   const buyer = await ensureGuestBuyer(input.buyer);
 
@@ -47,7 +50,7 @@ export async function startAgreedPayment(input: AgreedPayment): Promise<Checkout
     const checkout = await tx.checkout.create({
       data: {
         buyerId: buyer.id, totalAmount: totalInCents, currency, status: "PENDING", attemptKey: input.attemptKey,
-        metadata: { source: "public_store", kind: input.source, storeSlug: vendor.storeSlug, buyerEmail: buyer.email, buyerPhone: input.buyer.phone, deliveryAddress: input.deliveryAddress ?? "" },
+        metadata: { source: "public_store", kind: input.source, storeSlug: vendor.storeSlug, buyerEmail: buyer.email, buyerPhone: input.buyer.phone, deliveryAddress: input.deliveryAddress ?? "", returnPath: input.returnPath },
       },
       select: { id: true },
     });
@@ -61,7 +64,7 @@ export async function startAgreedPayment(input: AgreedPayment): Promise<Checkout
     } catch (error) {
       const lostRace = error instanceof Prisma.PrismaClientKnownRequestError && (error.code === "P2002" || error.code === "P2034");
       if (!lostRace) throw error;
-      const other = await resumeCheckoutAttempt(input.attemptKey, vendor.id, base, vendor.storeSlug);
+      const other = await resumeCheckoutAttempt(input.attemptKey, input.vendorIds ?? [vendor.id], base, vendor.storeSlug);
       if (other) return other;
       if (tries >= 6) throw new AppError("Lots of people are ordering right now. Please try again.", 409, undefined, "TRY_AGAIN");
       await waitAfterLostRace(tries);
@@ -69,7 +72,7 @@ export async function startAgreedPayment(input: AgreedPayment): Promise<Checkout
   }
 
   const { checkoutId, orders } = placed;
-  const metadata = { kind: "public_store_checkout", checkoutId, buyerId: buyer.id, orderIds: orders.map((order) => order.id).join(","), vendorIds: vendor.id, orderNumber: orders[0].orderNumber, storeSlug: vendor.storeSlug, walletDeduction: "0", promoCode: "", discountAmount: "0" };
+  const metadata = { kind: "public_store_checkout", checkoutId, buyerId: buyer.id, orderIds: orders.map((order) => order.id).join(","), vendorIds: (input.vendorIds ?? [vendor.id]).join(","), orderNumber: orders[0].orderNumber, storeSlug: vendor.storeSlug, walletDeduction: "0", promoCode: "", discountAmount: "0" };
   let sessionId: string | null = null;
   try {
     const session = await stripe.checkout.sessions.create({

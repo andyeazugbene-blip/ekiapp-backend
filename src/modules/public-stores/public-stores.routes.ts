@@ -32,6 +32,7 @@ import {
 import { postGiftArrived } from "./gift-page";
 import { postCloseGroup, postStartGroup } from "./group-pages";
 import { postStallOrder } from "./stall-page";
+import { postTogetherOrder, postTogetherPrice } from "./together-page";
 import { postMealBoxQuote, postMealBoxStart, postMealPlanAction } from "./meal-box-pages";
 import { postPay } from "./pay-page";
 import { getTicketCalendar, postBookingAction, postBookingCode, postBookingRequest, postSessionCheckout, postTicketAction } from "./booking-pages";
@@ -46,6 +47,8 @@ privateLinksRouter.post("/orders/:token/review", paymentsRateLimiter, asyncHandl
 privateLinksRouter.post("/pay/:token", paymentsRateLimiter, optionalAuthenticate, asyncHandler(postPay));
 privateLinksRouter.post("/bookings/:token/:action", paymentsRateLimiter, asyncHandler(postBookingAction));
 privateLinksRouter.post("/stalls/:id/order", paymentsRateLimiter, optionalAuthenticate, asyncHandler(postStallOrder));
+privateLinksRouter.post("/together/:id/price", optionalAuthenticate, asyncHandler(postTogetherPrice));
+privateLinksRouter.post("/together/:id/order", paymentsRateLimiter, optionalAuthenticate, asyncHandler(postTogetherOrder));
 privateLinksRouter.post("/sessions/:id/checkout", paymentsRateLimiter, asyncHandler(postSessionCheckout));
 privateLinksRouter.post("/orders/:token/tickets/:action", paymentsRateLimiter, asyncHandler(postTicketAction));
 privateLinksRouter.get("/orders/:token/calendar.ics", asyncHandler(getTicketCalendar));
