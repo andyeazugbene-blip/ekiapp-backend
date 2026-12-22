@@ -36,6 +36,9 @@ subscriptionsRouter.post("/membership/trial", requireVendorProfileOrAdmin(), asy
 subscriptionsRouter.put("/membership/keep", requireVendorProfileOrAdmin(), asyncHandler(async (request, response) => {
   response.json(await membershipTrialService.chooseKeep(request.user!.id, request.body?.ids));
 }));
+subscriptionsRouter.post("/membership/swap", requireVendorProfileOrAdmin(), asyncHandler(async (request, response) => {
+  response.json(await membershipTrialService.swapOut(request.user!.id, request.body?.id, request));
+}));
 subscriptionsRouter.post("/membership/restore", requireVendorProfileOrAdmin(), asyncHandler(async (request, response) => {
   response.json(await membershipTrialService.restore(request.user!.id));
 }));

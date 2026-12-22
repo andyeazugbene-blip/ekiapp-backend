@@ -168,6 +168,23 @@ export function computeProductStatus(params: { complete: boolean }): ProductStat
   return params.complete ? "PUBLISHED" : "DRAFT";
 }
 
+/** Two listings in one store can't share a name. Says so instead of a server error. */
+function sameName(error: unknown): void {
+  const { code, meta } = (error ?? {}) as { code?: string; meta?: { target?: unknown } };
+  if (code === "P2002" && String(meta?.target ?? "").includes("title")) {
+    throw new AppError("You already have a listing with this name. Change the name or edit that listing.", 409, null, "SAME_NAME");
+  }
+}
+
+/**
+ * Putting a draft or a paused listing back on sale counts toward the free
+ * allowance too. Part of the Home Cook launch: until it is switched on, only
+ * adding a new listing is checked, as before.
+ */
+async function assertRoomToGoLive(vendorId: string): Promise<void> {
+  if (await launchSettingsService.isOn("HOME_COOK")) await subscriptionsService.enforceProductLimit(vendorId);
+}
+
 export const productsService = {
   async createProduct(userId: string, input: CreateProductInput): Promise<Product> {
     const vendor = await getVendorWithVerification(userId);
@@ -177,10 +194,10 @@ export const productsService = {
     // verification is required only at withdrawal time (payouts.service
     // .ts's createRequest), never to go live. See computeProductStatus().
     const complete = isProductComplete({ images: input.images ?? [], priceInCents: input.priceAmount });
-    const status = computeProductStatus({ complete });
+    const status = computeProductStatus({ complete: complete && !input.asDraft });
 
-    // Enforce subscription product limit
-    await subscriptionsService.enforceProductLimit(vendor.id);
+    // The plan limit counts live listings, so a draft is always welcome.
+    if (!input.asDraft) await subscriptionsService.enforceProductLimit(vendor.id);
 
     // Product currency ALWAYS inherits from vendor — input.currency is ignored
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -220,6 +237,7 @@ export const productsService = {
         }
         return created;
       } catch (error: any) {
+        sameName(error);
         if (error?.code !== "P2002" || !String(error?.meta?.target ?? "").includes("productCode")) throw error;
       }
     }
@@ -249,7 +267,7 @@ export const productsService = {
     // currency is destructured out and discarded even though UpdateProductInput
     // no longer declares it — a product's currency always inherits from its
     // vendor and must never drift from it post-creation (see createProduct).
-    const { priceAmount, costAmount, costCurrency, currency: _ignoredCurrency, ...rest } = input as UpdateProductInput & { currency?: string };
+    const { priceAmount, costAmount, costCurrency, asDraft, currency: _ignoredCurrency, ...rest } = input as UpdateProductInput & { currency?: string };
 
     if (product.isActive && rest.images !== undefined && !isProductComplete({ images: rest.images, priceInCents: priceAmount ?? product.priceInCents })) {
       throw new AppError("A live product needs at least one image. Add an image before removing the last one.", 400, null, "PRODUCT_INCOMPLETE");
@@ -273,10 +291,11 @@ export const productsService = {
               images: rest.images !== undefined ? rest.images : product.images,
               priceInCents: priceAmount ?? product.priceInCents,
             });
-            const status = computeProductStatus({ complete });
+            const status = computeProductStatus({ complete: complete && !asDraft });
             return { status, isActive: status === "PUBLISHED", ...(status === "PUBLISHED" ? { publishedAt: new Date() } : {}) };
           })()
         : {};
+    if ("isActive" in statusUpdate && statusUpdate.isActive) await assertRoomToGoLive(vendor.id);
 
     const stockChanged = typeof rest.stock === "number" && rest.stock !== product.stock;
     const becamePublished = !product.isActive || product.status !== "PUBLISHED";
@@ -315,6 +334,9 @@ export const productsService = {
         await enqueueProductPublished(tx, current, { actorType: "vendor", actorId: userId, source: "vendor_app" });
       }
       return current;
+    }).catch((error: unknown) => {
+      sameName(error);
+      throw error;
     });
     if ((becamePublished && updatedProduct.isActive && updatedProduct.status === "PUBLISHED")
       || (stockChanged && product.stock > 0 && updatedProduct.stock === 0)) void dispatchNotificationsAfterCommit();
@@ -378,6 +400,7 @@ export const productsService = {
 
     const complete = isProductComplete({ images: product.images, priceInCents: product.priceInCents });
     const status = computeProductStatus({ complete });
+    if (status === "PUBLISHED") await assertRoomToGoLive(vendor.id);
     const updated = await prisma.$transaction(async (tx) => {
       const current = await tx.product.update({
         where: { id: productId },

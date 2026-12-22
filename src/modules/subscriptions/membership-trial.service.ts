@@ -242,6 +242,16 @@ export const membershipTrialService = {
     return this.status(userId);
   },
 
+  /** T07: takes one live listing off sale to make room for another. It waits with the paused listings. */
+  async swapOut(userId: string, id: unknown, request?: Request) {
+    const vendor = await vendorOf(userId);
+    const listing = (await liveListings(vendor.id)).find((entry) => entry.id === id);
+    if (!listing) throw new AppError("Choose one of your live listings", 400);
+    await pauseListing(listing.id, listing.kind, new Date());
+    await recordAudit({ actorId: userId, action: "LISTING_SWAPPED_OUT", entityType: "Product", entityId: listing.id, metadata: { vendorId: vendor.id }, request });
+    return this.status(userId);
+  },
+
   /** T10: bring back listings paused when the trial ended, as far as the allowance goes. */
   async restore(userId: string) {
     const vendor = await vendorOf(userId);
