@@ -134,11 +134,9 @@ describe("Service-level money/quantity guards (P3)", () => {
   });
 
   it("negative stock rejected by an application-layer guarded decrement, with the DB CHECK as backup", () => {
-    const paymentsServiceSource = fs.readFileSync(
-      path.join(__dirname, "..", "modules", "payments", "payments.service.ts"),
-      "utf8",
-    );
-    expect(paymentsServiceSource).toMatch(/stock: \{ gte: item\.quantity \}/);
+    const read = (...file: string[]) => fs.readFileSync(path.join(__dirname, "..", "modules", ...file), "utf8");
+    expect(read("payments", "payments.service.ts")).toMatch(/await takeStock\(tx, item/);
+    expect(read("products", "kit-stock.ts")).toMatch(/stock: \{ gte: quantity \}/);
     expect(checkConstraintsMigration).toMatch(/ALTER TABLE "Product" ADD CONSTRAINT product_stock_nonneg CHECK \(stock >= 0\)/);
   });
 

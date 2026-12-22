@@ -47,6 +47,7 @@ beforeEach(() => {
   vi.spyOn(appWelcomeService, "offerText").mockResolvedValue(null);
   vi.spyOn(newBuyerOfferService, "publicOffer").mockResolvedValue(null);
   vi.spyOn(prisma.order, "findUnique").mockResolvedValue(null);
+  vi.spyOn(prisma.kit, "findFirst").mockResolvedValue(null);
   vi.spyOn(homeCookPageData, "linkedOrder").mockResolvedValue(null);
   vi.spyOn(publicStoresService, "getStoreBySlug").mockResolvedValue(store as never);
   vi.spyOn(publicStoresService, "listStoreProducts").mockResolvedValue({ items: [], nextCursor: null } as never);
@@ -105,6 +106,21 @@ describe("a meal page", () => {
     const text = await page(path);
     expect(text).not.toContain("<img src=x");
     expect(text).not.toContain("Jollof </script>");
+  });
+
+  it("offers the ingredient kit, whose name can't run code", async () => {
+    expect(await page("/store/ada/meal/m1")).not.toContain("Prefer to cook it?");
+    vi.spyOn(prisma.kit, "findFirst").mockResolvedValue({ serves: 4, product: { id: "k1", title: "Kit </script><img src=x>", priceInCents: 950, stock: 3 } } as never);
+    const text = await page("/store/ada/meal/m1");
+    expect(text).toContain("Prefer to cook it?");
+    expect(text).toContain("serves 4");
+    expect(text).not.toContain("<img src=x");
+    expect(text).not.toContain("Kit </script>");
+  });
+
+  it("still opens when the kit can't be read", async () => {
+    vi.spyOn(prisma.kit, "findFirst").mockRejectedValue(new Error("no database"));
+    expect(await page("/store/ada/meal/m1")).toContain("Add to order");
   });
 
   it("the collection address stays private until someone has paid", async () => {

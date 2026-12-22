@@ -4,7 +4,7 @@ import { PROMO_HOLD_MINUTES, releaseUnusedRedemption } from "../promos/promos.se
 import { eventsService, EVENT_NAMES } from "../events/events.service";
 import { Prisma } from "@prisma/client";
 
-import { lostRace } from "../../lib/lost-race";
+import { lostRace, waitAfterLostRace } from "../../lib/lost-race";
 import { prisma } from "../../lib/prisma";
 import { logger } from "../../lib/logger";
 import { stripe } from "../../lib/stripe";
@@ -30,7 +30,8 @@ import { launchSettingsService } from "../admin/launch-settings.service";
 import { createGuestAccount } from "./guest-account";
 import { orderTrackPath, orderTrackUrl } from "./order-track-link";
 import { cancelUnpaidCheckout, releaseUnpaidCheckout } from "./unpaid-checkout";
-import { enqueueProductStockDepleted } from "../products/product-stock-events";
+import { kitContents } from "../products/kit-contents";
+import { takeStock, type KitPartSnapshot } from "../products/kit-stock";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
 import { recordNotificationTaskCompletion } from "../notifications/notification-outcomes";
 import type {
@@ -632,6 +633,7 @@ async function findPublicProductForVendor(vendorId: string, productId: string): 
       stock: true,
       weightGrams: true,
       createdAt: true,
+      isKit: true,
     },
   });
 
@@ -639,7 +641,8 @@ async function findPublicProductForVendor(vendorId: string, productId: string): 
     throw new AppError("Product not found", 404);
   }
 
-  return product;
+  const { isKit, ...shown } = product;
+  return isKit ? { ...shown, kit: await kitContents(product.id) } : shown;
 }
 
 async function findTrackedOrderByNumber(vendor: VendorStoreRecord, orderNumber: string): Promise<PublicStoreTrackedOrder> {
@@ -1073,6 +1076,7 @@ export const publicStoresService = {
         currency: true,
         stock: true,
         weightGrams: true,
+        isKit: true,
       },
     });
 
@@ -1147,6 +1151,8 @@ export const publicStoresService = {
         costCurrency: product.costCurrency ?? product.currency,
         currency: product.currency,
         weightGrams: (product.weightGrams ?? 0) * item.quantity,
+        isKit: product.isKit,
+        kitParts: undefined as KitPartSnapshot[] | undefined,
       };
     });
 
@@ -1255,15 +1261,11 @@ export const publicStoresService = {
 
     const place = () => prisma.$transaction(async (tx) => {
       for (const item of pricedItems) {
-        const updated = await tx.product.updateMany({
-          where: { id: item.productId, vendorId: vendor.id, isActive: true, stock: { gte: item.quantity } },
-          data: { stock: { decrement: item.quantity }, stockVersion: { increment: 1 } },
-        });
-        if (updated.count !== 1) {
+        const taken = await takeStock(tx, item, { id: buyer.id, type: "user" }, { vendorId: vendor.id });
+        if (!taken.ok) {
           throw new AppError(`Insufficient stock for "${item.productTitle}"`, 409);
         }
-        const stock = await tx.product.findUnique({ where: { id: item.productId }, select: { id: true, stock: true, stockVersion: true, status: true, isActive: true } });
-        if (stock) await enqueueProductStockDepleted(tx, { product: stock, stockDecrementedBy: item.quantity, actorId: buyer.id, actorType: "user" });
+        item.kitParts = taken.kitParts;
       }
 
       const checkout = await tx.checkout.create({
@@ -1347,6 +1349,7 @@ export const publicStoresService = {
           costCurrency: item.costCurrency,
           currency: item.currency,
           productTitle: item.productTitle,
+          kitParts: item.kitParts as Prisma.InputJsonValue | undefined,
         })),
       });
 
@@ -1397,7 +1400,7 @@ export const publicStoresService = {
 
       return { checkoutId: checkout.id, orderIds: [order.id, ...mealOrders.map((entry) => entry.id)], orderNumber: order.orderNumber };
     }, { isolationLevel: "Serializable" });
-    const placeOnce = async (triesLeft: number): Promise<Awaited<ReturnType<typeof place>> | CheckoutSessionResult> => {
+    const placeOnce = async (attempt: number): Promise<Awaited<ReturnType<typeof place>> | CheckoutSessionResult> => {
       try {
         return await place();
       } catch (error) {
@@ -1406,12 +1409,15 @@ export const publicStoresService = {
         const earlier = beaten && input.attemptKey ? await resumeCheckoutAttempt(input.attemptKey, vendor.id, publicBaseUrl, vendor.storeSlug) : null;
         if (earlier) return earlier;
         // Two different buyers for the same day or stock: look again at what is left.
-        if (beaten && triesLeft > 0) return placeOnce(triesLeft - 1);
+        if (beaten && attempt < 6) {
+          await waitAfterLostRace(attempt);
+          return placeOnce(attempt + 1);
+        }
         if (beaten) throw new AppError("Lots of people are ordering right now. Please try again.", 409, undefined, "TRY_AGAIN");
         throw error;
       }
     };
-    const placed = await placeOnce(3);
+    const placed = await placeOnce(0);
     if ("checkoutUrl" in placed) return placed;
     const { checkoutId, orderNumber } = placed;
     const orderIds = placed.orderIds.join(",");

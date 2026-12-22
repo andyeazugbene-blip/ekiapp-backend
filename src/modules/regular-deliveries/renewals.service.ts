@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import type Stripe from "stripe";
 import type { Request } from "express";
 
@@ -14,7 +15,7 @@ import { recordAudit } from "../../shared/utils/audit";
 import { eventsService, EVENT_NAMES } from "../events/events.service";
 import { nextCycleDate, recordAction } from "./buyer-subscriptions.service";
 import { adminPlatformSettingsService } from "../admin/admin-platform-settings.service";
-import { enqueueProductStockDepleted } from "../products/product-stock-events";
+import { takeStock, type KitPartSnapshot } from "../products/kit-stock";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
 import { subscriptionOffersService } from "./subscription-offers.service";
 import { isDemoPaymentMethod } from "../../shared/test-accounts";
@@ -1236,19 +1237,15 @@ export const renewalsService = {
     const vendorEarnings = totalAmount - platformFee;
 
     const { order } = await prisma.$transaction(async (tx) => {
+      const kitParts = new Map<string, KitPartSnapshot[]>();
       for (const item of renewal.items) {
-        const result = await tx.product.updateMany({
-          where: { id: item.productId, isActive: true, stock: { gte: item.quantity } },
-          data: { stock: { decrement: item.quantity }, stockVersion: { increment: 1 } },
-        });
-        if (result.count !== 1) {
+        const taken = await takeStock(tx, { productId: item.productId, quantity: item.quantity, isKit: item.product.isKit }, { id: null, type: "system" });
+        if (taken.kitParts) kitParts.set(item.id, taken.kitParts);
+        if (!taken.ok) {
           // Stock disappeared between confirmation and payment — the payment
           // already succeeded, so we still create the order (money moved),
           // but flag it for vendor/admin attention via zero-decrement skip.
           logger.error("Renewal order conversion: stock unavailable after payment succeeded", { renewalId, productId: item.productId });
-        } else {
-          const stock = await tx.product.findUnique({ where: { id: item.productId }, select: { id: true, stock: true, stockVersion: true, status: true, isActive: true } });
-          if (stock) await enqueueProductStockDepleted(tx, { product: stock, stockDecrementedBy: item.quantity, actorId: null, actorType: "system" });
         }
       }
 
@@ -1280,6 +1277,7 @@ export const renewalsService = {
               totalAmount: item.currentUnitPrice * item.quantity,
               currency: item.currency,
               productTitle: item.product.title,
+              kitParts: kitParts.get(item.id) as Prisma.InputJsonValue | undefined,
             })),
           },
           payment: {

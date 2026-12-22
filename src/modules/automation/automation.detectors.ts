@@ -830,7 +830,7 @@ const LOW_STOCK_REMINDER_COOLDOWN_DAYS = 3;
 async function detectLowStockAlert(): Promise<number> {
   const LOW_STOCK_THRESHOLD = 5;
   const products = await prisma.product.findMany({
-    where: { isActive: true, stock: { lte: LOW_STOCK_THRESHOLD } },
+    where: { isActive: true, isKit: false, stock: { lte: LOW_STOCK_THRESHOLD } },
     select: { id: true, vendorId: true },
     take: 1000,
   });

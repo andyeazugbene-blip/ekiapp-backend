@@ -17,7 +17,7 @@ export async function tradePricesFor(userId: string, productIds: string[], db: D
   const rows = await db.tradePrice.findMany({
     where: {
       productId: { in: [...new Set(productIds)] },
-      product: { offerType: "FOODSTUFF" },
+      product: { offerType: "FOODSTUFF", isKit: false },
       vendor: { cooksSupplied: { some: { status: "ACTIVE", saved: true, cook: { userId, isSuspended: false, closedAt: null, homeCookProfile: { isNot: null } } } } },
     },
     select: { productId: true, vendorId: true, priceMinor: true, minQuantity: true },

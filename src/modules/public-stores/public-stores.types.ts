@@ -1,3 +1,4 @@
+import type { KitContents } from "../products/kit-contents";
 /**
  * Shape of a publicly-exposed vendor storefront. Strictly excludes any
  * private/PII data: no email, phone, wallet, payouts, KYC documents, Stripe
@@ -40,6 +41,8 @@ export interface PublicProduct {
   stock: number;
   weightGrams: number | null;
   createdAt: Date;
+  /** Set when the listing is an ingredient kit. */
+  kit?: KitContents | null;
 }
 
 export interface PublicStorePromo {

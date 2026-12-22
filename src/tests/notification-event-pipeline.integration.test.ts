@@ -31,7 +31,7 @@ const { prismaMock, txMock, sendPushToUser } = vi.hoisted(() => {
     checkout: { findUnique: vi.fn() },
     product: { findUnique: vi.fn() },
     productInventoryCount: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
-    orderItem: { aggregate: vi.fn() },
+    orderItem: { aggregate: vi.fn(), findMany: vi.fn(async (): Promise<unknown[]> => []) },
     notification: {
       create: vi.fn(async ({ data }: any) => {
         notificationRow = { id: "notification-1", readAt: null, ...data };
@@ -80,7 +80,7 @@ const { prismaMock, txMock, sendPushToUser } = vi.hoisted(() => {
     checkout: { findUnique: vi.fn() },
     product: { findUnique: vi.fn() },
     productInventoryCount: { findUnique: vi.fn(), findFirst: vi.fn() },
-    orderItem: { aggregate: vi.fn() },
+    orderItem: { aggregate: vi.fn(), findMany: vi.fn(async (): Promise<unknown[]> => []) },
     communicationLog: { update: vi.fn().mockResolvedValue({}), findFirst: vi.fn(async () => null) },
     adminPlatformSetting: { findUnique: vi.fn(async () => null) },
     $transaction: vi.fn(async (fn: (tx: typeof txMock) => Promise<unknown>) => fn(txMock)),
@@ -481,6 +481,22 @@ describe("event to notification pipeline integration", () => {
       productId: "product-1", physicalQuantity: 7, outstandingOrderQuantity: 5, shortfallQuantity: 0,
     }) });
     expect(txMock.event.upsert).not.toHaveBeenCalled();
+  });
+
+  it("counts units that went out inside a kit", async () => {
+    const product = { id: "product-1", vendorId: "vendor-profile-1", stock: 8, stockVersion: 3, vendor: { id: "vendor-profile-1", userId: "vendor-1", isSuspended: false } };
+    prismaMock.product.findUnique.mockResolvedValue(product);
+    txMock.product.findUnique.mockResolvedValue({ stock: 8, stockVersion: 3, vendorId: "vendor-profile-1" });
+    txMock.product.updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    txMock.product.findUniqueOrThrow = vi.fn().mockResolvedValue({ stockVersion: 4 });
+    txMock.orderItem.aggregate.mockResolvedValue({ _sum: { quantity: 1 } });
+    // Two kits, each holding two of this product: four units.
+    txMock.orderItem.findMany.mockResolvedValueOnce([{ quantity: 2, kitParts: [{ productId: "other", quantity: 9 }, { productId: "product-1", quantity: 2 }] }]);
+    txMock.productInventoryCount.create.mockResolvedValue({ id: "count-3", shortfallQuantity: 0 });
+
+    await inventoryCountsService.record("vendor-1", "product-1", 7);
+    expect(txMock.productInventoryCount.create).toHaveBeenCalledWith({ data: expect.objectContaining({ outstandingOrderQuantity: 5, shortfallQuantity: 0 }) });
+    expect(txMock.product.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { stock: 2, stockVersion: { increment: 1 } } }));
   });
 
   it("routes confirmed Community Buy minimum events to the organiser through the durable delivery path", async () => {

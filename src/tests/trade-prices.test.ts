@@ -30,7 +30,7 @@ describe("who gets a trade price", () => {
   it("asks only for active, saved links of this account's own open kitchen", async () => {
     await tradePricesFor("user-1", ["p", "p"]);
     expect(db.tradePrice.findMany.mock.calls[0][0].where).toEqual({
-      productId: { in: ["p"] }, product: { offerType: "FOODSTUFF" },
+      productId: { in: ["p"] }, product: { offerType: "FOODSTUFF", isKit: false },
       vendor: { cooksSupplied: { some: { status: "ACTIVE", saved: true, cook: { userId: "user-1", isSuspended: false, closedAt: null, homeCookProfile: { isNot: null } } } } },
     });
   });

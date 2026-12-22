@@ -9,6 +9,7 @@ import { AppError } from "../../shared/errors/app-error";
 import { releaseVendorEarnings } from "../../shared/utils/wallet-release";
 import { notificationsService } from "../notifications/notifications.service";
 import { communicationService } from "../communications/communication.service";
+import { returnStock } from "../products/kit-stock";
 import { executeOrderRefund } from "../admin/admin-refunds.controller";
 import { buyerHandoverOf, handoverOf } from "../home-cook/meal-handover";
 import { handoverService } from "../home-cook/handover.service";
@@ -432,7 +433,7 @@ export const ordersService = {
         status: true,
         orderNumber: true,
         payment: { select: { id: true, status: true } },
-        items: { select: { productId: true, quantity: true } },
+        items: { select: { productId: true, quantity: true, kitParts: true } },
       },
     });
 
@@ -461,7 +462,7 @@ export const ordersService = {
           await tx.payment.updateMany({ where: { id: order.payment.id, status: "PENDING" }, data: { status: "FAILED", processedAt: new Date() } });
         }
         for (const item of order.items) {
-          await tx.product.update({ where: { id: item.productId }, data: { stock: { increment: item.quantity }, stockVersion: { increment: 1 } } });
+          await returnStock(tx, item);
         }
       });
     }

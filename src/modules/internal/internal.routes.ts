@@ -293,7 +293,7 @@ async function runCartCleanup() {
   const cutoff = new Date(Date.now() - 30 * 60 * 1000);
   const staleOrders = await prisma.order.findMany({
     where: { status: "PENDING", createdAt: { lt: cutoff }, payment: { status: "PENDING" } },
-    include: { items: { select: { productId: true, quantity: true } }, payment: { select: { id: true } } },
+    include: { items: { select: { productId: true, quantity: true, kitParts: true } }, payment: { select: { id: true } } },
   });
   let restored = 0;
   for (const order of staleOrders) {

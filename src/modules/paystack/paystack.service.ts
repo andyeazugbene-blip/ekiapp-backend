@@ -11,7 +11,7 @@ import { calculatePlatformFee } from "../../shared/pricing";
 import { resolveVendorCommission } from "../subscriptions/subscription-plan-utils";
 import { ledgerService } from "../ledger/ledger.service";
 import { LedgerAccountType, LedgerDirection, LedgerOwnerType } from "@prisma/client";
-import { enqueueProductStockDepleted } from "../products/product-stock-events";
+import { takeStock, type KitPartSnapshot } from "../products/kit-stock";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
 import { businessBuyer, linkShoppingLists, priceBasket } from "../supply/trade-prices";
 import { assertSameAccountWorld, viewerIsTest } from "../../shared/test-accounts";
@@ -109,6 +109,8 @@ export const paystackService = {
         costCurrency: item.product.costCurrency ?? item.product.currency,
         currency,
         productTitle: item.product.title,
+        isKit: item.product.isKit,
+        kitParts: undefined as KitPartSnapshot[] | undefined,
       };
     });
 
@@ -138,15 +140,11 @@ export const paystackService = {
     const { orderId } = await prisma.$transaction(async (tx) => {
       // Reserve stock
       for (const item of pricedItems) {
-        const result = await tx.product.updateMany({
-          where: { id: item.productId, isActive: true, stock: { gte: item.quantity } },
-          data: { stock: { decrement: item.quantity }, stockVersion: { increment: 1 } },
-        });
-        if (result.count !== 1) {
+        const taken = await takeStock(tx, item, { id: buyerId, type: "user" });
+        if (!taken.ok) {
           throw new AppError(`Insufficient stock for "${item.productTitle}"`, 409);
         }
-        const stock = await tx.product.findUnique({ where: { id: item.productId }, select: { id: true, stock: true, stockVersion: true, status: true, isActive: true } });
-        if (stock) await enqueueProductStockDepleted(tx, { product: stock, stockDecrementedBy: item.quantity, actorId: buyerId, actorType: "user" });
+        item.kitParts = taken.kitParts;
       }
 
       const orderNumber = `Eki-${crypto.randomBytes(3).toString("hex").slice(0, 5).toUpperCase()}`;
@@ -191,6 +189,7 @@ export const paystackService = {
           currency: item.currency,
           productTitle: item.productTitle,
           atTradePrice: item.atTradePrice,
+          kitParts: item.kitParts as Prisma.InputJsonValue | undefined,
         })),
       });
 

@@ -1,6 +1,7 @@
 import type { PublicMenu } from "../home-cook/meal-basket.service";
 import { menuMoney, renderMealBasketScript, TERMS_LINKS, type MenuMeal } from "./menu-widgets";
 import { esc, renderAlertWidget } from "./page-widgets";
+import type { DishKit } from "../home-cook/kits.service";
 import { waitlistWording } from "../home-cook/demand.service";
 import { scriptJson } from "./public-seo";
 import type { PublicStore } from "./public-stores.types";
@@ -44,8 +45,32 @@ function orderData(menu: PublicMenu, meal: MenuMeal) {
   };
 }
 
+/** CX02. Shown at the end of the dish, or straight away when the dish is sold out. */
+function renderKitOffer(store: PublicStore, menu: PublicMenu, kit: DishKit): string {
+  const slug = encodeURIComponent(store.storeSlug);
+  return `<section class="kit-offer" aria-labelledby="kit-title">
+      <h2 id="kit-title">Prefer to cook it? Get the ingredients from ${esc(menu.kitchen.name)}.</h2>
+      <p>${esc(kit.name)} · serves ${kit.serves} · ${esc(menuMoney(kit.priceInCents, menu.currency, menu.kitchen.dateLocale))}</p>
+      <p><a href="/store/${slug}/product/${encodeURIComponent(kit.id)}">See what's in it</a></p>
+      <button type="button" id="kit-add">Add kit</button>
+      <p class="say" id="kit-say" role="status"></p>
+    </section>
+    <script>(function(){
+      var kit = ${scriptJson(kit)}, key = 'eki_public_store_cart_' + ${scriptJson(store.storeSlug)}, say = document.getElementById('kit-say');
+      document.getElementById('kit-add').addEventListener('click', function(){
+        var cart = []; try { cart = JSON.parse(localStorage.getItem(key) || '[]'); if(!Array.isArray(cart)) cart = []; } catch (_error) {}
+        var line = cart.find(function(item){ return item.productId === kit.id; });
+        if((line ? line.quantity : 0) >= kit.stock){ say.classList.add('is-error'); say.textContent = 'Only ' + kit.stock + ' left, and ' + (kit.stock === 1 ? 'it is' : 'they are') + ' in your order.'; return; }
+        if(line) line.quantity += 1; else cart.push({ productId: kit.id, quantity: 1 });
+        localStorage.setItem(key, JSON.stringify(cart));
+        say.classList.remove('is-error'); say.innerHTML = 'Added. The kit is delivered separately from cooked food. <a href="/store/${slug}/cart">View your order</a>';
+        window.dispatchEvent(new Event('eki:meals'));
+      });
+    })();</script>`;
+}
+
 /** B03: size, choices, date, time and how to get it, then one button. */
-export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuMeal, appPrompts = false): string {
+export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuMeal, appPrompts = false, kit: DishKit | null = null): string {
   const locale = menu.kitchen.dateLocale;
   const price = (cents: number) => esc(menuMoney(cents, menu.currency, locale));
   const storeHref = `/store/${encodeURIComponent(store.storeSlug)}`;
@@ -88,6 +113,7 @@ export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuM
         <fieldset><legend>How many?</legend><div class="count"><button type="button" id="meal-less" aria-label="One less">−</button><span id="meal-count" aria-live="polite">1</span><button type="button" id="meal-more" aria-label="One more">+</button></div></fieldset>
         <p class="hint" style="margin-top:20px">Cooked by ${esc(menu.kitchen.name)}${menu.kitchen.businessAddress ? `, ${esc(menu.kitchen.businessAddress)}` : ""}. ${TERMS_LINKS}</p>
       </form>`}
+      ${kit ? renderKitOffer(store, menu, kit) : ""}
     </div>
     ${closed ? "" : `<div class="meal-bar"><div class="meal-bar-inner">
       <p class="say" id="meal-say" role="alert"></p>

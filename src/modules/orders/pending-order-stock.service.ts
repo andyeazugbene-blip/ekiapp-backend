@@ -1,8 +1,11 @@
 import type { Prisma } from "@prisma/client";
 
+import { returnStock } from "../products/kit-stock";
+
 export interface PendingOrderStockItem {
   productId: string;
   quantity: number;
+  kitParts: unknown;
 }
 
 /**
@@ -33,10 +36,7 @@ export async function failPendingOrderAndReleaseStock(
   }
 
   for (const item of input.items) {
-    await tx.product.update({
-      where: { id: item.productId },
-      data: { stock: { increment: item.quantity }, stockVersion: { increment: 1 } },
-    });
+    await returnStock(tx, item);
   }
 
   return true;

@@ -416,6 +416,7 @@ model Vendor {
   newBuyerClaims NewBuyerClaim[]
   seasonalEvents SeasonalEvent[]
   recipes Recipe[]
+  kits                          Kit[]
   shoppingLists ShoppingList[]
   kitchenStock KitchenStock[]
   kitchenSchedule                 KitchenSchedule?
@@ -587,6 +588,10 @@ model Product {
   createdAt                 DateTime                   @default(now())
   updatedAt                 DateTime                   @updatedAt
   tradePrice                TradePrice?
+  /// A kit is made of this seller's other foodstuffs. Its stock, weight and cost are worked out from them by the database.
+  isKit                     Boolean                    @default(false)
+  kit                       Kit?
+  inKits                    KitPart[]
 
   @@unique([vendorId, title])
   @@index([productCode])
@@ -797,6 +802,8 @@ model OrderItem {
   updatedAt    DateTime @updatedAt
   /// The buyer paid the seller's trade price.
   atTradePrice Boolean  @default(false)
+  /// Kits only: [{ productId, title, quantity, size, about }] for one kit, as sold. Stock goes back from this list.
+  kitParts     Json?
 
   @@index([orderId])
   @@index([vendorId])
@@ -5226,6 +5233,7 @@ model Meal {
   vendor             Vendor           @relation(fields: [vendorId], references: [id], onDelete: Cascade)
   cookingDays        CookingDayMeal[]
   recipe             Recipe?
+  kit                Kit?
 
   @@index([vendorId, status])
 }
@@ -6160,4 +6168,33 @@ model ShoppingListOrder {
 
   @@id([listId, orderId])
   @@index([orderId])
+}
+
+/// The ingredients for one dish, sold as one foodstuff listing.
+model Kit {
+  productId String    @id
+  vendorId  String
+  /// The dish it is for. Empty once that dish is deleted; the kit stays a foodstuff listing.
+  mealId    String?   @unique
+  serves    Int
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  product   Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  vendor    Vendor    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  meal      Meal?     @relation(fields: [mealId], references: [productId], onDelete: SetNull)
+  parts     KitPart[]
+
+  @@index([vendorId])
+}
+
+model KitPart {
+  kitId     String
+  productId String
+  /// How many of this listing go in one kit
+  quantity  Int
+  kit       Kit     @relation(fields: [kitId], references: [productId], onDelete: Cascade)
+  product   Product @relation(fields: [productId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([kitId, productId])
+  @@index([productId])
 }

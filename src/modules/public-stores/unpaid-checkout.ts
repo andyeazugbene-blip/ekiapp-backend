@@ -7,7 +7,7 @@ import { failPendingOrderAndReleaseStock } from "../orders/pending-order-stock.s
 export async function releaseUnpaidCheckout(checkoutId: string): Promise<void> {
   const orders = await prisma.order.findMany({
     where: { checkoutId, status: "PENDING" },
-    select: { id: true, items: { select: { productId: true, quantity: true } }, payment: { select: { id: true } } },
+    select: { id: true, items: { select: { productId: true, quantity: true, kitParts: true } }, payment: { select: { id: true } } },
   });
   for (const order of orders) {
     if (!order.payment) continue;

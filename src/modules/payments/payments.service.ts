@@ -4,7 +4,7 @@ import crypto from "crypto";
 import type { Prisma } from "@prisma/client";
 
 import { logger } from "../../lib/logger";
-import { lostRace } from "../../lib/lost-race";
+import { lostRace, retryLostRace } from "../../lib/lost-race";
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
 import { AppError } from "../../shared/errors/app-error";
@@ -26,7 +26,7 @@ import { emailTemplates } from "../../lib/email-templates";
 import { notificationsService } from "../notifications/notifications.service";
 import { communicationService } from "../communications/communication.service";
 import { assertVendorsPurchasable } from "../products/seller-readiness";
-import { enqueueProductStockDepleted } from "../products/product-stock-events";
+import { takeStock, returnStock } from "../products/kit-stock";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
 import { assertShownTradePrices, businessBuyer, linkShoppingLists, priceBasket } from "../supply/trade-prices";
 import { assertCardAllowedForAccount, assertSameAccountWorld, viewerIsTest } from "../../shared/test-accounts";
@@ -150,6 +150,7 @@ class PaymentsService {
       currency: item.product.currency,
       productTitle: item.product.title,
       weightGrams: (item.product.weightGrams ?? 0) * item.quantity,
+      isKit: item.product.isKit,
     }));
 
     // A cart may hold products in different native currencies. The
@@ -452,18 +453,14 @@ class PaymentsService {
 
     // ─── Step 3: Atomic DB transaction (stock + checkout + orders) ─────────
 
-    const { checkoutId, orderIds } = await prisma.$transaction(async (tx) => {
+    const { checkoutId, orderIds } = await retryLostRace(() => prisma.$transaction(async (tx) => {
       // Atomic guarded stock decrement for ALL items
       for (const item of pricedItems) {
-        const result = await tx.product.updateMany({
-          where: { id: item.productId, isActive: true, stock: { gte: item.quantity } },
-          data: { stock: { decrement: item.quantity }, stockVersion: { increment: 1 } },
-        });
-        if (result.count !== 1) {
+        const taken = await takeStock(tx, item, { id: buyerId, type: "user" });
+        if (!taken.ok) {
           throw new AppError(`Insufficient stock for "${item.productTitle}"`, 409);
         }
-        const stock = await tx.product.findUnique({ where: { id: item.productId }, select: { id: true, stock: true, stockVersion: true, status: true, isActive: true } });
-        if (stock) await enqueueProductStockDepleted(tx, { product: stock, stockDecrementedBy: item.quantity, actorId: buyerId, actorType: "user" });
+        item.kitParts = taken.kitParts;
       }
 
       // Debit buyer wallet if applicable
@@ -584,6 +581,7 @@ class PaymentsService {
             currency: item.currency,
             productTitle: item.productTitle,
             atTradePrice: item.atTradePrice,
+            kitParts: item.kitParts as Prisma.InputJsonValue | undefined,
           })),
         });
 
@@ -688,7 +686,7 @@ class PaymentsService {
       }
 
       return { checkoutId: checkout.id, orderIds };
-    }, { isolationLevel: "Serializable" }).catch((error: unknown) => {
+    }, { isolationLevel: "Serializable" })).catch((error: unknown) => {
       if (lostRace(error)) throw new AppError("Lots of people are ordering right now. Please try again.", 409, undefined, "TRY_AGAIN");
       throw error;
     });
@@ -860,10 +858,7 @@ class PaymentsService {
     try {
       await prisma.$transaction(async (tx) => {
         for (const item of pricedItems) {
-          await tx.product.update({
-            where: { id: item.productId },
-            data: { stock: { increment: item.quantity }, stockVersion: { increment: 1 } },
-          });
+          await returnStock(tx, { ...item, kitParts: item.kitParts });
         }
 
         if (walletDeduction > 0) {

@@ -1,0 +1,133 @@
+/** Sellers of foodstuffs and cooked food: adding the other side, one Today list, and how each side is doing (handbook CX07 and CX09). */
+import type { Prisma } from "@prisma/client";
+
+import { prisma } from "../../lib/prisma";
+import { resolveMarketCode } from "../../shared/currency";
+import { AppError } from "../../shared/errors/app-error";
+import { recordAudit } from "../../shared/utils/audit";
+import { partLine } from "../products/kit-contents";
+import { readKitParts } from "../products/kit-stock";
+import { vendorMarketsService } from "../vendors/vendor-markets.service";
+import { BUYER_COUNTED_ORDER_STATUSES } from "../vendors/vendor-offer-audience.service";
+import { localDay } from "./home-cook-eligibility";
+import { homeCookSetupService, requireKitchen, sellsFoodstuffs } from "./home-cook-setup.service";
+import { dayToDate } from "./kitchen-calendar";
+import { ordersFor } from "./kitchen-prep.service";
+
+/** Cooked food, chef visits and events are the Home Cook side. Everything else is foodstuffs. */
+const COOKED = { OR: [{ mealMethod: { not: null } }, { bookingId: { not: null } }, { sessionId: { not: null } }] } satisfies Prisma.OrderWhereInput;
+const PACKED = { mealMethod: null, bookingId: null, sessionId: null } satisfies Prisma.OrderWhereInput;
+const TO_PACK = ["PAID", "CONFIRMED", "PROCESSING", "PAYMENT_SECURED", "VENDOR_CONFIRMED"] as const;
+const isCooked = (order: { mealMethod: string | null; bookingId: string | null; sessionId: string | null }) => Boolean(order.mealMethod || order.bookingId || order.sessionId);
+
+export interface TodayItem {
+  key: string;
+  kind: "PACK" | "COOK" | "VISIT" | "EVENT";
+  /** Opens the right screen: an Eki order, an outside order, a booking or an event date. */
+  open: { type: "ORDER" | "OUTSIDE_ORDER" | "BOOKING" | "EVENT"; id: string };
+  title: string;
+  who: string;
+  lines: string[];
+  /** Local time, "2026-12-22 16:00". The list is in this order. */
+  at: string;
+  until: string | null;
+  ready: boolean;
+}
+
+/** One list for the day in time order: foodstuff orders waiting to be packed, then food to cook by its time. */
+export async function todayList(userId: string, now = new Date()) {
+  const { vendor, profile } = await requireKitchen(userId);
+  const date = localDay(now, profile.timeZone);
+  const clock = new Intl.DateTimeFormat("en-GB", { timeZone: profile.timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const localTime = (at: Date) => `${localDay(at, profile.timeZone)} ${clock.format(at)}`;
+  const [packs, cooked, visits, events] = await Promise.all([
+    sellsFoodstuffs(vendor.sellingCategories)
+      ? prisma.order.findMany({ where: { vendorId: vendor.id, ...PACKED, status: { in: [...TO_PACK] } }, select: { id: true, orderNumber: true, createdAt: true, buyer: { select: { name: true } }, items: { select: { quantity: true, productTitle: true, kitParts: true } } }, orderBy: { createdAt: "asc" }, take: 200 })
+      : [],
+    ordersFor(vendor.id, date),
+    prisma.serviceBooking.findMany({ where: { vendorId: vendor.id, kind: "PRIVATE_CHEF", status: "BOOKED", date: dayToDate(date) }, select: { id: true, occasion: true, fromTime: true, guests: true, area: true, buyer: { select: { name: true } } } }),
+    prisma.experienceSession.findMany({ where: { vendorId: vendor.id, status: "OPEN", date: dayToDate(date) }, select: { id: true, fromTime: true, toTime: true, experience: { select: { product: { select: { title: true } } } }, _count: { select: { tickets: { where: { order: { status: { in: BUYER_COUNTED_ORDER_STATUSES } } } } } } } }),
+  ]);
+  const first = (name: string) => name.split(" ")[0] || "Buyer";
+  const items: TodayItem[] = [
+    ...packs.map((order): TodayItem => ({
+      key: order.id, kind: "PACK", open: { type: "ORDER", id: order.id }, title: order.orderNumber, who: first(order.buyer.name), at: localTime(order.createdAt), until: null, ready: false,
+      lines: order.items.flatMap((item) => [`${item.quantity} × ${item.productTitle}`, ...readKitParts(item.kitParts).map((part) => `   ${partLine({ ...part, quantity: part.quantity * item.quantity })}`)]),
+    })),
+    ...cooked.sure.filter((order) => order.status !== "DONE").map((order): TodayItem => ({
+      key: order.id, kind: "COOK", open: { type: order.kind === "EKI" ? "ORDER" : "OUTSIDE_ORDER", id: order.id }, title: order.number, who: order.buyer, at: `${date} ${order.from}`, until: order.to || null, ready: order.status === "READY",
+      lines: order.lines.map((line) => `${line.quantity} × ${[line.title, line.size, ...line.choices.map((choice) => choice.label)].filter(Boolean).join(", ")}`),
+    })),
+    ...visits.map((visit): TodayItem => ({ key: visit.id, kind: "VISIT", open: { type: "BOOKING", id: visit.id }, title: visit.occasion, who: first(visit.buyer.name), at: `${date} ${visit.fromTime}`, until: null, ready: false, lines: [`${visit.guests} guests, ${visit.area}`] })),
+    ...events.map((event): TodayItem => ({ key: event.id, kind: "EVENT", open: { type: "EVENT", id: event.id }, title: event.experience.product.title, who: "", at: `${date} ${event.fromTime}`, until: event.toTime, ready: false, lines: [`${event._count.tickets} booked`] })),
+  ];
+  items.sort((a, b) => a.at.localeCompare(b.at) || a.key.localeCompare(b.key));
+  return { date, toPack: packs.length, toCook: items.length - packs.length, items };
+}
+
+const PERIODS = { "30d": 30, "90d": 90, all: null } as const;
+
+/** CX09. Earnings are what this seller keeps from paid orders, before any withdrawal fee. */
+export async function sidesReport(userId: string, rawPeriod: unknown, now = new Date()) {
+  const { vendor } = await requireKitchen(userId);
+  const period = typeof rawPeriod === "string" && rawPeriod in PERIODS ? (rawPeriod as keyof typeof PERIODS) : "30d";
+  const days = PERIODS[period];
+  const counted = { vendorId: vendor.id, status: { in: BUYER_COUNTED_ORDER_STATUSES }, ...(days ? { createdAt: { gte: new Date(now.getTime() - days * 86_400_000) } } : {}) } satisfies Prisma.OrderWhereInput;
+  const [orders, kits, other] = await Promise.all([
+    prisma.order.findMany({ where: { ...counted, currency: { equals: vendor.currency, mode: "insensitive" } }, select: { id: true, buyerId: true, vendorEarnings: true, mealMethod: true, bookingId: true, sessionId: true } }),
+    prisma.kit.findMany({ where: { vendorId: vendor.id }, select: { productId: true, mealId: true, product: { select: { title: true } }, meal: { select: { product: { select: { title: true } } } } } }),
+    prisma.order.count({ where: { ...counted, NOT: { currency: { equals: vendor.currency, mode: "insensitive" } } } }),
+  ]);
+  const side = (rows: typeof orders) => ({
+    earningsMinor: rows.reduce((sum, order) => sum + order.vendorEarnings, 0),
+    // A deposit and its balance are one booking.
+    orders: new Set(rows.map((order) => order.bookingId ?? order.id)).size,
+    buyers: new Set(rows.map((order) => order.buyerId)).size,
+  });
+  const cooked = orders.filter(isCooked);
+  const packed = orders.filter((order) => !isCooked(order));
+  const packedBuyers = new Set(packed.map((order) => order.buyerId));
+  const sold = kits.length === 0 ? [] : await prisma.orderItem.findMany({
+    where: { productId: { in: kits.flatMap((kit) => [kit.productId, ...(kit.mealId ? [kit.mealId] : [])]) }, order: counted }, select: { productId: true, orderId: true }, distinct: ["productId", "orderId"],
+  });
+  const ordersOf = (productId: string | null) => sold.filter((line) => line.productId === productId).length;
+  return {
+    period, currency: vendor.currency, otherCurrencyOrders: other,
+    foodstuffs: side(packed), homeCook: side(cooked),
+    both: { ...side(orders), buyersOfBoth: new Set(cooked.map((order) => order.buyerId).filter((id) => packedBuyers.has(id))).size },
+    kits: kits.map((kit) => ({ id: kit.productId, name: kit.product.title, dish: kit.meal?.product.title ?? null, kitOrders: ordersOf(kit.productId), dishOrders: kit.mealId ? ordersOf(kit.mealId) : null })),
+  };
+}
+
+/** CX07 for a cook. The store, its link, buyers, reviews, earnings and membership are untouched. */
+export async function addFoodstuffs(userId: string) {
+  const { vendor } = await requireKitchen(userId);
+  if (!sellsFoodstuffs(vendor.sellingCategories)) {
+    if (!vendor.country || !resolveMarketCode(vendor.country)) throw new AppError(`Foodstuffs isn't open in ${vendor.country ?? "your country"} yet. Your kitchen stays as it is.`, 409, undefined, "FOODSTUFFS_NOT_OPEN_HERE");
+    const country = vendor.country;
+    await prisma.$transaction(async (tx) => {
+      // A second tap waits here for the first one, then finds everything done.
+      await tx.vendorSellingCategory.createMany({ data: { vendorId: vendor.id, category: "FOODSTUFFS", status: "APPROVED" }, skipDuplicates: true });
+      await vendorMarketsService.ensureInitialAssignment(vendor.id, country, tx);
+    });
+    await recordAudit({ actorId: userId, action: "vendor.category.added", entityType: "Vendor", entityId: vendor.id, metadata: { category: "FOODSTUFFS" } });
+  }
+  return homeCookSetupService.getState(userId);
+}
+
+/** Admin: how sellers and buyers use both sides, over a period. */
+export async function bothSidesTotals(rawDays: unknown, now = new Date()) {
+  const days = [7, 30, 90, 365].includes(Number(rawDays)) ? Number(rawDays) : 30;
+  const since = new Date(now.getTime() - days * 86_400_000);
+  const counted = { isTest: false, status: { in: BUYER_COUNTED_ORDER_STATUSES }, createdAt: { gte: since } } satisfies Prisma.OrderWhereInput;
+  const realSeller = { isTest: false, isSuspended: false, closedAt: null } satisfies Prisma.VendorWhereInput;
+  const [cooks, both, checkouts, kitsOnSale, kitOrders, dishOrders] = await Promise.all([
+    prisma.vendor.count({ where: { ...realSeller, sellingCategories: { some: { category: "HOME_COOK", status: "APPROVED" } } } }),
+    prisma.vendor.count({ where: { ...realSeller, AND: [{ sellingCategories: { some: { category: "HOME_COOK", status: "APPROVED" } } }, { sellingCategories: { some: { category: "FOODSTUFFS" } } }] } }),
+    prisma.checkout.count({ where: { AND: [{ orders: { some: { ...counted, ...COOKED } } }, { orders: { some: { ...counted, ...PACKED } } }] } }),
+    prisma.kit.count({ where: { product: { isActive: true }, vendor: realSeller } }),
+    prisma.order.count({ where: { ...counted, items: { some: { product: { isKit: true } } } } }),
+    prisma.order.count({ where: { ...counted, items: { some: { product: { meal: { kit: { isNot: null } } } } } } }),
+  ]);
+  return { days, approvedCooks: cooks, sellersOfBoth: both, ordersWithBoth: checkouts, kitsOnSale, kitOrders, dishOrders };
+}

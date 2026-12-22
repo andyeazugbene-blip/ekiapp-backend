@@ -75,7 +75,7 @@ export interface Listing {
 /** The cook's own foodstuffs. Meals are never ingredients. The cost is what the cook paid, not the price in their shop. */
 export async function ownListings(vendorId: string, currency: string, ids?: string[]): Promise<Listing[]> {
   const rows = await prisma.product.findMany({
-    where: { vendorId, offerType: "FOODSTUFF", ...(ids ? { id: { in: ids } } : {}) },
+    where: { vendorId, offerType: "FOODSTUFF", isKit: false, ...(ids ? { id: { in: ids } } : {}) },
     select: { id: true, title: true, weightGrams: true, weightUnit: true, costAmount: true, costCurrency: true, stock: true, isActive: true }, orderBy: { title: "asc" }, take: 500,
   });
   return rows.map((row) => ({
@@ -87,7 +87,7 @@ export async function ownListings(vendorId: string, currency: string, ids?: stri
 /** Foodstuffs from the suppliers this cook saved, at the price this cook pays. */
 export async function supplierListings(cook: { id: string; userId: string; currency: string }): Promise<Listing[]> {
   const rows = await prisma.product.findMany({
-    where: { offerType: "FOODSTUFF", vendor: { cooksSupplied: { some: { cookId: cook.id, saved: true } } } },
+    where: { offerType: "FOODSTUFF", isKit: false, vendor: { cooksSupplied: { some: { cookId: cook.id, saved: true } } } },
     select: { id: true, title: true, weightGrams: true, weightUnit: true, priceInCents: true, currency: true, stock: true, isActive: true, status: true, vendor: { select: { id: true, storeName: true, isSuspended: true, closedAt: true } } },
     orderBy: [{ vendorId: "asc" }, { title: "asc" }], take: 2000,
   });

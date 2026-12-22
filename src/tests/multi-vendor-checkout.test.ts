@@ -19,6 +19,7 @@ import path from "path";
 
 const schemaSource = fs.readFileSync(path.join(__dirname, "..", "..", "prisma", "schema.prisma"), "utf8");
 const paymentsServiceSource = fs.readFileSync(path.join(__dirname, "..", "modules", "payments", "payments.service.ts"), "utf8");
+const kitStockSource = fs.readFileSync(path.join(__dirname, "..", "modules", "products", "kit-stock.ts"), "utf8");
 const stripeServiceSource = fs.readFileSync(path.join(__dirname, "..", "modules", "stripe", "stripe.service.ts"), "utf8");
 const ordersServiceSource = fs.readFileSync(path.join(__dirname, "..", "modules", "orders", "orders.service.ts"), "utf8");
 
@@ -190,9 +191,9 @@ describe("Multi-Vendor Stock Safety", () => {
     const transactionBlock = paymentsServiceSource.match(/prisma\.\$transaction\(async \(tx\) => \{[\s\S]*?\n {4}\}\);/);
     expect(transactionBlock).not.toBeNull();
     const body = transactionBlock![0];
-    expect(body).toMatch(/stock: \{ gte: item\.quantity \}/);
-    expect(body).toMatch(/stock: \{ decrement: item\.quantity \}/);
-    expect(body).toMatch(/if \(result\.count !== 1\)/);
+    expect(body).toMatch(/const taken = await takeStock\(tx, item[\s\S]*?if \(!taken\.ok\)/);
+    expect(kitStockSource).toMatch(/stock: \{ decrement: quantity \}/);
+    expect(kitStockSource).toMatch(/if \(result\.count !== 1\) return false/);
   });
 
   it("if one vendor item is out of stock, entire checkout fails — the insufficient-stock throw happens inside the transaction, not after it", () => {
@@ -202,14 +203,15 @@ describe("Multi-Vendor Stock Safety", () => {
   });
 
   it("failed payment restores stock for ALL vendor groups — the payment_intent.payment_failed handler increments stock back", () => {
-    expect(stripeServiceSource).toMatch(/stock: \{ increment: item\.quantity \}/);
+    expect(stripeServiceSource).toMatch(/await returnStock\(tx, item\)/);
+    expect(kitStockSource).toMatch(/stock: \{ increment: quantity \}/);
   });
 
   it("concurrent checkouts cannot oversell — the decrement is a guarded conditional update, not a read-then-write", () => {
     // A real read-then-write (findUnique + check + update) would race; the
     // actual code uses updateMany's WHERE clause as the atomic guard so
     // Postgres itself serializes concurrent decrements against the same row.
-    expect(paymentsServiceSource).toMatch(/tx\.product\.updateMany\(\{\s*where: \{ id: item\.productId, isActive: true, stock: \{ gte: item\.quantity \} \}/);
+    expect(kitStockSource).toMatch(/tx\.product\.updateMany\(\{\s*where: \{ id: productId, isActive: true, stock: \{ gte: quantity \}, \.\.\.where \}/);
   });
 });
 

@@ -18,6 +18,7 @@ import type {
 } from "./products.types";
 import { launchSettingsService } from "../admin/launch-settings.service";
 import { countryNamesForMarketCode, resolveMarketCode } from "../../shared/currency";
+import { describeKit } from "./kit-contents";
 import { decodeRankCursor, encodeRankCursor, productScore } from "./product-ranking";
 
 // Acceptance audit fix: a suspended vendor must not be able to write
@@ -241,6 +242,9 @@ export const productsService = {
     if (product.offerType === "MEAL") {
       throw new AppError("Open this meal from your Home Cook menu to change it", 409, null, "IS_A_MEAL");
     }
+    if (product.isKit) {
+      throw new AppError("This is an ingredient kit. Update the app, then open it from your foodstuffs to change it.", 409, null, "IS_A_KIT");
+    }
 
     // currency is destructured out and discarded even though UpdateProductInput
     // no longer declares it — a product's currency always inherits from its
@@ -454,6 +458,7 @@ export const productsService = {
     if (!product || !product.isActive || product.vendor.isTest !== viewerIsTest) {
       throw new AppError("Product not found", 404);
     }
-    return product;
+    // Every app version shows the description, so what is in a kit is always there to read before buying.
+    return product.isKit ? { ...product, description: await describeKit(product.id, product.description) } : product;
   },
 };

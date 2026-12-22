@@ -47,7 +47,7 @@ export const vendorDashboardService = {
   async getDashboard(userId: string): Promise<VendorDashboardData> {
     const vendor = await prisma.vendor.findUnique({
       where: { userId },
-      select: { id: true, storeName: true, country: true, verificationStatus: true },
+      select: { id: true, storeName: true, country: true, currency: true, verificationStatus: true },
     });
     if (!vendor) {
       throw new AppError("Vendor profile required", 403);
@@ -67,7 +67,7 @@ export const vendorDashboardService = {
         },
       }),
       prisma.product.count({
-        where: { vendorId: vendor.id, isActive: true, stock: { lte: 5 } },
+        where: { vendorId: vendor.id, isActive: true, isKit: false, stock: { lte: 5 } },
       }),
       prisma.message.count({
         where: {
@@ -216,7 +216,7 @@ export const vendorDashboardService = {
         salesThisMonth,
         pendingPayout: wallet?.pendingBalance ?? 0,
         availableBalance: wallet?.availableBalance ?? 0,
-        currency: wallet?.currency ?? "usd",
+        currency: wallet?.currency ?? vendor.currency,
       },
       insights: {
         bestSellingProduct: bestSelling[0]?.productTitle ?? null,
@@ -231,7 +231,7 @@ export const vendorDashboardService = {
         salesToday,
         salesThisWeek,
         salesThisMonth,
-        currency: wallet?.currency ?? "usd",
+        currency: wallet?.currency ?? vendor.currency,
         pendingPayout: wallet?.pendingBalance ?? 0,
         availableBalance: wallet?.availableBalance ?? 0,
         bestSellingProduct: bestSelling[0]?.productTitle ?? null,
@@ -312,7 +312,7 @@ export const vendorDashboardService = {
   async getEarnings(userId: string): Promise<VendorEarningsData> {
     const vendor = await prisma.vendor.findUnique({
       where: { userId },
-      select: { id: true },
+      select: { id: true, currency: true },
     });
     if (!vendor) {
       throw new AppError("Vendor profile required", 403);
@@ -360,7 +360,7 @@ export const vendorDashboardService = {
       salesToday,
       salesThisWeek,
       salesThisMonth,
-      currency: wallet?.currency ?? "usd",
+      currency: wallet?.currency ?? vendor.currency,
       recentPayouts,
     };
   },

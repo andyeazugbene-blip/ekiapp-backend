@@ -1,3 +1,5 @@
+import type { KitPartSnapshot } from "../products/kit-stock";
+
 export type CreatePaymentIntentItemInput = {
   productId: string;
   quantity: number;
@@ -43,6 +45,9 @@ export type PricedOrderItem = {
   atTradePrice: boolean;
   shoppingListId: string | null;
   weightGrams: number;
+  isKit: boolean;
+  /** What a kit took from its parts, set when the stock is reserved. */
+  kitParts?: KitPartSnapshot[];
 };
 
 export type CreatePaymentIntentResponse = {

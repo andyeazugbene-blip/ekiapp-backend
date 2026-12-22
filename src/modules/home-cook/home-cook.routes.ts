@@ -7,6 +7,7 @@ import { require2fa } from "../../middlewares/require-2fa";
 import { AppError } from "../../shared/errors/app-error";
 import { asyncHandler } from "../../shared/utils/async-handler";
 import { requireAuditReason } from "../../shared/utils/audit";
+import { addFoodstuffs, bothSidesTotals, sidesReport, todayList } from "./both-sides.service";
 import { bookingsService, cancelForLateBalance } from "./bookings.service";
 import { chefService } from "./chef.service";
 import { cookingDaysService } from "./cooking-days.service";
@@ -21,6 +22,7 @@ import { homeCookSetupService } from "./home-cook-setup.service";
 import { kitchenChangesService } from "./kitchen-changes.service";
 import { kitchenPrepService } from "./kitchen-prep.service";
 import { kitchenScheduleService } from "./kitchen-schedule.service";
+import { kitsService } from "./kits.service";
 import { manualOrdersService } from "./manual-orders.service";
 import { marketFoodRulesService } from "./market-food-rules.service";
 import { mealsService } from "./meals.service";
@@ -219,6 +221,36 @@ homeCookRouter.delete("/me/shopping/:id", asyncHandler(async (request, response)
   response.status(204).end();
 }));
 
+// Ingredient kits, and sellers who run both sides.
+homeCookRouter.get("/me/kits/for-meal/:mealId", asyncHandler(async (request, response) => {
+  response.json(await kitsService.forMeal(userId(request), String(request.params.mealId)));
+}));
+homeCookRouter.post("/me/kits", asyncHandler(async (request, response) => {
+  response.status(201).json(await kitsService.create(userId(request), body(request)));
+}));
+homeCookRouter.get("/me/kits/:id", asyncHandler(async (request, response) => {
+  response.json(await kitsService.get(userId(request), String(request.params.id)));
+}));
+homeCookRouter.put("/me/kits/:id", asyncHandler(async (request, response) => {
+  response.json(await kitsService.update(userId(request), String(request.params.id), body(request)));
+}));
+homeCookRouter.put("/me/kits/:id/on-sale", asyncHandler(async (request, response) => {
+  response.json(await kitsService.setOnSale(userId(request), String(request.params.id), body(request)));
+}));
+homeCookRouter.delete("/me/kits/:id", asyncHandler(async (request, response) => {
+  await kitsService.remove(userId(request), String(request.params.id));
+  response.status(204).end();
+}));
+homeCookRouter.get("/me/today", asyncHandler(async (request, response) => {
+  response.json(await todayList(userId(request)));
+}));
+homeCookRouter.get("/me/sides", asyncHandler(async (request, response) => {
+  response.json(await sidesReport(userId(request), request.query.period));
+}));
+homeCookRouter.post("/me/foodstuffs", asyncHandler(async (request, response) => {
+  response.json(await addFoodstuffs(userId(request)));
+}));
+
 homeCookRouter.get("/me/outside-orders", asyncHandler(async (request, response) => {
   response.json(await manualOrdersService.list(userId(request)));
 }));
@@ -380,6 +412,10 @@ adminHomeCookRouter.post("/kitchens/:vendorId/checks/:key", canReview, asyncHand
 }));
 adminHomeCookRouter.post("/kitchens/:vendorId/decision", canReview, asyncHandler(async (request, response) => {
   response.json(await homeCookReviewService.decide(String(request.params.vendorId), body(request), userId(request), request));
+}));
+
+adminHomeCookRouter.get("/both-sides", canRead, asyncHandler(async (request, response) => {
+  response.json(await bothSidesTotals(request.query.days));
 }));
 
 adminHomeCookRouter.get("/food-reports", canRead, asyncHandler(async (request, response) => {

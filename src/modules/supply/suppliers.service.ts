@@ -16,7 +16,7 @@ import { tradePricesFor } from "./trade-prices";
 const ASK_AGAIN_DAYS = 30;
 const CODE = /^[a-z0-9]{10}$/;
 const newCode = () => Array.from(crypto.randomBytes(10), (byte) => "abcdefghjkmnpqrstuvwxyz23456789"[byte % 31]).join("");
-const LISTED = { offerType: "FOODSTUFF" as const, isActive: true, status: "PUBLISHED" as const };
+const LISTED = { offerType: "FOODSTUFF" as const, isKit: false, isActive: true, status: "PUBLISHED" as const };
 const linkFor = (code: string) => `${publicOrigin()}/supplier/${code}`;
 
 async function requireSupplier(userId: string) {
@@ -126,7 +126,7 @@ export const suppliersService = {
       return { productId: requiredText(row.productId, "Listing", 60), priceMinor: optionalWholeNumber(row.tradeMinor, "Trade price", 1, 100_000_000), minQuantity: optionalWholeNumber(row.minQuantity, "Smallest order", 1, 10_000) ?? 1 };
     });
     if (new Set(items.map((item) => item.productId)).size !== items.length) throw new AppError("The same listing is there twice", 400);
-    const own = await prisma.product.findMany({ where: { id: { in: items.map((item) => item.productId) }, vendorId: vendor.id, offerType: "FOODSTUFF" }, select: { id: true, title: true, priceInCents: true } });
+    const own = await prisma.product.findMany({ where: { id: { in: items.map((item) => item.productId) }, vendorId: vendor.id, offerType: "FOODSTUFF", isKit: false }, select: { id: true, title: true, priceInCents: true } });
     for (const item of items) {
       const product = own.find((entry) => entry.id === item.productId);
       if (!product) throw new AppError("Choose one of your own foodstuffs", 400);

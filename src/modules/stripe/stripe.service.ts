@@ -23,6 +23,7 @@ import { emailTemplates } from "../../lib/email-templates";
 import { stripeIdentityService } from "../verification/stripe-identity.service";
 import { communicationService } from "../communications/communication.service";
 import { ledgerService } from "../ledger/ledger.service";
+import { returnStock } from "../products/kit-stock";
 import { renewalsService } from "../regular-deliveries/renewals.service";
 import { campaignContributionsService } from "../community-buy/campaign-contributions.service";
 import { campaignAuthorisationService } from "../community-buy/campaign-authorisation.service";
@@ -1362,7 +1363,7 @@ class StripeWebhookService {
 
         const checkout = await tx.checkout.findUnique({
           where: { id: checkoutId },
-          include: { orders: { include: { items: { select: { productId: true, quantity: true } } } } },
+          include: { orders: { include: { items: { select: { productId: true, quantity: true, kitParts: true } } } } },
         });
 
         if (!checkout || checkout.status !== PaymentStatus.PENDING) {
@@ -1396,15 +1397,7 @@ class StripeWebhookService {
             data: { status: PaymentStatus.FAILED, processedAt: new Date(), ...this.paymentFailureFields(paymentIntent) },
           });
 
-          // Restore stock (batched)
-          await Promise.all(
-            order.items.map((item) =>
-              tx.product.update({
-                where: { id: item.productId },
-                data: { stock: { increment: item.quantity }, stockVersion: { increment: 1 } },
-              }),
-            ),
-          );
+          for (const item of order.items) await returnStock(tx, item);
         }
 
         // Restore wallet deduction if any
@@ -1525,9 +1518,9 @@ class StripeWebhookService {
   ): Promise<void> {
     await tx.payment.updateMany({ where: { id: paymentId, status: PaymentStatus.PENDING }, data: { status: PaymentStatus.FAILED, processedAt: new Date(), ...failure } });
     await tx.order.updateMany({ where: { id: orderId, status: "PENDING" }, data: { status: "FAILED" } });
-    const items = await tx.orderItem.findMany({ where: { orderId }, select: { productId: true, quantity: true } });
+    const items = await tx.orderItem.findMany({ where: { orderId }, select: { productId: true, quantity: true, kitParts: true } });
     for (const item of items) {
-      await tx.product.update({ where: { id: item.productId }, data: { stock: { increment: item.quantity }, stockVersion: { increment: 1 } } });
+      await returnStock(tx, item);
     }
   }
 
@@ -1748,7 +1741,7 @@ class StripeWebhookService {
             orders: {
               include: {
                 payment: { select: { id: true, vendorEarningsAmount: true, currency: true } },
-                items: { select: { productId: true, quantity: true } },
+                items: { select: { productId: true, quantity: true, kitParts: true } },
               },
             },
           },
@@ -1897,10 +1890,7 @@ class StripeWebhookService {
 
           // Restore stock
           for (const item of order.items) {
-            await tx.product.update({
-              where: { id: item.productId },
-              data: { stock: { increment: item.quantity }, stockVersion: { increment: 1 } },
-            });
+            await returnStock(tx, item);
           }
         }
 

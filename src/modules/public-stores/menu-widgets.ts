@@ -34,6 +34,12 @@ export const MENU_STYLES = `<style>
     .meal-lead{margin:0 0 10px;color:#4b5563;font-size:15px}
     .meal-allergens{margin:14px 0;padding:14px 16px;border-radius:12px;background:#fff6d6;color:#4a3a00;font-size:14px}
     .meal-allergens p{margin:2px 0}
+    .kit-offer{margin:24px 0 8px;padding:18px;border:1px solid #cbd8ce;border-radius:14px;background:#fff}
+    .kit-offer h2{margin:0 0 6px;font-size:17px;line-height:1.35}
+    .kit-offer p{margin:0 0 8px;font-size:14px;color:#4b5563}
+    .kit-offer a{color:#134f3b;font-weight:700;text-decoration:underline}
+    .kit-offer button{min-height:46px;padding:0 22px;border:1px solid #134f3b;border-radius:12px;background:#fff;color:#134f3b;font-size:15px;font-weight:800}
+    .kit-offer .say{margin:10px 0 0}
     .meal-page details{margin:10px 0;font-size:14px;color:#374151}
     .meal-page summary{min-height:44px;display:flex;align-items:center;font-weight:700;cursor:pointer}
     .meal-page fieldset{margin:22px 0 0;padding:0;border:0;min-width:0}

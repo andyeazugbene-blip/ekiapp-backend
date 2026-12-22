@@ -25,7 +25,7 @@ async function processCartCleanup(_job: Job<CartCleanupJobData>): Promise<void> 
       },
     },
     include: {
-      items: { select: { productId: true, quantity: true } },
+      items: { select: { productId: true, quantity: true, kitParts: true } },
       payment: { select: { id: true, stripePaymentIntentId: true } },
     },
   });

@@ -7,6 +7,8 @@ import { experiencesService } from "../home-cook/experiences.service";
 import { homeCookPageData, renderServicesSection, renderTicketPage, type StoreServices } from "./booking-pages";
 import type { PublicMenu } from "../home-cook/meal-basket.service";
 import { renderMealBody } from "./meal-page";
+import { kitForDish, type DishKit } from "../home-cook/kits.service";
+import { partLine } from "../products/kit-contents";
 import { renderFillThePot } from "./share-cards";
 import { MENU_STYLES, mealPath, renderMealBasketScript, renderMenuSection, renderSectionTabs, type MenuMeal } from "./menu-widgets";
 import { readOrderTrackToken } from "./order-track-link";
@@ -989,14 +991,14 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
 }
 
 /** One meal, with its choices, dates and allergens. */
-function renderMealPage(store: PublicStore, menu: PublicMenu, meal: MenuMeal, features: WebStoreFeatures): string {
+function renderMealPage(store: PublicStore, menu: PublicMenu, meal: MenuMeal, features: WebStoreFeatures, kit: DishKit | null): string {
   const shared = { ...meal, priceInCents: meal.fromPriceInCents, currency: menu.currency, category: null, stock: meal.soldOut || menu.paused ? 0 : 1 };
   return `${baseStyles(`${meal.title} | ${store.storeName}`, meal.description || meal.title, productHead(store, shared, `${publicOrigin()}${mealPath(store.storeSlug, meal.id)}`) + WIDGET_STYLES + MENU_STYLES)}
   <div class="shell">
     ${renderAppBar(store, features)}
     ${renderTopbar(`<a class="top-btn" id="meal-cart-button" href="/store/${encodeURIComponent(store.storeSlug)}/cart">View Cart</a>`)}
     <div class="container">${renderNewBuyerBanner(features)}</div>
-    ${renderMealBody(store, menu, meal, features.appPrompts)}
+    ${renderMealBody(store, menu, meal, features.appPrompts, kit)}
   </div>
 </body>
 </html>`;
@@ -1341,6 +1343,12 @@ function renderStoreDirectoryPage(stores: PublicStore[]): string {
 </html>`;
 }
 
+/** What is in a kit, each part with its own food information. */
+function renderKitContents(kit: NonNullable<PublicProduct["kit"]>): string {
+  return `<div class="desc kit-contents"><strong>Serves ${kit.serves}. What's in the kit</strong>
+            <ul style="margin:8px 0 0;padding-left:18px">${kit.parts.map((part) => `<li style="margin:6px 0">${escape(partLine(part))}${part.about ? `<br><small>${escape(part.about)}</small>` : ""}</li>`).join("")}</ul></div>`;
+}
+
 function renderProductPage(store: PublicStore, product: PublicProduct, features: WebStoreFeatures): string {
   const cartHref = `/store/${encodeURIComponent(store.storeSlug)}/cart`;
   return `${baseStyles(`${product.title} | ${store.storeName}`, product.description || product.title, productHead(store, product) + WIDGET_STYLES)}
@@ -1365,7 +1373,8 @@ function renderProductPage(store: PublicStore, product: PublicProduct, features:
             <span>Delivery 2-4 days</span>
           </div>
           <p class="product-price" id="detail-price" style="font-size:34px;margin-top:12px" data-base-price="${product.priceInCents}" data-currency="${escape(product.currency)}">${escape(formatPrice(product.priceInCents, product.currency))}</p>
-          <div class="desc">${escape(product.description || `Freshly packed ${product.title}. Sourced directly from trusted African foodstuff vendors and prepared for fast secure checkout.`)}</div>
+          ${product.kit && !product.description ? "" : `<div class="desc">${escape(product.description || `Freshly packed ${product.title}. Sourced directly from trusted African foodstuff vendors and prepared for fast secure checkout.`)}</div>`}
+          ${product.kit ? renderKitContents(product.kit) : ""}
           <div class="qty-row">
             <label>Quantity</label>
             <div class="qty-control">
@@ -2320,7 +2329,8 @@ export async function getPublicStoreMealPage(request: Request, response: Respons
       response.status(404).send(renderNotFound(slug));
       return;
     }
-    const page = renderMealPage(store, menu, meal, await loadWebStoreFeatures(store));
+    const [features, kit] = await Promise.all([loadWebStoreFeatures(store), kitForDish(store.vendorId, meal.id).catch(() => null)]);
+    const page = renderMealPage(store, menu, meal, features, kit);
     response.status(200).send(page.replace("</body>", renderRatesInit(rates, menu.currency) + (await renderMadeWithEki(store)) + "</body>"));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode ?? 500;
