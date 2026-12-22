@@ -108,12 +108,15 @@ export const kitchenScheduleService = {
     if (typeof month !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new AppError("Choose a month", 400);
     const from = `${month}-01`;
     const to = dateToDay(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)));
-    const [schedule, rules, use, days, orders] = await Promise.all([
+    const between = { gte: dayToDate(from), lte: dayToDate(to) };
+    const [schedule, rules, use, days, orders, booked, sessions] = await Promise.all([
       loadSchedule(prisma, vendor.id),
       loadDateRules(prisma, vendor.id, from, to),
       loadUse(prisma, vendor.id, from, to),
       prisma.cookingDay.findMany({ where: { vendorId: vendor.id, date: { gte: dayToDate(from), lte: dayToDate(to) } }, select: { id: true, date: true, name: true, status: true, points: { where: { status: { not: "CANCELLED" } }, select: { name: true, fromTime: true, toTime: true }, orderBy: { fromTime: "asc" } } }, orderBy: { date: "asc" } }),
       prisma.order.groupBy({ by: ["fulfilOn"], where: { vendorId: vendor.id, fulfilOn: { gte: dayToDate(from), lte: dayToDate(to) }, status: { notIn: ["PENDING", "FAILED", "CANCELLED", "REFUNDED"] } }, _count: { _all: true } }),
+      prisma.serviceBooking.findMany({ where: { vendorId: vendor.id, status: { in: ["BOOKED", "COMPLETED"] }, date: between }, orderBy: { fromTime: "asc" }, select: { id: true, kind: true, occasion: true, date: true, fromTime: true, guests: true } }),
+      prisma.experienceSession.findMany({ where: { vendorId: vendor.id, status: "OPEN", date: between }, orderBy: { fromTime: "asc" }, select: { id: true, date: true, fromTime: true, capacity: true, experience: { select: { product: { select: { title: true } } } } } }),
     ]);
     const paid = new Map(orders.map((row) => [row.fulfilOn ? dateToDay(row.fulfilOn) : "", row._count._all]));
     const dates = Array.from({ length: Number(to.slice(8)) }, (_, index) => {
@@ -127,6 +130,8 @@ export const kitchenScheduleService = {
         portions: use.get(date)?.portions ?? 0,
         orders: paid.get(date) ?? 0,
         cookingDays: days.filter((day) => dateToDay(day.date) === date).map((day) => ({ id: day.id, name: day.name, status: day.status, points: day.points.map((point) => ({ name: point.name, from: point.fromTime, to: point.toTime })) })),
+        bookings: booked.filter((entry) => dateToDay(entry.date) === date).map((entry) => ({ id: entry.id, kind: entry.kind, title: entry.occasion, from: entry.fromTime, guests: entry.guests })),
+        events: sessions.filter((entry) => dateToDay(entry.date) === date).map((entry) => ({ id: entry.id, title: entry.experience.product.title, from: entry.fromTime, seats: entry.capacity })),
       };
     });
     return { month, today: localDay(new Date(), profile.timeZone), paused: schedule?.input.paused ?? false, dates };

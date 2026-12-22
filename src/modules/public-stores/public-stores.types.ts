@@ -21,6 +21,10 @@ export interface PublicStore {
   totalProducts: number;
   deliveryCountries: string[];
   createdAt: Date;
+  /** Said to buyers while the seller is on a break; null when the store is open. */
+  awayText?: string | null;
+  /** The section the seller wants a shared link to open on: meals or foodstuffs. */
+  firstSection?: string | null;
   /** Set only for demo stores, which stay out of search engines. */
   isTest?: true;
 }

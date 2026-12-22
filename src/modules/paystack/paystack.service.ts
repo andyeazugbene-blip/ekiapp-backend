@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { Prisma } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
+import { assertNoBreak } from "../vendors/store-break";
 import { paystack } from "../../lib/paystack";
 import { logger } from "../../lib/logger";
 import { AppError } from "../../shared/errors/app-error";
@@ -132,6 +133,7 @@ export const paystackService = {
 
     // Get buyer email
     await assertSameAccountWorld(buyerId, [vendorId]);
+    await assertNoBreak([vendorId]);
     const accountIsTest = await viewerIsTest(buyerId);
     const buyer = await prisma.user.findUnique({ where: { id: buyerId }, select: { email: true } });
     if (!buyer) throw new AppError("Buyer not found", 404);

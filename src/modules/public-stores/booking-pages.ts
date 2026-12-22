@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 
 import { prisma } from "../../lib/prisma";
+import { assertNoBreak } from "../vendors/store-break";
 import { AppError } from "../../shared/errors/app-error";
 import { otpService } from "../auth/otp.service";
 import { bookingsService, readBookingToken } from "../home-cook/bookings.service";
@@ -275,6 +276,7 @@ async function storeForBooking(slug: string) {
   const vendor = await prisma.vendor.findUnique({ where: { storeSlug: slug }, select: { id: true, isTest: true, isSuspended: true } });
   if (!vendor || vendor.isSuspended) throw new AppError("Store not found", 404);
   if (vendor.isTest) throw new AppError("This is a demo store. Requests can't be sent from the web.", 403, undefined, "TEST_ACCOUNT_ISOLATION");
+  await assertNoBreak([vendor.id]);
   return vendor;
 }
 

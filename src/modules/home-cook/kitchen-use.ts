@@ -1,6 +1,7 @@
 import type { OrderStatus, Prisma } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
+import { BREAK_SELECT, isAway } from "../vendors/store-break";
 import type { PricedMealLine } from "./meal-basket.service";
 import { boxesBetween } from "./meal-box-dates";
 import { asDateRule, readWindows } from "./kitchen-schedule-rows";
@@ -79,8 +80,8 @@ export async function loadDateRules(client: Client, vendorId: string, from: stri
 }
 
 export async function loadSchedule(client: Client, vendorId: string) {
-  const row = await client.kitchenSchedule.findUnique({ where: { vendorId } });
+  const row = await client.kitchenSchedule.findUnique({ where: { vendorId }, include: { vendor: { select: BREAK_SELECT } } });
   if (!row) return null;
-  const input: ScheduleInput = { weekdays: row.weekdays, windows: readWindows(row.windows), noticeHours: row.noticeHours, horizonDays: row.horizonDays, dailyPortions: row.dailyPortions, paused: row.pausedAt !== null };
+  const input: ScheduleInput = { weekdays: row.weekdays, windows: readWindows(row.windows), noticeHours: row.noticeHours, horizonDays: row.horizonDays, dailyPortions: row.dailyPortions, paused: row.pausedAt !== null || isAway(row.vendor) };
   return { row, input };
 }

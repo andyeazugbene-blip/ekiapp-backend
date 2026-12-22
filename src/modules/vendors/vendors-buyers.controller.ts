@@ -2,7 +2,7 @@ import type { Request, Response } from "express";
 
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
-import { isOfferAudience, type OfferAudience } from "./vendor-offer-audience.service";
+import { isInactiveBuyer, isOfferAudience, type OfferAudience } from "./vendor-offer-audience.service";
 import { messagesService } from "../messages/messages.service";
 
 export async function sendVendorOffer(request: Request, response: Response): Promise<void> {
@@ -48,6 +48,9 @@ async function getVendorId(userId: string): Promise<string> {
   return vendor.id;
 }
 
+/** D04: the same rules as offers and Buyer insights, so the numbers agree. */
+const BUYER_FILTERS = ["regulars", "new", "quiet", "following", "waitlist"] as const;
+
 /**
  * GET /api/vendors/me/buyers
  * Returns buyers who have purchased from this vendor.
@@ -57,6 +60,15 @@ export async function listVendorBuyers(request: Request, response: Response): Pr
 
   const limit = Math.min(Math.max(Number(request.query.limit) || 20, 1), 100);
   const cursor = typeof request.query.cursor === "string" ? request.query.cursor : undefined;
+  const filter = BUYER_FILTERS.find((entry) => entry === request.query.filter);
+  if (request.query.filter !== undefined && !filter) throw new AppError("Unknown filter", 400);
+  // People who follow or wait but never bought stay a number: the seller hasn't been given their name.
+  const [follows, waiting] = await Promise.all([
+    prisma.vendorFollow.findMany({ where: { vendorId }, select: { userId: true } }),
+    prisma.demandAlert.findMany({ where: { vendorId, kind: "WAITLIST", status: "WAITING" }, select: { userId: true, email: true } }),
+  ]);
+  const following = new Set(follows.map((row) => row.userId));
+  const waitingIds = new Set(waiting.map((row) => row.userId));
 
   // Find distinct buyers who have orders with items from this vendor
   const orders = await prisma.order.findMany({
@@ -68,6 +80,7 @@ export async function listVendorBuyers(request: Request, response: Response): Pr
       id: true,
       buyerId: true,
       totalAmount: true,
+      currency: true,
       createdAt: true,
       buyer: { select: { id: true, name: true, avatar: true, country: true } },
     },
@@ -81,6 +94,7 @@ export async function listVendorBuyers(request: Request, response: Response): Pr
     country: string | null;
     totalOrders: number;
     totalSpent: number;
+    currency: string;
     lastOrderAt: Date;
     lastOrderId: string;
     avatar: string | null;
@@ -102,6 +116,7 @@ export async function listVendorBuyers(request: Request, response: Response): Pr
         country: order.buyer.country,
         totalOrders: 1,
         totalSpent: order.totalAmount,
+        currency: order.currency,
         lastOrderAt: order.createdAt,
         lastOrderId: order.id,
         avatar: order.buyer.avatar,
@@ -112,6 +127,12 @@ export async function listVendorBuyers(request: Request, response: Response): Pr
   // Sort by totalSpent desc, paginate
   let buyers = [...buyerMap.values()].sort((a, b) => b.totalSpent - a.totalSpent);
 
+  if (filter === "regulars") buyers = buyers.filter((buyer) => buyer.totalOrders >= 2);
+  if (filter === "new") buyers = buyers.filter((buyer) => buyer.totalOrders === 1);
+  if (filter === "quiet") buyers = buyers.filter((buyer) => isInactiveBuyer(buyer.lastOrderAt));
+  if (filter === "following") buyers = buyers.filter((buyer) => following.has(buyer.buyerId));
+  if (filter === "waitlist") buyers = buyers.filter((buyer) => waitingIds.has(buyer.buyerId));
+
   if (cursor) {
     const idx = buyers.findIndex((b) => b.buyerId === cursor);
     if (idx >= 0) buyers = buyers.slice(idx + 1);
@@ -121,7 +142,7 @@ export async function listVendorBuyers(request: Request, response: Response): Pr
   const items = buyers.slice(0, limit);
   const nextCursor = hasMore ? items[items.length - 1]?.buyerId ?? null : null;
 
-  response.status(200).json({ items, nextCursor });
+  response.status(200).json({ items, nextCursor, followers: following.size, waiting: new Set(waiting.map((row) => row.email)).size });
 }
 
 /**

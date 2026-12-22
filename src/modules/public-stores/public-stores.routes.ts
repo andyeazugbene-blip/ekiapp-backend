@@ -2,6 +2,7 @@ import { Router } from "express";
 
 import { optionalAuthenticate } from "../../middlewares/authenticate";
 import { appPassRateLimiter, emailCodeRateLimiter, paymentsRateLimiter, pollVoteRateLimiter } from "../../middlewares/rate-limit";
+import { launchSettingsService } from "../admin/launch-settings.service";
 import { asyncHandler } from "../../shared/utils/async-handler";
 import {
   confirmWebStoreFollow,
@@ -41,6 +42,12 @@ import { getTicketCalendar, postBookingAction, postBookingCode, postBookingReque
 
 /** Private links: whoever holds the signed token may act on that one order or payment. Mounted at /api/public. */
 export const privateLinksRouter = Router();
+/** What the app shows before anyone signs in. */
+privateLinksRouter.get("/app-features", asyncHandler(async (_request, response) => {
+  const [homeCook, suggestions] = await Promise.all([launchSettingsService.isOn("HOME_COOK"), launchSettingsService.isOn("SELLER_SUGGESTIONS")]);
+  response.setHeader("cache-control", "public, max-age=60");
+  response.status(200).json({ homeCook, sellerSuggestions: !homeCook || suggestions });
+}));
 privateLinksRouter.post("/orders/:token/actions", paymentsRateLimiter, asyncHandler(postOrderAction));
 privateLinksRouter.post("/gifts/:token/arrived", paymentsRateLimiter, asyncHandler(postGiftArrived));
 privateLinksRouter.post("/gift-cards/check", paymentsRateLimiter, asyncHandler(postGiftCardCheck));

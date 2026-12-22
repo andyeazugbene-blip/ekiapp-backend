@@ -47,6 +47,7 @@ import {
   removeOwnVendorMarket,
   setOwnVendorMarketEnabled,
 } from "./vendor-markets.controller";
+import { getStoreOptions, setStoreOptions } from "./store-options.controller";
 import { vendorConfirmEscrowOrder, vendorDispatchOrder, registerBankAccount, listBankAccounts } from "../paystack/escrow.controller";
 import { getVendorPublicStoreAnalytics } from "../public-stores/public-stores.controller";
 import {
@@ -68,6 +69,8 @@ vendorsRouter.post("/", asyncHandler(createVendor));
 // All routes below require VENDOR role
 vendorsRouter.get("/me", requireVendorProfileOrAdmin(), asyncHandler(getOwnVendor));
 vendorsRouter.patch("/me", requireVendorProfileOrAdmin(), asyncHandler(updateOwnVendor));
+vendorsRouter.get("/me/store-options", requireVendorProfileOrAdmin(), asyncHandler(getStoreOptions));
+vendorsRouter.put("/me/store-options", requireVendorProfileOrAdmin(), asyncHandler(setStoreOptions));
 vendorsRouter.get("/me/dashboard", requireVendorProfileOrAdmin(), asyncHandler(getVendorDashboard));
 vendorsRouter.get("/me/store-preview", requireVendorProfileOrAdmin(), asyncHandler(getMyStorePreview));
 vendorsRouter.get("/me/readiness", requireVendorProfileOrAdmin(), asyncHandler(getMyReadiness));

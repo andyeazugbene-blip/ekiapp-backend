@@ -20,6 +20,8 @@ vi.mock("../shared/test-accounts", () => ({
 
 vi.mock("../lib/prisma", () => ({
   prisma: {
+    // Nobody is on a break in these tests.
+    vendor: { findMany: async () => [] },
     cart: { findUnique: vi.fn() },
     deliveryZone: { findUnique: vi.fn(), findFirst: vi.fn() },
     buyerWallet: { findUnique: vi.fn() },

@@ -6,6 +6,7 @@ import { enqueueEmail } from "../../lib/email-queue";
 import { emailTemplates } from "../../lib/email-templates";
 import { logger } from "../../lib/logger";
 import { prisma } from "../../lib/prisma";
+import { assertNoBreak } from "../vendors/store-break";
 import { AppError } from "../../shared/errors/app-error";
 import { calculatePlatformFee } from "../../shared/pricing";
 import { recordAudit } from "../../shared/utils/audit";
@@ -259,6 +260,7 @@ export const bookingsService = {
     const vendor = await prisma.vendor.findUnique({ where: { storeSlug: vendorSlug }, select: { id: true, userId: true, isSuspended: true, isTest: true, storeName: true, currency: true } });
     if (!vendor || vendor.isSuspended) throw new AppError("Store not found", 404);
     if (vendor.userId === buyerId) throw new AppError("This is your own store.", 400);
+    await assertNoBreak([vendor.id]);
     const buyer = await prisma.user.findUnique({ where: { id: buyerId }, select: { isTest: true } });
     if (!buyer || buyer.isTest !== vendor.isTest) throw new AppError("Demo and real accounts can't be mixed.", 403, undefined, "TEST_ACCOUNT_ISOLATION");
     const kind = oneOf(input.kind, "kind of booking", KINDS);

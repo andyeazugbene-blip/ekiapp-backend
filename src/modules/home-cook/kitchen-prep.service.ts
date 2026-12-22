@@ -43,6 +43,8 @@ export interface PrepOrder {
   place: string | null;
   status: "TO_DO" | "READY" | "DONE";
   notes: string | null;
+  /** A quoted party order, not one from the menu. */
+  party: boolean;
   lines: PrepLine[];
 }
 
@@ -76,7 +78,7 @@ export async function ordersFor(vendorId: string, date: string): Promise<{ sure:
     id: order.id, kind: "EKI", number: order.orderNumber, buyer: firstName(order.checkout?.gift?.recipientName ?? order.buyer.name) || "Buyer", from: order.fulfilFrom ?? "", to: order.fulfilTo ?? "",
     fulfilment: order.fulfilment === "LOCAL_DELIVERY" || order.fulfilment === "COURIER" ? order.fulfilment : "COLLECTION", address: order.fulfilment !== "COLLECTION" ? (order.groupOrder ? order.groupOrder.deliveryAddress : order.deliveryAddress) : null,
     place: [order.collectionPoint?.name, order.stall?.name, order.groupOrder ? `${order.groupOrder.organiserName}'s group order` : null].filter(Boolean).join(", ") || null,
-    status: order.status === "DELIVERED" || order.status === "COMPLETED" ? "DONE" : order.status === "DISPATCHED" ? "READY" : "TO_DO", notes: order.checkout?.gift ? packingNote(order.checkout.gift) : null,
+    status: order.status === "DELIVERED" || order.status === "COMPLETED" ? "DONE" : order.status === "DISPATCHED" ? "READY" : "TO_DO", party: Boolean(order.bookingId), notes: order.checkout?.gift ? packingNote(order.checkout.gift) : null,
     lines: order.items.map((item) => lineFrom(item.productId, order.bookingId ? item.productTitle : item.product.title, item.quantity, item.portions, item.buyerNote, item.mealSnapshot)),
   }));
   const unpaid: PrepOrder[] = [];
@@ -84,7 +86,7 @@ export async function ordersFor(vendorId: string, date: string): Promise<{ sure:
     if (row.payment === "LINK" && ((row.orderId && linked.has(row.orderId)) || !row.linkExpiresAt || row.linkExpiresAt < new Date())) continue;
     (row.payment === "PAID_OUTSIDE" ? sure : unpaid).push({
       id: row.id, kind: "MANUAL", number: row.reference, buyer: row.buyerName, from: row.fromTime, to: row.toTime, fulfilment: row.fulfilment === "LOCAL_DELIVERY" ? "LOCAL_DELIVERY" : "COLLECTION", address: row.deliveryAddress, place: null,
-      status: row.doneAt ? "DONE" : "TO_DO", notes: row.notes,
+      status: row.doneAt ? "DONE" : "TO_DO", party: false, notes: row.notes,
       lines: readLines(row.lines).map((line) => lineFrom(line.productId, line.title, line.quantity, line.portions, line.note, line.snapshot)),
     });
   }

@@ -2,6 +2,7 @@ import { eventsService, EVENT_NAMES } from "../events/events.service";
 import type { SubscriptionFrequency } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
+import { assertNoBreak } from "../vendors/store-break";
 import { AppError } from "../../shared/errors/app-error";
 import { notificationsService } from "../notifications/notifications.service";
 import { vendorMarketsService } from "../vendors/vendor-markets.service";
@@ -241,6 +242,7 @@ export const buyerSubscriptionsService = {
     });
     if (!offer || !offer.isActive) throw new AppError("Offer not found", 404);
     await assertSameAccountWorld(buyerId, [offer.vendor.id]);
+    await assertNoBreak([offer.vendor.id]);
     if (input.recurringConsent !== true) {
       throw new AppError(
         "Please confirm that you understand this is a recurring subscription.",

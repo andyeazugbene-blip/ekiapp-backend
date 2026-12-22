@@ -73,6 +73,8 @@ describe("publicStoresService.getStoreBySlug", () => {
       totalProducts: 7,
       deliveryCountries: ["IT", "FR"],
       createdAt: new Date("2026-05-01T00:00:00Z"),
+      awayText: null,
+      firstSection: undefined,
     });
   });
 

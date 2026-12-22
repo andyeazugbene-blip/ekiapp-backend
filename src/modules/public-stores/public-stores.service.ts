@@ -9,6 +9,7 @@ import { Prisma } from "@prisma/client";
 
 import { lostRace, waitAfterLostRace } from "../../lib/lost-race";
 import { prisma } from "../../lib/prisma";
+import { assertNoBreak, awayWords, BREAK_SELECT } from "../vendors/store-break";
 import { logger } from "../../lib/logger";
 import { stripe } from "../../lib/stripe";
 import { CURSOR_ORDER_BY, MAX_VENDOR_WEIGHT_GRAMS } from "../../shared/constants";
@@ -903,6 +904,8 @@ export const publicStoresService = {
         verificationStatus: true,
         isSuspended: true,
         createdAt: true,
+        firstSection: true,
+        ...BREAK_SELECT,
       },
     });
 
@@ -941,6 +944,8 @@ export const publicStoresService = {
       totalProducts,
       deliveryCountries,
       createdAt: vendor.createdAt,
+      awayText: awayWords(vendor),
+      firstSection: vendor.firstSection,
       ...(vendorRecord.isTest ? { isTest: true as const } : {}),
     };
   },
@@ -1072,6 +1077,7 @@ export const publicStoresService = {
       if (earlier) return earlier;
       if (input.previousAttemptKey) await closeCheckoutAttempt(input.previousAttemptKey, vendor.id);
     }
+    await assertNoBreak([vendor.id]);
     const itemsInput = input.items
       .map((item) => ({
         productId: normalizeText(item.productId),

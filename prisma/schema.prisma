@@ -353,6 +353,10 @@ model Vendor {
   // exactly those and never a product the vendor had unpublished themselves.
   suspensionDisabledProductIds    String[]                  @default([])
   closedAt                        DateTime?
+  // The seller's own break. awayUntil is the first day open again; null means until they end it.
+  awaySince                       DateTime?
+  awayUntil                       DateTime?                 @db.Date
+  firstSection                    String? // meals | foodstuffs: what a shared store link opens on
   isTest                          Boolean                   @default(false)
   stripeAccountId                 String?                   @unique
   stripeAccountStatus             String?

@@ -3,6 +3,7 @@ import type { PayoutMethod, Vendor } from "@prisma/client";
 
 import { env } from "../../config/env";
 import { prisma } from "../../lib/prisma";
+import { awayWords } from "./store-break";
 import { AppError } from "../../shared/errors/app-error";
 import { resolveMarketCode } from "../../shared/currency";
 import { resolveUniqueSlug } from "../../shared/utils/slug";
@@ -109,7 +110,8 @@ export function discoveryScore(
  */
 function publicVendorFields<T extends Vendor>(vendor: T) {
   const { id, userId, storeName, storeSlug, description, country, city, businessType, sellerRegion, currency, avatar, coverImage, isSuspended, isTest, verificationStatus, createdAt, updatedAt } = vendor;
-  return { id, userId, storeName, storeSlug, description, country, city, businessType, sellerRegion, currency, avatar, coverImage, isSuspended, isTest, verificationStatus, createdAt, updatedAt };
+  const awayText = awayWords(vendor);
+  return { id, userId, storeName, storeSlug, description, country, city, businessType, sellerRegion, currency, avatar, coverImage, isSuspended, isTest, verificationStatus, createdAt, updatedAt, awayText };
 }
 
 export const vendorsService = {

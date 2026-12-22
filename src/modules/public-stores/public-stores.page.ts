@@ -812,10 +812,15 @@ function renderStoreHeader(store: PublicStore, features: WebStoreFeatures): stri
     </div>`;
 }
 
+/** Said before anyone fills a basket the seller can't take. */
+function renderBreak(store: PublicStore): string {
+  return store.awayText ? `<p role="status" style="margin:16px 0;padding:14px 16px;border-radius:14px;background:#FFF6D6;color:#6B5200;font-weight:600">${escape(store.awayText)}</p>` : "";
+}
+
 function renderStorePage(store: PublicStore, products: PublicProduct[], features: WebStoreFeatures, menu: PublicMenu | null, services: StoreServices | null = null, stalls: PublicStall[] = [], together: PublicTogether[] = []): string {
   const both = menu !== null && products.length > 0;
   const newest = (dates: Date[]) => Math.max(0, ...dates.map((date) => date.getTime()));
-  const newestFirst = menu && newest(menu.meals.map((meal) => meal.createdAt)) >= newest(products.map((product) => product.createdAt)) ? "meals" : "foodstuffs";
+  const newestFirst = store.firstSection === "meals" || store.firstSection === "foodstuffs" ? store.firstSection : menu && newest(menu.meals.map((meal) => meal.createdAt)) >= newest(products.map((product) => product.createdAt)) ? "meals" : "foodstuffs";
   const productsHtml = products.map((product) => {
     const productHref = `/store/${encodeURIComponent(store.storeSlug)}/product/${encodeURIComponent(product.id)}`;
     const stock = product.stock > 0 ? `${product.stock} in stock` : "No stock";
@@ -844,6 +849,7 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
     ${renderTopbar(`<a class="top-btn" id="top-cart-button" href="/store/${encodeURIComponent(store.storeSlug)}/cart">View Cart (0)</a>`)}
     ${renderStoreHeader(store, features)}
     <div class="container">
+      ${renderBreak(store)}
       ${renderNewBuyerBanner(features)}
       ${both ? renderSectionTabs(store, newestFirst) : ""}
       ${renderTogether(together)}
@@ -1394,7 +1400,8 @@ function renderProductPage(store: PublicStore, product: PublicProduct, features:
             <span>Secure checkout</span>
             <span>Order recorded on Eki</span>
           </div>
-          <button class="primary-action" type="button" id="add-product-button">Add to Cart — <span id="detail-button-price">${escape(formatPrice(product.priceInCents, product.currency))}</span></button>
+          ${renderBreak(store)}
+          <button class="primary-action" type="button" id="add-product-button"${store.awayText ? " disabled" : ""}>Add to Cart — <span id="detail-button-price">${escape(formatPrice(product.priceInCents, product.currency))}</span></button>
           ${renderFollow(store, features)}
         </div>
       </div>

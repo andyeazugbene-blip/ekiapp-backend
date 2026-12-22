@@ -12,7 +12,7 @@ import { vendorMarketsService } from "../vendors/vendor-markets.service";
 import { BUYER_COUNTED_ORDER_STATUSES } from "../vendors/vendor-offer-audience.service";
 import { localDay } from "./home-cook-eligibility";
 import { homeCookSetupService, requireKitchen, sellsFoodstuffs } from "./home-cook-setup.service";
-import { dayToDate } from "./kitchen-calendar";
+import { dateToDay, dayToDate } from "./kitchen-calendar";
 import { ordersFor } from "./kitchen-prep.service";
 
 /** Cooked food, chef visits and events are the Home Cook side. Everything else is foodstuffs. */
@@ -33,6 +33,29 @@ export interface TodayItem {
   at: string;
   until: string | null;
   ready: boolean;
+  /** Handbook D01: what the day can be filtered by. */
+  side: "FOODSTUFF" | "MEAL" | "PARTY" | "CHEF" | "EXPERIENCE";
+  handover: "COLLECTION" | "DELIVERY" | null;
+}
+
+export interface UpcomingItem { key: string; open: TodayItem["open"]; title: string; date: string; from: string; line: string }
+
+/** What is coming up in the next two weeks, and what is waiting for the seller. */
+async function aheadOf(vendorId: string, date: string) {
+  const after = { gt: dayToDate(date), lte: new Date(dayToDate(date).getTime() + 14 * 86_400_000) };
+  const [bookings, sessions, toAccept, toQuote, balances] = await Promise.all([
+    prisma.serviceBooking.findMany({ where: { vendorId, status: "BOOKED", date: after }, orderBy: [{ date: "asc" }, { fromTime: "asc" }], take: 6, select: { id: true, occasion: true, date: true, fromTime: true, guests: true } }),
+    prisma.experienceSession.findMany({ where: { vendorId, status: "OPEN", date: after }, orderBy: [{ date: "asc" }, { fromTime: "asc" }], take: 6, select: { id: true, date: true, fromTime: true, capacity: true, experience: { select: { product: { select: { title: true } } } }, _count: { select: { tickets: { where: { order: { status: { in: BUYER_COUNTED_ORDER_STATUSES } } } } } } } }),
+    prisma.order.count({ where: { vendorId, status: { in: ["PAID", "PAYMENT_SECURED"] }, bookingId: null, sessionId: null } }),
+    prisma.serviceBooking.count({ where: { vendorId, status: "REQUESTED" } }),
+    prisma.serviceBooking.count({ where: { vendorId, status: "BOOKED", quotes: { some: { status: "ACCEPTED", depositInCents: { gt: 0 } } }, orders: { none: { bookingPart: "BALANCE", status: { in: BUYER_COUNTED_ORDER_STATUSES } } } } }),
+  ]);
+  const upcoming: UpcomingItem[] = [
+    ...bookings.map((booking): UpcomingItem => ({ key: booking.id, open: { type: "BOOKING", id: booking.id }, title: booking.occasion, date: dateToDay(booking.date), from: booking.fromTime, line: `${booking.guests} guests` })),
+    ...sessions.map((session): UpcomingItem => ({ key: session.id, open: { type: "EVENT", id: session.id }, title: session.experience.product.title, date: dateToDay(session.date), from: session.fromTime, line: `${session._count.tickets} of ${session.capacity} seats taken` })),
+  ];
+  upcoming.sort((a, b) => `${a.date} ${a.from}`.localeCompare(`${b.date} ${b.from}`));
+  return { upcoming: upcoming.slice(0, 6), needs: { toAccept, toQuote, balances } };
 }
 
 /** One list for the day in time order: foodstuff orders waiting to be packed, then food to cook by its time. */
@@ -41,29 +64,31 @@ export async function todayList(userId: string, now = new Date()) {
   const date = localDay(now, profile.timeZone);
   const clock = new Intl.DateTimeFormat("en-GB", { timeZone: profile.timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const localTime = (at: Date) => `${localDay(at, profile.timeZone)} ${clock.format(at)}`;
-  const [packs, cooked, visits, events] = await Promise.all([
+  const [packs, cooked, visits, events, ahead] = await Promise.all([
     sellsFoodstuffs(vendor.sellingCategories)
       ? prisma.order.findMany({ where: { vendorId: vendor.id, ...PACKED, status: { in: [...TO_PACK] } }, select: { id: true, orderNumber: true, createdAt: true, buyer: { select: { name: true } }, checkout: { select: { gift: true } }, items: { select: { quantity: true, productTitle: true, kitParts: true } } }, orderBy: { createdAt: "asc" }, take: 200 })
       : [],
     ordersFor(vendor.id, date),
     prisma.serviceBooking.findMany({ where: { vendorId: vendor.id, kind: "PRIVATE_CHEF", status: "BOOKED", date: dayToDate(date) }, select: { id: true, occasion: true, fromTime: true, guests: true, area: true, buyer: { select: { name: true } } } }),
     prisma.experienceSession.findMany({ where: { vendorId: vendor.id, status: "OPEN", date: dayToDate(date) }, select: { id: true, fromTime: true, toTime: true, experience: { select: { product: { select: { title: true } } } }, _count: { select: { tickets: { where: { order: { status: { in: BUYER_COUNTED_ORDER_STATUSES } } } } } } } }),
+    aheadOf(vendor.id, date),
   ]);
   const first = (name: string) => name.split(" ")[0] || "Buyer";
   const items: TodayItem[] = [
     ...packs.map((order): TodayItem => ({
-      key: order.id, kind: "PACK", open: { type: "ORDER", id: order.id }, title: order.orderNumber, who: first(order.checkout?.gift?.recipientName ?? order.buyer.name), at: localTime(order.createdAt), until: null, ready: false,
+      key: order.id, kind: "PACK", open: { type: "ORDER", id: order.id }, title: order.orderNumber, who: first(order.checkout?.gift?.recipientName ?? order.buyer.name), at: localTime(order.createdAt), until: null, ready: false, side: "FOODSTUFF", handover: null,
       lines: order.items.flatMap((item) => [`${item.quantity} × ${item.productTitle}`, ...readKitParts(item.kitParts).map((part) => `   ${partLine({ ...part, quantity: part.quantity * item.quantity })}`)]).concat(order.checkout?.gift ? [packingNote(order.checkout.gift)] : []),
     })),
     ...cooked.sure.filter((order) => order.status !== "DONE").map((order): TodayItem => ({
       key: order.id, kind: "COOK", open: { type: order.kind === "EKI" ? "ORDER" : "OUTSIDE_ORDER", id: order.id }, title: order.number, who: order.buyer, at: `${date} ${order.from}`, until: order.to || null, ready: order.status === "READY",
+      side: order.party ? "PARTY" : "MEAL", handover: order.fulfilment === "COLLECTION" ? "COLLECTION" : "DELIVERY",
       lines: order.lines.map((line) => `${line.quantity} × ${[line.title, line.size, ...line.choices.map((choice) => choice.label)].filter(Boolean).join(", ")}`).concat(order.kind === "EKI" && order.notes ? [order.notes] : []),
     })),
-    ...visits.map((visit): TodayItem => ({ key: visit.id, kind: "VISIT", open: { type: "BOOKING", id: visit.id }, title: visit.occasion, who: first(visit.buyer.name), at: `${date} ${visit.fromTime}`, until: null, ready: false, lines: [`${visit.guests} guests, ${visit.area}`] })),
-    ...events.map((event): TodayItem => ({ key: event.id, kind: "EVENT", open: { type: "EVENT", id: event.id }, title: event.experience.product.title, who: "", at: `${date} ${event.fromTime}`, until: event.toTime, ready: false, lines: [`${event._count.tickets} booked`] })),
+    ...visits.map((visit): TodayItem => ({ key: visit.id, kind: "VISIT", open: { type: "BOOKING", id: visit.id }, title: visit.occasion, who: first(visit.buyer.name), at: `${date} ${visit.fromTime}`, until: null, ready: false, side: "CHEF", handover: null, lines: [`${visit.guests} guests, ${visit.area}`] })),
+    ...events.map((event): TodayItem => ({ key: event.id, kind: "EVENT", open: { type: "EVENT", id: event.id }, title: event.experience.product.title, who: "", at: `${date} ${event.fromTime}`, until: event.toTime, ready: false, side: "EXPERIENCE", handover: null, lines: [`${event._count.tickets} booked`] })),
   ];
   items.sort((a, b) => a.at.localeCompare(b.at) || a.key.localeCompare(b.key));
-  return { date, toPack: packs.length, toCook: items.length - packs.length, items };
+  return { date, toPack: packs.length, toCook: items.length - packs.length, items, ...ahead };
 }
 
 const PERIODS = { "30d": 30, "90d": 90, all: null } as const;

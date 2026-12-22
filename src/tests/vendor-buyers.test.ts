@@ -7,6 +7,8 @@ import type { Request, Response } from "express";
 vi.mock("../lib/prisma", () => ({
   prisma: {
     vendor: { findUnique: vi.fn() },
+    vendorFollow: { findMany: async () => [{ userId: "b2" }, { userId: "never-bought" }] },
+    demandAlert: { findMany: async () => [] },
     order: { findMany: vi.fn() },
   },
 }));
@@ -67,6 +69,26 @@ describe("listVendorBuyers", () => {
 
     expect(res.statusCode).toBe(200);
     expect((res.data as { items: unknown[] }).items).toEqual([]);
+  });
+
+  it("filters by regulars, new, quiet and following, and never names a follower who hasn't bought", async () => {
+    const order = (buyerId: string, daysAgo: number) => ({ id: `${buyerId}-${daysAgo}`, buyerId, totalAmount: 1000, createdAt: new Date(Date.now() - daysAgo * 86_400_000), buyer: { id: buyerId, name: buyerId, country: "GB", avatar: null } });
+    m.vendor.findUnique.mockResolvedValue({ id: "vendor-1" } as never);
+    m.order.findMany.mockResolvedValue([order("b1", 1), order("b1", 50), order("b2", 5), order("b3", 40)] as never);
+    const ids = async (filter?: string) => {
+      const res = createMockRes();
+      await listVendorBuyers(createMockReq({ user: { id: "u1", role: "VENDOR", email: "v@v.com" }, query: filter ? { filter } : {} }), res as unknown as Response);
+      const data = res.data as { items: { buyerId: string }[]; followers: number };
+      expect(data.followers).toBe(2);
+      return data.items.map((item) => item.buyerId).sort();
+    };
+    expect(await ids()).toEqual(["b1", "b2", "b3"]);
+    expect(await ids("regulars")).toEqual(["b1"]);
+    expect(await ids("new")).toEqual(["b2", "b3"]);
+    expect(await ids("quiet")).toEqual(["b3"]);
+    expect(await ids("following")).toEqual(["b2"]);
+    expect(await ids("waitlist")).toEqual([]);
+    await expect(ids("everyone")).rejects.toMatchObject({ statusCode: 400 });
   });
 
   it("aggregates buyers and exposes only safe fields", async () => {
