@@ -187,7 +187,7 @@ async function common(booking: Booking, now = new Date()) {
     payingNow: openPayment(rows) !== null,
     payments: paidOf(rows).map((row) => ({ orderId: row.id, orderNumber: row.orderNumber, part: row.bookingPart, amountInCents: row.totalAmount, status: row.status })),
     buyerRefundPercentNow: booking.status === "BOOKED" ? buyerRefundPercent(terms, start, now) : null,
-    started: start <= now,
+    started: start <= now, arrivedAt: booking.arrivedAt,
     completedAt: booking.completedAt, confirmedAt: booking.confirmedAt,
     cancelledBy: booking.cancelledBy, cancelReason: booking.cancelReason, refundPercent: booking.refundPercent,
     createdAt: booking.createdAt,
@@ -197,6 +197,8 @@ async function common(booking: Booking, now = new Date()) {
 async function messagesOf(bookingId: string) {
   return (await prisma.bookingMessage.findMany({ where: { bookingId }, orderBy: { createdAt: "asc" }, take: 200 })).map((row) => ({ id: row.id, from: row.sender, body: row.body, at: row.createdAt }));
 }
+
+const canArrive = async (booking: Booking) => booking.status === "BOOKED" && booking.handover !== "COLLECTION" && !booking.arrivedAt && dateToDay(booking.date) === localDay(new Date(), await timeZoneOf(booking.vendorId));
 
 async function sellerView(booking: Booking) {
   const base = await common(booking);
@@ -210,6 +212,9 @@ async function sellerView(booking: Booking) {
     canQuote: ["REQUESTED", "QUOTED", "BOOKED"].includes(booking.status) && !base.started,
     canDecline: ["REQUESTED", "QUOTED"].includes(booking.status),
     canCancel: booking.status === "BOOKED",
+    // C09: on the day, when the seller goes to the buyer.
+    isToday: booking.status === "BOOKED" && base.date === localDay(new Date(), await timeZoneOf(booking.vendorId)),
+    canArrive: await canArrive(booking),
     canComplete: booking.status === "BOOKED" && base.started && base.balanceInCents === 0,
   };
 }
@@ -566,6 +571,19 @@ export const bookingsService = {
     for (const row of rows.filter((entry) => entry.status === "PENDING")) await refundBookingOrder(row.id, 0, actorId, "booking_cancelled");
     if (problems > 0) await tellAdmins("A booking refund needs you", `Booking ${booking.reference} was cancelled and a refund didn't go through.`, { bookingId: id });
     return problems;
+  },
+
+  /** C09: the seller is at the door, and the buyer is told once. */
+  async arrive(userId: string, id: string) {
+    const { vendor } = await requireKitchen(userId);
+    const booking = await load(id);
+    if (booking.vendorId !== vendor.id) throw new AppError("Booking not found", 404);
+    if (!booking.arrivedAt) {
+      if (!(await canArrive(booking))) throw new AppError("You can say you've arrived on the day of the booking.", 409, undefined, "NOT_TODAY");
+      const changed = await prisma.serviceBooking.updateMany({ where: { id, status: "BOOKED", arrivedAt: null }, data: { arrivedAt: new Date() } });
+      if (changed.count === 1) await tellBookingBuyer(booking, { title: booking.kind === "PRIVATE_CHEF" ? "Your chef has arrived" : "Your food has arrived", body: `${booking.vendor.storeName} is at your address now.`, button: "View booking" });
+    }
+    return this.forSeller(userId, id);
   },
 
   /** C10, seller side: done. The buyer has a day to object before the seller is paid. */

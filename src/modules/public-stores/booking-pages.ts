@@ -1,3 +1,5 @@
+import { orderTrackPath } from "./order-track-link";
+import { renderReviewSection } from "./review-widget";
 import { DIETARY_WORDS } from "../home-cook/dietary";
 import type { Request, Response } from "express";
 
@@ -331,8 +333,8 @@ function quoteBox(quote: NonNullable<BuyerBooking["quote"]>, title: string): str
   </div>`;
 }
 
-function renderBooking(view: BuyerBooking, token: string, buyer: { firstName: string; lastName: string; email: string }, giftCard: string): string {
-  const status = STATUS_WORDS[view.status] ?? STATUS_WORDS.REQUESTED;
+function renderBooking(view: BuyerBooking, token: string, buyer: { firstName: string; lastName: string; email: string }, giftCard: string, review: string): string {
+  const status = view.status === "BOOKED" && view.arrivedAt ? { chip: view.kind === "PRIVATE_CHEF" ? "Your chef has arrived" : "Your food has arrived", tone: "", text: "The seller is at your address now." } : STATUS_WORDS[view.status] ?? STATUS_WORDS.REQUESTED;
   const kindWord = view.kind === "PRIVATE_CHEF" ? "Private chef" : "Party food";
   const handover = view.handover === "COLLECTION" ? "You collect" : view.handover === "LOCAL_DELIVERY" ? "Delivered to you" : "The chef comes to you";
   const field = (name: string, label: string, type: string, autocomplete: string, value = "") => `<label>${label}<input name="${name}" type="${type}" autocomplete="${autocomplete}" value="${esc(value)}" required /></label>`;
@@ -365,6 +367,8 @@ function renderBooking(view: BuyerBooking, token: string, buyer: { firstName: st
     </form>`);
   }
   if (view.canConfirm) parts.push(`<div class="bk-box"><h2>How did it go?</h2><p class="bk-muted" style="margin:0 0 12px">If all went well, confirm it and the seller is paid now. If something was wrong, tell us within 24 hours of them marking it done.</p><button class="bk-btn" type="button" data-act="confirm">It went well</button></div>`);
+  if (review) parts.push(review);
+  if (view.status === "COMPLETED") parts.push(`<div class="bk-box"><h2>Book again</h2><p class="bk-muted" style="margin:0 0 12px">Choose a new date. Your past booking stays here.</p><a class="bk-btn ghost" href="/store/${encodeURIComponent(view.storeSlug)}#book">Book ${esc(view.storeName)} again</a></div>`);
   parts.push(`<div class="bk-box"><h2>Messages</h2><div id="msgs">${view.messages.length === 0 ? `<p class="bk-muted" style="margin:0 0 10px">No messages yet.</p>` : view.messages.map((message) => `<div class="bk-msg ${message.from === "BUYER" ? "me" : message.from === "EKI" ? "eki" : "them"}">${esc(message.body)}<small>${message.from === "BUYER" ? "You" : message.from === "EKI" ? "Eki" : esc(view.storeName)}</small></div>`).join("")}</div>
     ${view.status !== "CLOSED" ? `<form id="msg-form" novalidate><label>Write a message<textarea name="body" maxlength="1000"></textarea></label><button class="bk-btn ghost" type="submit">Send</button></form>` : ""}</div>`);
   const actions: string[] = [];
@@ -426,6 +430,13 @@ function renderBooking(view: BuyerBooking, token: string, buyer: { firstName: st
   return page(`${view.occasion} | ${view.storeName}`, `<h1>${esc(view.occasion)}</h1>${parts.join("")}`, script);
 }
 
+/** A booking paid in two parts is two orders, but gets one review. */
+async function bookingReview(orderIds: string[]): Promise<string> {
+  const written = await prisma.review.findFirst({ where: { orderId: { in: orderIds } }, select: { orderId: true } });
+  const orderId = written?.orderId ?? orderIds[orderIds.length - 1];
+  return orderId ? renderReviewSection(orderId, orderTrackPath(orderId).split("/").pop()!) : "";
+}
+
 export async function getBookingPage(request: Request, response: Response): Promise<void> {
   privateHeaders(response);
   try {
@@ -433,7 +444,7 @@ export async function getBookingPage(request: Request, response: Response): Prom
     const view = await bookingsService.forBuyer(id);
     const booking = await prisma.serviceBooking.findUniqueOrThrow({ where: { id }, select: { buyer: { select: { name: true, email: true } } } });
     const [firstName, ...rest] = (booking.buyer.name ?? "").split(" ");
-    response.status(200).send(renderBooking(view, String(request.params.token), { firstName: firstName ?? "", lastName: rest.join(" "), email: booking.buyer.email }, view.due ? await giftCardBox(view.currency) : ""));
+    response.status(200).send(renderBooking(view, String(request.params.token), { firstName: firstName ?? "", lastName: rest.join(" "), email: booking.buyer.email }, view.due ? await giftCardBox(view.currency) : "", view.status === "COMPLETED" ? await bookingReview(view.payments.map((payment) => payment.orderId)) : ""));
   } catch (error) {
     if (!(error instanceof AppError) || error.statusCode !== 404) throw error;
     response.status(404).send(closedPage("This link doesn't work", "Check you have the whole link from your email."));

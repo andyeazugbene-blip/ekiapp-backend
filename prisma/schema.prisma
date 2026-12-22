@@ -5789,6 +5789,8 @@ model ServiceBooking {
   cancelledBy   String? // BUYER | SELLER | EKI
   cancelReason  String?
   refundPercent Int?
+  // The chef, or the seller delivering, said they were at the door.
+  arrivedAt     DateTime?
   // When the seller said it was done. The buyer can object for 24 hours.
   completedAt   DateTime?
   confirmedAt   DateTime?

@@ -359,6 +359,9 @@ homeCookRouter.post("/me/bookings/:id/cancel", asyncHandler(async (request, resp
     ? await cancelForLateBalance(userId(request), id(request), reason)
     : await bookingsService.cancel(id(request), { who: "SELLER", actorId: userId(request), reason, percent: 100 }));
 }));
+homeCookRouter.post("/me/bookings/:id/arrived", asyncHandler(async (request, response) => {
+  response.json(await bookingsService.arrive(userId(request), id(request)));
+}));
 homeCookRouter.post("/me/bookings/:id/complete", asyncHandler(async (request, response) => {
   response.json(await bookingsService.complete(userId(request), id(request)));
 }));
