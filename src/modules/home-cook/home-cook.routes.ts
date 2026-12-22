@@ -26,6 +26,8 @@ import { kitchenChangesService } from "./kitchen-changes.service";
 import { kitchenPrepService } from "./kitchen-prep.service";
 import { kitchenScheduleService } from "./kitchen-schedule.service";
 import { kitsService } from "./kits.service";
+import { mealBoxesService } from "./meal-boxes.service";
+import { mealPlansService } from "./meal-plans.service";
 import { manualOrdersService } from "./manual-orders.service";
 import { marketFoodRulesService } from "./market-food-rules.service";
 import { mealsService } from "./meals.service";
@@ -364,6 +366,28 @@ homeCookRouter.post("/me/bookings/:id/messages", asyncHandler(async (request, re
 }));
 homeCookRouter.get("/my-bookings", asyncHandler(async (request, response) => {
   response.json({ items: await bookingsService.listForBuyer(userId(request)) });
+}));
+
+homeCookRouter.get("/my-meal-boxes", asyncHandler(async (request, response) => {
+  response.json({ items: await mealPlansService.listForBuyer(userId(request)) });
+}));
+homeCookRouter.get("/me/meal-boxes", asyncHandler(async (request, response) => {
+  response.json(await mealBoxesService.list(userId(request)));
+}));
+homeCookRouter.post("/me/meal-boxes", asyncHandler(async (request, response) => {
+  response.status(201).json(await mealBoxesService.save(userId(request), null, body(request)));
+}));
+homeCookRouter.get("/me/meal-boxes/:id", asyncHandler(async (request, response) => {
+  response.json(await mealBoxesService.get(userId(request), id(request)));
+}));
+homeCookRouter.put("/me/meal-boxes/:id", asyncHandler(async (request, response) => {
+  response.json(await mealBoxesService.save(userId(request), id(request), body(request)));
+}));
+homeCookRouter.post("/me/meal-boxes/:id/status", asyncHandler(async (request, response) => {
+  response.json(await mealBoxesService.setStatus(userId(request), id(request), body(request).status));
+}));
+homeCookRouter.put("/me/meal-boxes/:id/week", asyncHandler(async (request, response) => {
+  response.json(await mealBoxesService.setWeek(userId(request), id(request), body(request)));
 }));
 
 homeCookRouter.get("/me/chef", asyncHandler(async (request, response) => {

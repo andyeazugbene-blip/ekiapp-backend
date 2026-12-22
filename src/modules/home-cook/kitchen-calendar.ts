@@ -111,10 +111,10 @@ export function areaRunsOn(area: AreaTimes, day: string, now: Date, timeZone: st
   if (area.weekdays.length > 0 && !area.weekdays.includes(weekdayOf(day))) return false;
   return !area.orderByTime || momentOf(day, area.orderByTime, timeZone) > now;
 }
-export function weekdayNames(weekdays: number[], locale: string): string {
-  // 4 January 1970 was a Sunday.
-  return [...weekdays].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((day) => new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" }).format(new Date(Date.UTC(1970, 0, 4 + day)))).join(", ");
-}
+export const mondayFirst = (weekdays: number[]): number[] => [...weekdays].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
+// 4 January 1970 was a Sunday.
+export const weekdayName = (day: number, locale: string, weekday: "long" | "short" = "long"): string => new Intl.DateTimeFormat(locale, { weekday, timeZone: "UTC" }).format(new Date(Date.UTC(1970, 0, 4 + day)));
+export const weekdayNames = (weekdays: number[], locale: string): string => mondayFirst(weekdays).map((day) => weekdayName(day, locale, "short")).join(", ");
 export function areaClosedText(areas: AreaTimes[], day: string, now: Date, timeZone: string, locale: string): string {
   const late = areas.find((area) => area.weekdays.length === 0 || area.weekdays.includes(weekdayOf(day)));
   if (late) return `For delivery on this day, orders close at ${late.orderByTime}. Choose another date.`;

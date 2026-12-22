@@ -108,6 +108,18 @@ export const emailTemplates = {
     };
   },
 
+  mealBox(params: { title: string; body: string; boxName: string; storeName: string; url: string; button: string }): { subject: string; html: string } {
+    return {
+      subject: params.title.replace(/[\r\n]+/g, " "),
+      html: baseLayout(`
+        <h2 style="color: #111827; margin: 0 0 16px;">${escapeHtml(params.title)}</h2>
+        <p style="color: #374151; white-space: pre-wrap;">${escapeHtml(params.body)}</p>
+        <a href="${escapeHtml(params.url)}" style="display: inline-block; background: #2D6654; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; margin: 16px 0;">${escapeHtml(params.button)}</a>
+        <p style="font-size: 12px; color: #6b7280;">${escapeHtml(params.boxName)} from ${escapeHtml(params.storeName)}. Skip, pause or cancel with this link. It is private: anyone who has it can change this meal box.</p>
+      `),
+    };
+  },
+
   sellerOffer(params: { storeName: string; storeUrl: string; message: string; unsubscribeUrl: string }): { subject: string; html: string } {
     return {
       subject: `An offer from ${params.storeName.replace(/[\r\n]+/g, " ")}`,

@@ -26,6 +26,7 @@ vi.mock("../lib/prisma", () => ({
   prisma: {
     user: { findUnique: m.userFindUnique, delete: m.userDelete, update: m.userUpdate },
     order: { count: m.orderCount },
+    mealPlan: { findMany: vi.fn().mockResolvedValue([]), updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
     dispute: { count: m.disputeCount },
     payoutRequest: { count: m.payoutCount },
     pushToken: { deleteMany: m.pushTokenDeleteMany },

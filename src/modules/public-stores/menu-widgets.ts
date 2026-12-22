@@ -248,6 +248,7 @@ export function renderMenuSection(store: PublicStore, menu: PublicMenu): string 
       <div class="section-head"><h2>Choose your meal</h2><span class="muted">${esc(cuisines.join(", "))}</span></div>
       <ul class="meals">${cards}</ul>
       ${canGroup ? `<p class="menu-note"><strong>Ordering for family, work or an event?</strong><br />Share one link. Everyone chooses and pays for their own food. <a href="/store/${encodeURIComponent(store.storeSlug)}/group" style="font-weight:700;text-decoration:underline">Start a group order</a></p>` : ""}
+      ${menu.boxes.length > 0 ? `<div class="section-head"><h2>Regular meal boxes</h2></div><ul class="meals">${menu.boxes.map((box) => `<li class="meal-card"><a href="/store/${encodeURIComponent(store.storeSlug)}/box/${encodeURIComponent(box.id)}"><div><h3>${esc(box.title)}</h3><p>${box.portions} ${box.portions === 1 ? "portion" : "portions"} ${esc(box.every)}. Skip, pause or cancel online.</p><p class="meal-price">${esc(menuMoney(box.priceInCents, box.currency, dateLocale))} ${esc(box.every)}</p></div></a></li>`).join("")}</ul>` : ""}
       <div class="kitchen-facts">
         <h3>How you get your food</h3>
         ${ways.map((way) => `<p>${esc(way)}</p>`).join("")}

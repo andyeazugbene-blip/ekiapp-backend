@@ -31,6 +31,7 @@ import {
 } from "./public-stores.controller";
 import { postGiftArrived } from "./gift-page";
 import { postCloseGroup, postStartGroup } from "./group-pages";
+import { postMealBoxQuote, postMealBoxStart, postMealPlanAction } from "./meal-box-pages";
 import { postPay } from "./pay-page";
 import { getTicketCalendar, postBookingAction, postBookingCode, postBookingRequest, postSessionCheckout, postTicketAction } from "./booking-pages";
 
@@ -39,6 +40,7 @@ export const privateLinksRouter = Router();
 privateLinksRouter.post("/orders/:token/actions", paymentsRateLimiter, asyncHandler(postOrderAction));
 privateLinksRouter.post("/gifts/:token/arrived", paymentsRateLimiter, asyncHandler(postGiftArrived));
 privateLinksRouter.post("/groups/:token/close", paymentsRateLimiter, asyncHandler(postCloseGroup));
+privateLinksRouter.post("/meal-boxes/:token/:action", paymentsRateLimiter, asyncHandler(postMealPlanAction));
 privateLinksRouter.post("/orders/:token/review", paymentsRateLimiter, asyncHandler(postWebReview));
 privateLinksRouter.post("/pay/:token", paymentsRateLimiter, optionalAuthenticate, asyncHandler(postPay));
 privateLinksRouter.post("/bookings/:token/:action", paymentsRateLimiter, asyncHandler(postBookingAction));
@@ -67,6 +69,8 @@ publicStoresRouter.get("/:slug/polls/:pollId", optionalAuthenticate, asyncHandle
 publicStoresRouter.post("/:slug/polls/:pollId/vote", pollVoteRateLimiter, optionalAuthenticate, asyncHandler(votePublicPoll));
 publicStoresRouter.post("/:slug/bookings", emailCodeRateLimiter, asyncHandler(postBookingRequest));
 publicStoresRouter.post("/:slug/groups", paymentsRateLimiter, asyncHandler(postStartGroup));
+publicStoresRouter.post("/:slug/boxes/:boxId/quote", asyncHandler(postMealBoxQuote));
+publicStoresRouter.post("/:slug/boxes/:boxId/start", paymentsRateLimiter, optionalAuthenticate, asyncHandler(postMealBoxStart));
 publicStoresRouter.get("/:slug", asyncHandler(getPublicStore));
 publicStoresRouter.get("/:slug/products", asyncHandler(listPublicStoreProducts));
 publicStoresRouter.get("/:slug/promo/:code", asyncHandler(getPublicStorePromo));

@@ -23,6 +23,7 @@ import { emailTemplates } from "../../lib/email-templates";
 import { stripeIdentityService } from "../verification/stripe-identity.service";
 import { communicationService } from "../communications/communication.service";
 import { ledgerService } from "../ledger/ledger.service";
+import { finishCardPage, SETUP_KIND as MEAL_BOX_CARD } from "../home-cook/meal-plans.service";
 import { returnStock } from "../products/kit-stock";
 import { giftOfOrder, payerGift } from "../public-stores/gifts";
 import { renewalsService } from "../regular-deliveries/renewals.service";
@@ -1116,6 +1117,11 @@ class StripeWebhookService {
         logger.error("Webhook failed: public store checkout", { eventId: event.id, ...serializeError(error) });
         throw error;
       }
+    }
+
+    // A card saved for a regular meal box. Nothing is charged here.
+    if (session.mode === "setup" && session.metadata?.kind === MEAL_BOX_CARD) {
+      return this.runIdempotentWebhook(event, () => finishCardPage(session.id));
     }
 
     // Vendor subscription checkout

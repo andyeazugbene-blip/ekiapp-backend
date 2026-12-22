@@ -12,6 +12,7 @@ import { prisma } from "../../lib/prisma";
 import { CURSOR_ORDER_BY } from "../../shared/constants";
 import { AppError } from "../../shared/errors/app-error";
 import { forgetBuyer } from "../growth/forget-buyer";
+import { mealPlansService } from "../home-cook/meal-plans.service";
 import { eraseKitchen, evidenceKeysOf, removeUnusedEvidence } from "../home-cook/home-cook-records";
 import { assertApprovedLaunchCountry } from "../vendors/vendors.service";
 import { deliveryProofService } from "../orders/delivery-proof.service";
@@ -990,6 +991,9 @@ export const adminListingsService = {
     if (blockers.length > 0) {
       throw new AppError(`This account can't be closed yet: ${blockers.join(", ")}. Resolve these first.`, 409, { blockers }, "ACCOUNT_HAS_OPEN_ITEMS");
     }
+
+    await mealPlansService.closeFor({ buyerId: userId });
+    if (user.vendor?.id) await mealPlansService.closeFor({ vendorId: user.vendor.id });
 
     // Try a real hard delete first. Cascade relations (cart, messages,
     // notifications, push tokens, favorites, etc.) clean themselves up

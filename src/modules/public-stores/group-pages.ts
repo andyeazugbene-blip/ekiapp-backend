@@ -134,15 +134,16 @@ const STYLES = `<style>
     .grp-send:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
   </style>`;
 
-const fact = (label: string, text: string | null): string => (text ? `<li><strong>${esc(label)}</strong><span>${esc(text)}</span></li>` : "");
+export const fact = (label: string, text: string | null): string => (text ? `<li><strong>${esc(label)}</strong><span>${esc(text)}</span></li>` : "");
 
-function page(title: string, body: string, store: PublicStore | null, line: string): string {
+/** The frame every small buyer page shares. */
+export function page(title: string, body: string, store: PublicStore | null, line: string): string {
   const cart = store ? `<a class="top-btn" href="/store/${encodeURIComponent(store.storeSlug)}/cart">View Cart</a>` : "";
   return `${baseStyles(title, line, `${NO_INDEX}<meta property="og:title" content="${esc(title)}" /><meta property="og:description" content="${esc(line)}" />${MENU_STYLES}${ORDER_ACTION_STYLES}${STYLES}`)}
   <div class="shell">${renderTopbar(cart, esc(line))}<main class="grp meal-page">${body}</main></div></body></html>`;
 }
 
-function headers(response: Response, privatePage: boolean): void {
+export function headers(response: Response, privatePage: boolean): void {
   response.setHeader("Content-Type", "text/html; charset=utf-8");
   response.setHeader("Cache-Control", "private, no-store");
   response.setHeader("X-Robots-Tag", "noindex");

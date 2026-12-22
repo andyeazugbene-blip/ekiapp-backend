@@ -2,8 +2,12 @@ import type { OrderStatus, Prisma } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
 import type { PricedMealLine } from "./meal-basket.service";
+import { boxesBetween } from "./meal-box-dates";
 import { asDateRule, readWindows } from "./kitchen-schedule-rows";
 import { dateToDay, dayToDate, emptyUse, type DateRule, type DayUse, type ScheduleInput } from "./kitchen-calendar";
+
+/** How long someone on the card page keeps their place on a meal box. */
+export const CARD_PAGE_MS = 45 * 60_000;
 
 type Client = Prisma.TransactionClient | typeof prisma;
 
@@ -34,6 +38,22 @@ export async function loadUse(client: Client, vendorId: string, from: string, to
     select: { date: true, fromTime: true, cookingDayId: true, lines: true },
   });
   const byDay = new Map<string, DayUse>();
+  // Regular boxes hold their portions before they are charged. Once an order exists, the order holds them.
+  const plans = await client.mealPlan.findMany({
+    where: { vendorId, firstOn: { lte: dayToDate(to) }, OR: [{ status: { in: ["ACTIVE", "PAUSED"] } }, { status: "PENDING", createdAt: { gt: new Date(Date.now() - CARD_PAGE_MS) } }] },
+    select: { status: true, firstOn: true, nextOn: true, frequency: true, portions: true, boxes: { where: { date: { gte: dayToDate(from), lte: dayToDate(to) } }, select: { date: true, status: true, orderId: true } } },
+  });
+  for (const plan of plans) {
+    const start = dateToDay(plan.nextOn ?? plan.firstOn);
+    for (const day of boxesBetween(dateToDay(plan.firstOn), plan.frequency, start > from ? start : from, to)) {
+      const box = plan.boxes.find((entry) => dateToDay(entry.date) === day);
+      const held = box ? box.orderId === null && ["READY", "FAILED"].includes(box.status) : plan.status !== "PAUSED";
+      if (!held) continue;
+      const use = byDay.get(day) ?? emptyUse();
+      byDay.set(day, use);
+      use.portions += plan.portions;
+    }
+  }
   const taken = [...orders, ...manual.map((row) => ({ fulfilOn: row.date, fulfilFrom: row.fromTime, cookingDayId: row.cookingDayId, collectionPointId: null, items: readLines(row.lines) }))];
   for (const order of taken) {
     if (!order.fulfilOn) continue;

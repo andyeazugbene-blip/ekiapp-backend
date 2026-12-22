@@ -31,7 +31,7 @@ const menu = {
     groups: [{ id: "g1", name: "Protein", min: 1, max: 1, options: [{ id: "o1", label: "Chicken", priceInCents: 200, priceBySize: {}, allergens: [], notWith: [], available: true }] }],
     allergens: ["Celery"], mayContain: ["Nuts"], ingredients: null, prepacked: false, storage: null, useBy: null, madeToOrder: true, readyMade: false, stock: null, soldOut: false,
   }],
-  cookingDays: [], orderDates: [{ date: "2027-01-08", windows: [{ from: "16:00", to: "18:00", maxOrders: null }] }], readyDates: [],
+  cookingDays: [], orderDates: [{ date: "2027-01-08", windows: [{ from: "16:00", to: "18:00", maxOrders: null }] }], readyDates: [], boxes: [],
 } as unknown as PublicMenu;
 const placed = (id: string, when: string) => ({
   id, orderNumber: `EKI-${id}`, vendorName: "Ada's Kitchen", vendorSlug: "ada", currency: "GBP", items: [], contact: {}, status: "placed", trackPath: `/track/${id}`,

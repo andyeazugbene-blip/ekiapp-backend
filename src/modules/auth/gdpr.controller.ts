@@ -5,6 +5,7 @@ import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
 import { AppError } from "../../shared/errors/app-error";
 import { forgetBuyer } from "../growth/forget-buyer";
+import { mealPlansService } from "../home-cook/meal-plans.service";
 import { eraseKitchen, evidenceKeysOf, removeUnusedEvidence } from "../home-cook/home-cook-records";
 
 /**
@@ -151,6 +152,9 @@ export async function deleteAccount(request: Request, response: Response): Promi
   if (unresolvedPledges > 0) {
     throw new AppError("Cannot delete account with an active Community Buy pledge. Wait for the campaign to close, or withdraw your pledge first.", 400);
   }
+
+  await mealPlansService.closeFor({ buyerId: userId });
+  if (vendor) await mealPlansService.closeFor({ vendorId: vendor.id });
 
   // Stripe detach is an external API call — read which payment methods exist
   // before the transaction, detach them after it commits (best-effort, same

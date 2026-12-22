@@ -18,6 +18,7 @@ import { bookingsService } from "../home-cook/bookings.service";
 import { decideCookingDays } from "../home-cook/cooking-day-minimum";
 import { demandService } from "../home-cook/demand.service";
 import { experiencesService } from "../home-cook/experiences.service";
+import { mealPlansService } from "../home-cook/meal-plans.service";
 import { withJobLock } from "./job-lock";
 
 const NAME = "home-cook-tick";
@@ -30,6 +31,7 @@ const TASKS: [string, () => Promise<Record<string, unknown>>][] = [
   ["Home Cook: cooking days that needed a minimum", () => decideCookingDays()],
   ["Home Cook: requests running out, balance reminders, booking refunds", () => bookingsService.sweep()],
   ["Home Cook: event minimums and finished events", () => experiencesService.sweep()],
+  ["Home Cook: regular meal boxes", () => mealPlansService.sweep()],
   ["Waitlists: tell waiting buyers once a meal is back", () => demandService.sweep()],
 ];
 

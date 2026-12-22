@@ -2,6 +2,7 @@ import type { HomeCookMethod, Meal, OrderFulfilment, Prisma } from "@prisma/clie
 
 import { prisma } from "../../lib/prisma";
 import { resolveMarketCode } from "../../shared/currency";
+import { EVERY } from "./meal-box-dates";
 import { AppError } from "../../shared/errors/app-error";
 import { isPointOpen, pointUse, publicPoints } from "./collection-points.service";
 import { isTakingOrders } from "./cooking-days.service";
@@ -430,6 +431,8 @@ export async function publicMenu(kitchen: Kitchen, now = new Date(), viewer: Men
     cookingDays,
     orderDates,
     readyDates,
+    boxes: paused || !methods.includes("MADE_TO_ORDER") ? [] : (await prisma.mealBox.findMany({ where: { vendorId: vendor.id, status: "LIVE" }, orderBy: { createdAt: "asc" }, take: 10 }))
+      .map((box) => ({ id: box.id, title: box.title, portions: box.portions, priceInCents: box.priceInCents, currency: box.currency, every: EVERY[box.frequency] })),
   };
 }
 export type PublicMenu = NonNullable<Awaited<ReturnType<typeof publicMenu>>>;

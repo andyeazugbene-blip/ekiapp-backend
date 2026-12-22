@@ -1,6 +1,7 @@
 import { adminSuspensionService } from "../admin/admin-suspension.service";
 import { handoverService } from "../home-cook/handover.service";
 import { kitchenChangesService } from "../home-cook/kitchen-changes.service";
+import { mealPlansService } from "../home-cook/meal-plans.service";
 import { bookingsService } from "../home-cook/bookings.service";
 import { decideCookingDays } from "../home-cook/cooking-day-minimum";
 import { groupOrdersService } from "../home-cook/group-orders.service";
@@ -427,6 +428,7 @@ const jobs: [string, string, () => Promise<Record<string, unknown>>][] = [
   ["home-cook-changes", "Home Cook: unanswered new dates and unfinished refunds", () => kitchenChangesService.sweep()],
   ["home-cook-bookings", "Home Cook: requests running out, balance reminders, booking refunds", () => bookingsService.sweep()],
   ["home-cook-events", "Home Cook: event minimums and finished events", () => experiencesService.sweep()],
+  ["home-cook-meal-boxes", "Home Cook: regular meal boxes", () => mealPlansService.sweep()],
   ["membership-trials", "Membership: card-free trial reminders and trial end", () => membershipTrialService.sweep()],
   ["demand-alerts", "Waitlists: tell waiting buyers once a meal is back", () => demandService.sweep()],
   ["home-cook-tick", "Home Cook: everything due in the next few minutes", () => runHomeCookTick()],

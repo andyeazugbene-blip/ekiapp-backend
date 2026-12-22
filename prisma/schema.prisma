@@ -417,6 +417,7 @@ model Vendor {
   seasonalEvents SeasonalEvent[]
   recipes Recipe[]
   kits                          Kit[]
+  mealBoxes MealBox[]
   shoppingLists ShoppingList[]
   kitchenStock KitchenStock[]
   kitchenSchedule                 KitchenSchedule?
@@ -6351,4 +6352,149 @@ model KitPart {
 
   @@id([kitId, productId])
   @@index([productId])
+}
+
+enum MealBoxStatus {
+  DRAFT
+  LIVE
+  CLOSED // no new subscribers; people already on it still get theirs
+  ENDED
+}
+
+enum MealBoxFrequency {
+  WEEKLY
+  TWO_WEEKLY
+  MONTHLY
+}
+
+enum MealPlanStatus {
+  PENDING // the card isn't saved yet
+  ACTIVE
+  PAUSED
+  CANCELLED
+}
+
+enum MealPlanBoxStatus {
+  READY // the buyer was told what is in it and when they are charged
+  SKIPPED
+  CHARGING
+  PAID
+  FAILED
+  MISSED // nobody was charged
+}
+
+/// A regular meal box a cook offers: the same day every week, two weeks or month.
+model MealBox {
+  id             String           @id @default(cuid())
+  vendorId       String
+  title          String
+  description    String?
+  // False when the cook chooses what goes in each time.
+  fixedMenu      Boolean          @default(true)
+  // What the cook picked, priced again for every box: [{mealId,sizeId,optionIds,quantity}]
+  picks          Json             @default("[]")
+  portions       Int
+  frequency      MealBoxFrequency
+  priceInCents   Int
+  currency       String
+  weekdays       Int[]
+  fromTime       String
+  toTime         String
+  collectionOn   Boolean          @default(true)
+  deliveryOn     Boolean          @default(false)
+  maxSubscribers Int
+  status         MealBoxStatus    @default(DRAFT)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  vendor         Vendor           @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  menus          MealBoxMenu[]
+  plans          MealPlan[]
+
+  @@index([vendorId, status])
+}
+
+/// What goes in the box on one date, when it isn't the usual menu.
+model MealBoxMenu {
+  id        String   @id @default(cuid())
+  boxId     String
+  date      DateTime @db.Date
+  picks     Json     @default("[]")
+  // True when the cook isn't making the box that day. Nobody is charged.
+  off       Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  box       MealBox  @relation(fields: [boxId], references: [id], onDelete: Cascade)
+
+  @@unique([boxId, date])
+}
+
+/// One buyer's place on a box, at the price they agreed to.
+model MealPlan {
+  id                    String           @id @default(cuid())
+  boxId                 String
+  vendorId              String
+  buyerId               String
+  guestLinkPending      Boolean          @default(false)
+  status                MealPlanStatus   @default(PENDING)
+  title                 String
+  frequency             MealBoxFrequency
+  portions              Int
+  priceInCents          Int
+  deliveryFeeInCents    Int              @default(0)
+  currency              String
+  weekday               Int
+  fromTime              String
+  toTime                String
+  fulfilment            OrderFulfilment
+  deliveryAddress       String?
+  postcode              String?
+  phone                 String?
+  // Later boxes are counted from this one.
+  firstOn               DateTime         @db.Date
+  // The next box still to be charged, skipped or missed.
+  nextOn                DateTime?        @db.Date
+  // When the job has to look at this plan again.
+  nextAt                DateTime?
+  attemptKey            String           @unique
+  stripeSessionId       String?          @unique
+  stripeCustomerId      String?
+  stripePaymentMethodId String?
+  cardBrand             String?
+  cardLast4             String?
+  // The words the buyer agreed to, and when.
+  consentText           String
+  consentAt             DateTime
+  // Boxes in a row that couldn't be paid.
+  failedInARow          Int              @default(0)
+  startedAt             DateTime?
+  pausedAt              DateTime?
+  cancelledAt           DateTime?
+  cancelledBy           String?
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+  box                   MealBox          @relation(fields: [boxId], references: [id], onDelete: Cascade)
+  boxes                 MealPlanBox[]
+
+  @@index([status, nextAt])
+  @@index([boxId, status])
+  @@index([vendorId, status])
+  @@index([buyerId])
+}
+
+/// One date on one plan. The unique key is what stops a box being charged twice.
+model MealPlanBox {
+  id        String            @id @default(cuid())
+  planId    String
+  date      DateTime          @db.Date
+  status    MealPlanBoxStatus
+  reason    String?
+  // Priced lines with their allergens, fixed when the buyer was told.
+  lines     Json?
+  orderId   String?           @unique
+  attempts  Int               @default(0)
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+  plan      MealPlan          @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@unique([planId, date])
 }
