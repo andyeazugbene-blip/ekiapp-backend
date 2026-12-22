@@ -9,7 +9,7 @@ import { Prisma } from "@prisma/client";
 
 import { lostRace, waitAfterLostRace } from "../../lib/lost-race";
 import { prisma } from "../../lib/prisma";
-import { assertNoBreak, awayWords, BREAK_SELECT } from "../vendors/store-break";
+import { assertNoBreak, awayNotice, BREAK_SELECT } from "../vendors/store-break";
 import { logger } from "../../lib/logger";
 import { stripe } from "../../lib/stripe";
 import { CURSOR_ORDER_BY, MAX_VENDOR_WEIGHT_GRAMS } from "../../shared/constants";
@@ -905,7 +905,7 @@ export const publicStoresService = {
         isSuspended: true,
         createdAt: true,
         firstSection: true,
-        ...BREAK_SELECT,
+        ...BREAK_SELECT, awayNote: true,
       },
     });
 
@@ -944,7 +944,7 @@ export const publicStoresService = {
       totalProducts,
       deliveryCountries,
       createdAt: vendor.createdAt,
-      awayText: awayWords(vendor),
+      awayText: awayNotice(vendor),
       firstSection: vendor.firstSection,
       ...(vendorRecord.isTest ? { isTest: true as const } : {}),
     };

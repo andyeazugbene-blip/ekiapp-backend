@@ -19,6 +19,12 @@ export function awayWords(store: StoreBreak & { storeName: string }, now: Date =
   return back ? `${store.storeName} is taking a break and opens again on ${back}.` : `${store.storeName} is taking a break and isn't taking new orders right now.`;
 }
 
+/** What a buyer reads on the store: the break, and the seller's own message if they left one. */
+export function awayNotice(store: StoreBreak & { storeName: string; awayNote?: string | null }, now: Date = new Date()): string | null {
+  const words = awayWords(store, now);
+  return words && store.awayNote ? `${words} They say: "${store.awayNote}"` : words;
+}
+
 /** Refuses a new order while any of these sellers is on a break. */
 export async function assertNoBreak(vendorIds: string[], client: Prisma.TransactionClient | PrismaClient = prisma): Promise<void> {
   const stores = await client.vendor.findMany({ where: { id: { in: [...new Set(vendorIds)] } }, select: { storeName: true, ...BREAK_SELECT } });

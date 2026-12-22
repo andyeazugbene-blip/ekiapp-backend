@@ -88,7 +88,8 @@ export async function todayList(userId: string, now = new Date()) {
     ...events.map((event): TodayItem => ({ key: event.id, kind: "EVENT", open: { type: "EVENT", id: event.id }, title: event.experience.product.title, who: "", at: `${date} ${event.fromTime}`, until: event.toTime, ready: false, side: "EXPERIENCE", handover: null, lines: [`${event._count.tickets} booked`] })),
   ];
   items.sort((a, b) => a.at.localeCompare(b.at) || a.key.localeCompare(b.key));
-  return { date, toPack: packs.length, toCook: items.length - packs.length, items, ...ahead };
+  const portions = cooked.sure.filter((order) => order.status !== "DONE" && order.status !== "READY").reduce((sum, order) => sum + order.lines.reduce((count, line) => count + line.portions, 0), 0);
+  return { date, toPack: packs.length, toCook: items.length - packs.length, portions, items, ...ahead };
 }
 
 const PERIODS = { "30d": 30, "90d": 90, all: null } as const;
