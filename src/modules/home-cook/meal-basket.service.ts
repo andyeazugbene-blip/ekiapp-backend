@@ -13,7 +13,7 @@ import { homeCookCountry } from "./food-rules";
 import { blockersFor, localDay } from "./home-cook-eligibility";
 import type { Kitchen } from "./home-cook-setup.service";
 import { asList, asObject, clockText, dayText, oneOf, optionalText, requiredText, wholeNumber } from "./input";
-import { areaClosedText, areaRunsOn, coversPostcode, dateToDay, dayLimit, dayToDate, emptyUse, left, momentOf, openDates, openWindows, tightest } from "./kitchen-calendar";
+import { areaClosedText, areaRunsOn, coversPostcode, dateToDay, dayLimit, dayToDate, emptyUse, left, momentOf, openDates, openWindows, tightest, weekdayOf } from "./kitchen-calendar";
 import { readWindows } from "./kitchen-schedule-rows";
 import { loadDateRules, loadSchedule, loadUse } from "./kitchen-use";
 import { fromPrice, priceSelection, readChoices } from "./meal-options";
@@ -396,6 +396,8 @@ export async function publicMenu(kitchen: Kitchen, now = new Date(), viewer: Men
       cookingStyle: profile.cookingStyle,
       serviceArea: profile.serviceArea,
       businessAddress: profile.buyerFacingAddress,
+      registered: eligibility.checks.some((check) => check.key === "FOOD_REGISTRATION" && check.status === "APPROVED"),
+      ratingUrl: profile.hygieneRatingUrl,
       timeZone: profile.timeZone,
       dateLocale: place.rules.dateLocale,
       words: place.rules.words,
@@ -420,6 +422,8 @@ export async function publicMenu(kitchen: Kitchen, now = new Date(), viewer: Men
         allergens: row.allergens,
         mayContain: row.mayContain,
         ingredients: row.ingredients,
+        dietary: row.dietary,
+        careNote: row.careNote,
         prepacked: row.prepacked,
         storage: row.storage,
         useBy: row.useBy ? dateToDay(row.useBy) : null,
@@ -440,3 +444,25 @@ export async function publicMenu(kitchen: Kitchen, now = new Date(), viewer: Men
   };
 }
 export type PublicMenu = NonNullable<Awaited<ReturnType<typeof publicMenu>>>;
+
+type Way = "COLLECTION" | "LOCAL_DELIVERY" | "COURIER";
+/** Every day this meal can be had, with the ways to get it that day. Used by the store's filters; the basket checks again. */
+export function mealDays(menu: PublicMenu, meal: PublicMenu["meals"][number]): { date: string; ways: Way[] }[] {
+  if (menu.paused || meal.soldOut) return [];
+  const days = new Map<string, Set<Way>>();
+  const put = (date: string, ways: (Way | false)[]) => {
+    const all = days.get(date) ?? new Set<Way>();
+    ways.forEach((way) => way && all.add(way));
+    if (all.size > 0) days.set(date, all);
+  };
+  const delivers = (date: string) => menu.delivery?.areas.some((area) => area.weekdays.length === 0 || area.weekdays.includes(weekdayOf(date))) ?? false;
+  for (const day of menu.cookingDays) {
+    if (!day.meals.some((entry) => entry.mealId === meal.id && entry.portionsLeft !== 0)) continue;
+    put(day.date, [(day.collection || day.points.length > 0) && "COLLECTION", day.delivery && delivers(day.date) && "LOCAL_DELIVERY"]);
+  }
+  for (const { date } of [...(meal.madeToOrder ? menu.orderDates : []), ...(meal.readyMade ? menu.readyDates.filter((entry) => meal.useBy === null || entry.date <= meal.useBy) : [])]) {
+    put(date, [menu.collection !== null && "COLLECTION", delivers(date) && "LOCAL_DELIVERY"]);
+  }
+  if (meal.byCourier) for (const entry of menu.courier?.dates ?? []) put(entry.date, ["COURIER"]);
+  return [...days].sort(([a], [b]) => a.localeCompare(b)).map(([date, ways]) => ({ date, ways: [...ways] }));
+}

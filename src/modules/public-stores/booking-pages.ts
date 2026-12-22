@@ -1,3 +1,4 @@
+import { DIETARY_WORDS } from "../home-cook/dietary";
 import type { Request, Response } from "express";
 
 import { prisma } from "../../lib/prisma";
@@ -33,8 +34,7 @@ const emailOf = (value: unknown): string => {
   if (!EMAIL.test(email)) throw new AppError("Enter a valid email", 400);
   return email;
 };
-const DIET_WORDS: Record<string, string> = { VEGETARIAN: "Vegetarian", VEGAN: "Vegan", HALAL: "Halal", KOSHER: "Kosher", GLUTEN_FREE: "Gluten-free", DAIRY_FREE: "Dairy-free", NUT_FREE: "Nut-free", PESCATARIAN: "Pescatarian" };
-const words = (list: string[]) => list.map((entry) => DIET_WORDS[entry] ?? entry.charAt(0) + entry.slice(1).toLowerCase().replace(/_/g, " ")).join(", ");
+const words = (list: string[]) => list.map((entry) => DIETARY_WORDS[entry] ?? entry.charAt(0) + entry.slice(1).toLowerCase().replace(/_/g, " ")).join(", ");
 const hours = (minutes: number) => (minutes % 60 === 0 ? `${minutes / 60} ${minutes === 60 ? "hour" : "hours"}` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`);
 
 const STYLES = `<style>

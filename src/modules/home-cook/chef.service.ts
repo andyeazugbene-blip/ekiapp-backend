@@ -1,3 +1,4 @@
+import { DIETARY } from "./dietary";
 import type { ChefPackage, ChefProfile, Product } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
@@ -11,7 +12,7 @@ import { requireKitchen } from "./home-cook-setup.service";
 import { asList, optionalText, requiredText, someOf, wholeNumber, type Input } from "./input";
 import { marketFoodRulesService } from "./market-food-rules.service";
 
-export const DIETARY = ["VEGETARIAN", "VEGAN", "HALAL", "KOSHER", "GLUTEN_FREE", "DAIRY_FREE", "NUT_FREE", "PESCATARIAN"] as const;
+export { DIETARY };
 
 type PackageRow = ChefPackage & { product: Product };
 

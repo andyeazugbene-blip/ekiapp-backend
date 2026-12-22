@@ -20,6 +20,18 @@ export const HOME_COOK_METHODS = [
   "DINING_EXPERIENCE",
 ] as const satisfies readonly HomeCookMethod[];
 
+/** Countries whose food authority publishes ratings, and the only site a rating link may open. */
+export const RATING_SITES: Record<string, string> = { GB: "ratings.food.gov.uk" };
+
+export function readRatingLink(value: unknown, countryCode: string): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  const host = RATING_SITES[countryCode];
+  let link: URL | null = null;
+  try { link = new URL(String(value).trim()); } catch { link = null; }
+  if (!host || !link || link.protocol !== "https:" || link.hostname !== host || link.username || link.port || link.href.length > 500) throw new AppError(host ? `Paste the link to your own page on ${host}.` : "Ratings aren't published where you cook.", 400, undefined, "BAD_RATING_LINK");
+  return link.href;
+}
+
 export const ALLERGEN_LISTS = {
   UK_EU_14: {
     label: "14 allergens",

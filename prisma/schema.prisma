@@ -5189,6 +5189,8 @@ model HomeCookProfile {
   premisesType        String           @default("HOME") // HOME | PERMITTED_KITCHEN
   privateAddress      String?
   buyerFacingAddress  String?
+  // The kitchen's own page on its country's official rating site.
+  hygieneRatingUrl    String?
   businessForm        String?
   cuisines            String[]         @default([])
   cookingStyle        String?
@@ -5314,6 +5316,10 @@ model Meal {
   // Set when the seller confirms the allergens above, including "none of these".
   allergensCheckedAt DateTime?
   ingredients        String?
+  // What the seller says every version of this meal suits: VEGAN, HALAL and so on.
+  dietary            String[]         @default([])
+  // How buyers keep and reheat it, in the seller's words.
+  careNote           String?
   prepacked          Boolean          @default(false)
   storage            String? // CHILLED | FROZEN | AMBIENT, ready-made only
   useBy              DateTime?        @db.Date

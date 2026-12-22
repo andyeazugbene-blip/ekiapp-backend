@@ -1,5 +1,6 @@
 import { weekdayNames } from "../home-cook/kitchen-calendar";
-import type { PublicMenu } from "../home-cook/meal-basket.service";
+import { DIETARY_WORDS } from "../home-cook/dietary";
+import { mealDays, type PublicMenu } from "../home-cook/meal-basket.service";
 import type { PublicTogether } from "../home-cook/cook-together.service";
 import type { PublicStall } from "../home-cook/stalls.service";
 import { APP_PASS_JS, esc } from "./page-widgets";
@@ -27,6 +28,11 @@ export const MENU_STYLES = `<style>
     .meal-card p{margin:4px 0 0;font-size:13px;color:#4b5563;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
     .meal-card .meal-price{margin-top:8px;font-size:15px;font-weight:800;color:#134f3b}
     .meal-card .meal-off{color:#b42318;font-size:13px;font-weight:700}
+    .meal-filters{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+    .meal-filters select{flex:1 1 150px;min-width:0;min-height:46px;padding:0 10px;border:1px solid #cbd8ce;border-radius:10px;background:#fff;color:#111827;font:inherit;font-size:16px}
+    .meal-card .meal-suits{color:#134f3b;font-weight:600}
+    .kitchen-trust{display:flex;flex-wrap:wrap;gap:6px 16px;margin:12px 0 0;font-size:14px;font-weight:700;color:#134f3b}
+    .kitchen-trust a{text-decoration:underline}
     .kitchen-facts{margin:0 0 28px;padding:16px;border:1px solid #dbe7dd;border-radius:14px;background:#fff;font-size:13px;color:#4b5563}
     .kitchen-facts h3{margin:0 0 8px;font-size:15px;color:#111827}
     .kitchen-facts p{margin:4px 0}
@@ -231,15 +237,54 @@ export const renderTogether = (days: PublicTogether[]): string =>
 export const renderStalls = (stalls: PublicStall[]): string =>
   stalls.slice(0, 3).map((stall) => `<p class="menu-note"><strong>${esc(stall.phase === "OPEN" ? `At ${stall.name} now` : `At ${stall.name}, ${longDay(stall.date, stall.dateLocale)}`)}</strong><br />${esc([stall.area, `${stall.from} to ${stall.to}`].filter(Boolean).join(", "))}. <a href="/stall/${encodeURIComponent(stall.id)}" style="font-weight:700;text-decoration:underline">${stall.phase === "OPEN" ? "Order at the stall" : stall.phase === "PREORDER" ? "Pre-order and skip the queue" : "See what they're selling"}</a></p>`).join("");
 
+const WAY_WORDS = { LOCAL_DELIVERY: "Local delivery", COURIER: "Sent by courier" } as const;
+
+/** Handbook 6a: narrow a menu by day, by how you get it and by dietary needs. Each choice shows only when it can change the list. */
+function renderFilters(menu: PublicMenu, days: Map<string, ReturnType<typeof mealDays>>): string {
+  if (menu.paused || menu.meals.length < 2) return "";
+  const { dateLocale, words } = menu.kitchen;
+  const all = [...days.values()].flat();
+  const dates = [...new Set(all.map((entry) => entry.date))].sort().slice(0, 28);
+  const ways = (["COLLECTION", "LOCAL_DELIVERY", "COURIER"] as const).filter((way) => all.some((entry) => entry.ways.includes(way)));
+  const suits = Object.keys(DIETARY_WORDS).filter((label) => menu.meals.some((meal) => meal.dietary.includes(label)));
+  const shortDate = new Intl.DateTimeFormat(dateLocale, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+  const pick = (name: string, label: string, any: string, options: [string, string][]) => `<select data-meal-filter="${name}" aria-label="${label}"><option value="">${any}</option>${options.map(([value, text]) => `<option value="${esc(value)}">${esc(text)}</option>`).join("")}</select>`;
+  const selects = [
+    dates.length > 1 ? pick("day", "Day", "Any day", dates.map((date) => [date, shortDate.format(new Date(`${date}T00:00:00Z`))])) : "",
+    ways.length > 1 ? pick("way", "How you get it", "Collect or deliver", ways.map((way) => [way, way === "COLLECTION" ? words.collection : WAY_WORDS[way]])) : "",
+    suits.length > 0 ? pick("suits", "Dietary needs", "Any diet", suits.map((label) => [label, DIETARY_WORDS[label]])) : "",
+  ].join("");
+  if (!selects) return "";
+  return `<div class="meal-filters" role="group" aria-label="Filter meals">${selects}</div>
+      <p class="say" id="meals-found" role="status"></p>
+      <script>document.addEventListener('DOMContentLoaded', function(){
+        var picks = [].slice.call(document.querySelectorAll('[data-meal-filter]')), cards = [].slice.call(document.querySelectorAll('#meals [data-days]')), say = document.getElementById('meals-found');
+        function value(name){ var pick = picks.find(function(entry){ return entry.getAttribute('data-meal-filter') === name; }); return pick ? pick.value : ''; }
+        function draw(){
+          var day = value('day'), way = value('way'), suits = value('suits'), shown = 0;
+          cards.forEach(function(card){
+            var fits = (!day && !way) || card.getAttribute('data-days').split(' ').some(function(entry){ var parts = entry.split(':'); return parts.length === 2 && (!day || parts[0] === day) && (!way || parts[1].split(',').indexOf(way) !== -1); });
+            if(suits && card.getAttribute('data-suits').split(' ').indexOf(suits) === -1) fits = false;
+            card.hidden = !fits; if(fits) shown += 1;
+          });
+          say.textContent = !day && !way && !suits ? '' : shown === 0 ? 'No meals match. Try another day or choice.' : shown === 1 ? '1 meal matches.' : shown + ' meals match.';
+        }
+        picks.forEach(function(pick){ pick.addEventListener('change', draw); });
+        draw();
+      });</script>`;
+}
+
 export function renderMenuSection(store: PublicStore, menu: PublicMenu): string {
   const { dateLocale, words, businessAddress, cuisines } = menu.kitchen;
   const next = menu.cookingDays[0];
+  const days = new Map(menu.meals.map((meal) => [meal.id, mealDays(menu, meal)]));
   const cards = menu.meals.map((meal) => `
-        <li class="meal-card"><a href="${mealPath(store.storeSlug, meal.id)}">
+        <li class="meal-card" data-days="${(days.get(meal.id) ?? []).map((entry) => `${entry.date}:${entry.ways.join(",")}`).join(" ")}" data-suits="${esc(meal.dietary.join(" "))}"><a href="${mealPath(store.storeSlug, meal.id)}">
           ${meal.images[0] ? `<img src="${esc(meal.images[0])}" alt="${esc(meal.title)}" loading="lazy" />` : ""}
           <div>
             <h3>${esc(meal.title)}</h3>
             ${meal.description ? `<p>${esc(meal.description)}</p>` : ""}
+            ${meal.dietary.length ? `<p class="meal-suits">${esc(meal.dietary.map((label) => DIETARY_WORDS[label] ?? label).join(", "))}</p>` : ""}
             ${menu.paused || meal.soldOut ? `<p class="meal-off">${menu.paused ? "Not taking orders" : "Sold out"}</p>` : `<p class="meal-price">${meal.sizes.length > 1 ? "From " : ""}${esc(menuMoney(meal.fromPriceInCents, menu.currency, dateLocale))}</p>`}
           </div>
         </a></li>`).join("");
@@ -250,12 +295,18 @@ export function renderMenuSection(store: PublicStore, menu: PublicMenu): string 
     menu.delivery ? `Local delivery: ${menu.delivery.areas.map((area) => `${area.name} (${[area.feeInCents === 0 ? "free" : menuMoney(area.feeInCents, menu.currency, dateLocale), areaFacts(area, menu)].filter(Boolean).join(", ")})`).join("; ")}` : null,
     menu.courier && menu.meals.some((meal) => meal.byCourier) ? `Sent by courier: chilled and frozen meals ${menu.courier.everywhere ? "to most of the country" : "to some areas"}, from ${menu.courier.fromFeeInCents === 0 ? "free" : menuMoney(menu.courier.fromFeeInCents, menu.currency, dateLocale)}` : null,
   ].filter((way): way is string => way !== null);
+  const trust = [
+    menu.kitchen.registered ? "<span>Registered food business</span>" : "",
+    menu.kitchen.ratingUrl ? `<a href="${esc(menu.kitchen.ratingUrl)}" target="_blank" rel="noopener noreferrer">See our food hygiene rating</a>` : "",
+  ].join("");
   return `<section id="meals">
+      ${trust ? `<p class="kitchen-trust">${trust}</p>` : ""}
       ${renderEarlyAccess(store, menu)}
       ${menu.cookingDays.flatMap((day) => (day.earlyUntil ? [`<p class="menu-note"><strong>Early access for app followers</strong><br />${esc(day.name ? `${day.name}, ${longDay(day.date, dateLocale)}` : longDay(day.date, dateLocale))}. You can order now. It opens to everyone ${esc(deadline(day.earlyUntil, menu))}.</p>`] : [])).join("")}
       ${menu.paused ? `<p class="menu-note is-closed">This kitchen isn't taking new orders right now. Follow it for new cooking days.</p>`
         : next ? `<p class="menu-note"><strong>${esc(next.name ?? "Next cooking day")}: ${esc(longDay(next.date, dateLocale))}</strong><br />Order by ${esc(deadline(next.orderBy, menu))}${next.minPortions ? `<br />${next.portionsOrdered >= next.minPortions ? "Going ahead: enough orders are in." : `Cooks if ${next.minPortions} portions are ordered by then (${next.portionsOrdered} so far). If not, you're refunded in full.`}` : ""}</p>` : ""}
       <div class="section-head"><h2>Choose your meal</h2><span class="muted">${esc(cuisines.join(", "))}</span></div>
+      ${renderFilters(menu, days)}
       <ul class="meals">${cards}</ul>
       ${canGroup ? `<p class="menu-note"><strong>Ordering for family, work or an event?</strong><br />Share one link. Everyone chooses and pays for their own food. <a href="/store/${encodeURIComponent(store.storeSlug)}/group" style="font-weight:700;text-decoration:underline">Start a group order</a></p>` : ""}
       ${menu.boxes.length > 0 ? `<div class="section-head"><h2>Regular meal boxes</h2></div><ul class="meals">${menu.boxes.map((box) => `<li class="meal-card"><a href="/store/${encodeURIComponent(store.storeSlug)}/box/${encodeURIComponent(box.id)}"><div><h3>${esc(box.title)}</h3><p>${box.portions} ${box.portions === 1 ? "portion" : "portions"} ${esc(box.every)}. Skip, pause or cancel online.</p><p class="meal-price">${esc(menuMoney(box.priceInCents, box.currency, dateLocale))} ${esc(box.every)}</p></div></a></li>`).join("")}</ul>` : ""}

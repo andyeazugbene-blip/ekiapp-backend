@@ -1,3 +1,4 @@
+import { readDietary } from "./dietary";
 import type { Meal, Prisma, Product } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
@@ -49,6 +50,8 @@ function view(row: MealRow, today: string) {
     mayContain: row.mayContain,
     allergensChecked: row.allergensCheckedAt !== null,
     ingredients: row.ingredients,
+    dietary: row.dietary,
+    careNote: row.careNote,
     prepacked: row.prepacked,
     storage: row.storage,
     useBy: row.useBy ? dateToDay(row.useBy) : null,
@@ -115,6 +118,8 @@ export const mealsService = {
       mayContain: someOf(input.mayContain, "allergen", allergenKeys).filter((entry) => !allergens.includes(entry)),
       allergensCheckedAt: input.allergensChecked === true ? existing?.allergensCheckedAt ?? new Date() : null,
       ingredients: optionalText(input.ingredients, "Ingredients", 3000),
+      dietary: readDietary(input.dietary, existing?.dietary ?? [], [...allergens, ...choices.groups.flatMap((group) => group.options.flatMap((option) => option.allergens))]),
+      careNote: input.careNote === undefined ? existing?.careNote ?? null : optionalText(input.careNote, "Storage and reheating", 300),
       prepacked: readyMade || input.prepacked === true,
       storage: readyMade && input.storage ? oneOf(input.storage, "storage", STORAGE) : null,
       useBy: readyMade && useBy ? dayToDate(useBy) : null,

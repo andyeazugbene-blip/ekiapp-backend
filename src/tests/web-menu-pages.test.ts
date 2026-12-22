@@ -23,13 +23,13 @@ const store = {
 const product = { id: "p1", vendorId: "v1", title: "Garri", description: null, priceInCents: 1250, currency: "GBP", images: [], category: null, stock: 4, weightGrams: 1000, createdAt: new Date("2026-06-01") };
 const menu = {
   paused: false, currency: "GBP",
-  kitchen: { name: "Ada's Kitchen", cuisines: ["Nigerian"], cookingStyle: null, serviceArea: "Leeds", businessAddress: "1 Market Row", timeZone: "Europe/London", dateLocale: "en-GB", words: { collection: "Collection", postcode: "Postcode" }, tax: {}, prepacked: false },
+  kitchen: { name: "Ada's Kitchen", cuisines: ["Nigerian"], cookingStyle: null, serviceArea: "Leeds", businessAddress: "1 Market Row", timeZone: "Europe/London", dateLocale: "en-GB", words: { collection: "Collection", postcode: "Postcode" }, tax: {}, prepacked: false, registered: false, ratingUrl: null },
   collection: { area: "Headingley" }, delivery: { areas: [{ name: "Leeds", feeInCents: 300, minOrderInCents: 0, weekdays: [5, 6], orderByTime: "12:00" }] },
   meals: [{
     id: "m1", createdAt: new Date("2026-07-01"), title: NASTY, description: null, images: [], fromPriceInCents: 900,
     sizes: [{ id: "s1", label: "Regular", priceInCents: 900, portions: 1, available: true }, { id: "s2", label: "Family", priceInCents: 2500, portions: 4, available: true }],
     groups: [{ id: "g1", name: "Protein", min: 1, max: 1, options: [{ id: "o1", label: "Chicken", priceInCents: 200, priceBySize: {}, allergens: [], notWith: [], available: true }] }],
-    allergens: ["Celery"], mayContain: ["Nuts"], ingredients: null, prepacked: false, storage: null, useBy: null, madeToOrder: true, readyMade: false, stock: null, soldOut: false,
+    allergens: ["Celery"], mayContain: ["Nuts"], ingredients: null, dietary: ["HALAL"], careNote: null, prepacked: false, storage: null, useBy: null, madeToOrder: true, readyMade: false, stock: null, soldOut: false,
   }],
   cookingDays: [], orderDates: [{ date: "2027-01-08", windows: [{ from: "16:00", to: "18:00", maxOrders: null }] }], readyDates: [], boxes: [],
 } as unknown as PublicMenu;

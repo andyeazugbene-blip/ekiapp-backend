@@ -1,3 +1,4 @@
+import { DIETARY_WORDS } from "../home-cook/dietary";
 import type { PublicMenu } from "../home-cook/meal-basket.service";
 import { areaFacts, longDay, menuMoney, renderMealBasketScript, TERMS_LINKS, type MenuMeal } from "./menu-widgets";
 import { esc, renderAlertWidget } from "./page-widgets";
@@ -104,7 +105,10 @@ export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuM
       <div class="meal-allergens" aria-live="polite">
         <p id="meal-contains"><strong>${meal.allergens.length ? `Contains ${esc(meal.allergens.join(", "))}` : "No listed allergens"}</strong></p>
         ${meal.mayContain.length ? `<p>May contain ${esc(meal.mayContain.join(", "))}</p>` : ""}
+        ${meal.dietary.length ? `<p>Suitable for: ${esc(meal.dietary.map((label) => DIETARY_WORDS[label] ?? label).join(", "))}</p>` : ""}
+        <p>This comes from ${esc(store.storeName)}. Ask them before you order if you're not sure.</p>
       </div>
+      ${meal.careNote ? `<details><summary>Storage and reheating</summary><p>${esc(meal.careNote)}</p></details>` : ""}
       ${meal.ingredients ? `<details><summary>Ingredients</summary><p>${esc(meal.ingredients)}</p></details>` : ""}
       ${meal.storage ? `<p class="hint">${STORAGE_WORDS[meal.storage]}.${meal.useBy ? ` Use by ${esc(new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${meal.useBy}T00:00:00Z`)))}.` : ""}</p>` : ""}
       ${closed ? `<p class="menu-note is-closed">${menu.paused ? "This kitchen isn't taking new orders right now." : meal.soldOut ? "This meal is sold out." : lock?.open ? "This meal isn't available for this day." : "This group order has closed."}</p>

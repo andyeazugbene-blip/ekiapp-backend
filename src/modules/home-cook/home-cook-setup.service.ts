@@ -7,7 +7,7 @@ import { recordAudit } from "../../shared/utils/audit";
 import { launchSettingsService } from "../admin/launch-settings.service";
 import { resolveCurrencyForMarket, vendorMarketsService } from "../vendors/vendor-markets.service";
 import { vendorsService } from "../vendors/vendors.service";
-import { ALLERGEN_LISTS, HOME_COOK_COUNTRIES, HOME_COOK_METHODS, homeCookCountry, requirePlace } from "./food-rules";
+import { ALLERGEN_LISTS, HOME_COOK_COUNTRIES, HOME_COOK_METHODS, homeCookCountry, readRatingLink, requirePlace } from "./food-rules";
 import { blockersFor, checksFor, daysLeft, EXPIRY_WARNING_DAYS, firstTradingDay, holdsUpKitchen, localDay, type EligibilityInput } from "./home-cook-eligibility";
 import { evidenceKeysOf, removeUnusedEvidence } from "./home-cook-records";
 import { marketFoodRulesService, type ResolvedFoodRules } from "./market-food-rules.service";
@@ -317,7 +317,7 @@ export const homeCookSetupService = {
       if (placeChanged) {
         // Evidence for one place or kitchen says nothing about another.
         await tx.homeCookCheck.deleteMany({ where: { vendorId } });
-        await tx.homeCookProfile.update({ where: { vendorId }, data: { kitchenDeclaredAt: null, allergenDeclaredAt: null, buyerFacingAddress: null } });
+        await tx.homeCookProfile.update({ where: { vendorId }, data: { kitchenDeclaredAt: null, allergenDeclaredAt: null, buyerFacingAddress: null, hygieneRatingUrl: null } });
         // A decline or pause is Eki's decision, so moving can't undo it.
         await tx.vendorSellingCategory.updateMany({
           where: { vendorId, category: "HOME_COOK", status: { in: ["IN_REVIEW", "APPROVED", "CHANGES_NEEDED"] } },
@@ -397,9 +397,10 @@ export const homeCookSetupService = {
     if (input.kitchen !== true || input.allergens !== true) throw new AppError("Tick both statements to continue", 400);
     const place = await marketFoodRulesService.resolve(profile.countryCode, profile.regionCode);
     if (place.rules.buyerAddressRequired && !address) throw new AppError("Add the business address buyers can write to", 400);
+    const rating = input.hygieneRatingUrl === undefined ? {} : { hygieneRatingUrl: readRatingLink(input.hygieneRatingUrl, profile.countryCode) };
     await prisma.homeCookProfile.update({
       where: { vendorId: vendor.id },
-      data: { buyerFacingAddress: address, kitchenDeclaredAt: profile.kitchenDeclaredAt ?? new Date(), allergenDeclaredAt: profile.allergenDeclaredAt ?? new Date() },
+      data: { ...rating, buyerFacingAddress: address, kitchenDeclaredAt: profile.kitchenDeclaredAt ?? new Date(), allergenDeclaredAt: profile.allergenDeclaredAt ?? new Date() },
     });
     return this.getState(userId);
   },
