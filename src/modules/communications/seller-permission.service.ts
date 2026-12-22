@@ -77,6 +77,16 @@ export const sellerPermissionService = {
     return { storeName: row.vendor.storeName };
   },
 
+  /** "Stop messages from this store", in the app. Works for a buyer who never answered too. */
+  async stopStore(vendorId: string, userId: string, now = new Date()): Promise<void> {
+    const stopped = { status: "WITHDRAWN", withdrawnAt: now };
+    await prisma.sellerPermission.upsert({
+      where: { vendorId_userId_channel: { vendorId, userId, channel: "EMAIL" } },
+      create: { vendorId, userId, channel: "EMAIL", wording: "Stop messages from this store", wordingVersion: SELLER_EMAIL_WORDING_VERSION, source: "app", grantedAt: now, ...stopped },
+      update: stopped,
+    });
+  },
+
   /** Unsubscribing from all Eki marketing also stops every store. */
   async withdrawAll(userId: string): Promise<void> {
     await prisma.sellerPermission.updateMany({ where: { userId, status: "GRANTED" }, data: { status: "WITHDRAWN", withdrawnAt: new Date() } });

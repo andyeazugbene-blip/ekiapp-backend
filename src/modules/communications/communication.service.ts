@@ -334,6 +334,8 @@ interface SendParams {
    * one of those pushes was a dead tap.
    */
   data?: Record<string, unknown>;
+  /** The seller's own words in place of the template's, already checked. */
+  wording?: { title: string; body: string };
 }
 
 /**
@@ -411,8 +413,8 @@ export const communicationService = {
       }
     }
 
-    const title = interpolate(template.title, params.variables);
-    const body = interpolate(template.body, params.variables);
+    const title = params.wording?.title ?? interpolate(template.title, params.variables);
+    const body = params.wording?.body ?? interpolate(template.body, params.variables);
 
     // Each channel resolves to whether it actually dispatched — never
     // rejects — so send() can report a real aggregate outcome instead of

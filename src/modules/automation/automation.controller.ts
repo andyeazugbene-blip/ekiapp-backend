@@ -3,6 +3,8 @@ import type { AutomationType } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
+import { LINK_IN_TEXT } from "../growth/link-in-text";
+import { optionalText } from "../home-cook/input";
 import { automationService, CONFIGURABLE_TYPES, DEFAULT_CONFIG } from "./automation.service";
 import { VENDOR_TOGGLEABLE_AUTOMATION_TYPES } from "./automation.types";
 
@@ -48,7 +50,15 @@ export async function updateVendorAutomation(request: Request, response: Respons
     }
   }
 
-  const setting = config
+  let message: string | null | undefined;
+  if (CONFIGURABLE_TYPES.has(type) && request.body?.message !== undefined) {
+    message = optionalText(request.body.message, "Message", 160);
+    if (message && LINK_IN_TEXT.test(message)) throw new AppError("Leave web addresses out. Eki adds your link for you.", 400, undefined, "LINK_IN_MESSAGE");
+  }
+
+  const setting = message !== undefined
+    ? await automationService.setVendorAutomation(vendorId, type, enabled, config, message)
+    : config
     ? await automationService.setVendorAutomation(vendorId, type, enabled, config)
     : await automationService.setVendorAutomation(vendorId, type, enabled);
   response.json({ setting });

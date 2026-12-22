@@ -11,6 +11,7 @@ import { bookingsService, cancelForLateBalance } from "./bookings.service";
 import { chefService } from "./chef.service";
 import { cookingDaysService } from "./cooking-days.service";
 import { demandService } from "./demand.service";
+import { demandDashboard } from "./demand-dashboard.service";
 import { kitchenWrappedService } from "./kitchen-wrapped";
 import { experiencesService } from "./experiences.service";
 import { foodIncidentsService } from "./food-incidents.service";
@@ -127,6 +128,9 @@ homeCookRouter.post("/me/wrapped/card", asyncHandler(async (request, response) =
 }));
 homeCookRouter.get("/me/demand", asyncHandler(async (request, response) => {
   response.json(await demandService.sellerDemand(userId(request)));
+}));
+homeCookRouter.get("/me/demand/dashboard", asyncHandler(async (request, response) => {
+  response.json(await demandDashboard(userId(request), request.query.days));
 }));
 homeCookRouter.post("/me/polls", asyncHandler(async (request, response) => {
   response.status(201).json(await demandService.createPoll(userId(request), body(request)));

@@ -176,6 +176,11 @@ export async function resolveOfferAudience(
     segment = segment.filter((row) => chosen.has(row.buyerId));
   }
 
+  return { audience, segmentTotal: segment.length, ...(await splitByPermission(vendorId, vendor.isTest, segment)) };
+}
+
+/** Who of these people this store may send marketing to, and how. One rule for offers and campaigns. */
+export async function splitByPermission<T extends { buyerId: string }>(vendorId: string, storeIsTest: boolean, segment: T[]) {
   const users = await prisma.user.findMany({
     where: { id: { in: segment.map((row) => row.buyerId) } },
     select: { id: true, email: true, isTest: true, isSuspended: true, anonymisedAt: true, marketingConsentAt: true },
@@ -187,7 +192,7 @@ export async function resolveOfferAudience(
   ]);
 
   const excluded: Partial<Record<OfferExclusionReason, number>> = {};
-  const recipients: ResolvedOfferAudience["recipients"] = [];
+  const recipients: T[] = [];
   const emailRecipients: ResolvedOfferAudience["emailRecipients"] = [];
   let eligible = 0;
   for (const row of segment) {
@@ -197,7 +202,7 @@ export async function resolveOfferAudience(
     const byEmail = emailsOn && permission?.state === "granted";
     const reason: OfferExclusionReason | null = !user || user.anonymisedAt
       ? "account_closed"
-      : user.isTest !== vendor.isTest
+      : user.isTest !== storeIsTest
         ? "test_account_boundary"
         : user.isSuspended
           ? "account_suspended"
@@ -213,5 +218,5 @@ export async function resolveOfferAudience(
     if (byEmail && permission) emailRecipients.push({ buyerId: row.buyerId, email: user.email, permissionId: permission.permissionId });
   }
 
-  return { audience, segmentTotal: segment.length, eligible, excluded, recipients, emailRecipients };
+  return { eligible, excluded, recipients, emailRecipients };
 }

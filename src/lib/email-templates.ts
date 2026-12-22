@@ -120,6 +120,23 @@ export const emailTemplates = {
     };
   },
 
+  /** A seller's campaign, with live facts added by Eki. */
+  sellerCampaign(params: { storeName: string; title: string; message: string; fact: string | null; codeLine: string | null; button: string; url: string; unsubscribeUrl: string }): { subject: string; html: string } {
+    const store = params.storeName.replace(/[\r\n]+/g, " ");
+    return {
+      subject: `${store}: ${params.title.replace(/[\r\n]+/g, " ")}`,
+      html: baseLayout(`
+        <p style="color: #6b7280; margin: 0 0 4px;">From ${escapeHtml(params.storeName)}</p>
+        <h2 style="color: #111827; margin: 0 0 16px;">${escapeHtml(params.title)}</h2>
+        <p style="color: #374151; white-space: pre-wrap;">${escapeHtml(params.message)}</p>
+        ${params.fact ? `<p style="color: #111827; font-weight: 600;">${escapeHtml(params.fact)}</p>` : ""}
+        ${params.codeLine ? `<p style="color: #111827; font-weight: 600;">${escapeHtml(params.codeLine)}</p>` : ""}
+        <a href="${escapeHtml(params.url)}" style="display: inline-block; background: #2D6654; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; margin: 16px 0;">${escapeHtml(params.button)}</a>
+        <p style="font-size: 12px; color: #6b7280;">You ticked a box at checkout to get emails from ${escapeHtml(params.storeName)}. <a href="${escapeHtml(params.unsubscribeUrl)}" style="color: #6b7280;">Unsubscribe from this store</a></p>
+      `),
+    };
+  },
+
   /** Handbook: the one reminder, day 7 after a web order, only to buyers who ticked that store's email box. */
   appWelcomeReminder(params: { storeName: string; offer: string | null; until: string; getAppUrl: string; unsubscribeUrl: string }): { subject: string; html: string } {
     const store = params.storeName.replace(/[\r\n]+/g, " ");

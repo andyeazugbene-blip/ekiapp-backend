@@ -5,6 +5,8 @@ import { getWrappedCardPage } from "./modules/home-cook/kitchen-wrapped";
 import { getProfitCalculatorPage, getSellStart } from "./modules/public-site/profit-calculator.page";
 import cors from "cors";
 import express from "express";
+import { trafficClock } from "./modules/internal/home-cook-tick";
+import { followCampaignLink } from "./modules/growth/campaigns.routes";
 import { getAppRedirect } from "./modules/public-stores/app-links";
 import { getRobotsTxt, getSitemap } from "./modules/public-stores/public-seo";
 import helmet from "helmet";
@@ -126,6 +128,8 @@ app.use(
 
 // Request logging
 app.use(requestLogger);
+// Ordinary visits keep timed jobs on time between the scheduled runs.
+app.use(trafficClock);
 
 // Body parsing (Stripe webhook needs raw body BEFORE json parser)
 app.use("/api/stripe/webhook", express.raw({ type: "application/json" }));
@@ -297,6 +301,9 @@ app.get("/kitchen-sheets/:token", (req, res, next) => {
   Promise.resolve(getKitchenSheets(req, res)).catch(next);
 });
 app.get("/get-app", getAppRedirect);
+app.get("/c/:token", (req, res, next) => {
+  Promise.resolve(followCampaignLink(req, res)).catch(next);
+});
 app.get("/robots.txt", getRobotsTxt);
 app.get("/sitemap.xml", (req, res, next) => {
   Promise.resolve(getSitemap(req, res)).catch(next);

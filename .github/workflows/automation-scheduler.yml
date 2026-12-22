@@ -31,6 +31,9 @@ jobs:
       - name: Scheduled communications (admin Schedule Later broadcasts + push receipt refresh)
         run: node scripts/call-internal-scheduler-endpoint.mjs run-scheduled-communications /api/internal/jobs/run-scheduled-communications
 
+      - name: Home Cook (planned seller messages, waitlists, cooking day minimums, bookings)
+        run: node scripts/call-internal-scheduler-endpoint.mjs home-cook-tick /api/internal/jobs/home-cook-tick
+
       - name: Unacknowledged order reminders
         run: node scripts/call-internal-scheduler-endpoint.mjs order-unacknowledged-sweep /api/internal/jobs/order-unacknowledged-sweep
 

@@ -99,7 +99,7 @@ export const earlyAccessService = {
     let sent = 0;
     for (let start = 0; start < follows.length; start += NOTIFY_BATCH) {
       const batch = follows.slice(start, start + NOTIFY_BATCH);
-      const results = await Promise.allSettled(batch.map(({ userId }) => notificationsService.create({
+      const results = await Promise.allSettled(batch.map(({ userId }) => notificationsService.enqueue({
         userId,
         type: "AUTOMATION_MESSAGE",
         title,

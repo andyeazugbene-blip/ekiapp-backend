@@ -411,6 +411,7 @@ model Vendor {
   loyaltyRule                     LoyaltyRule?
   loyaltyStamps                   LoyaltyStamp[]
   loyaltyRewards                  LoyaltyReward[]
+  sellerCampaigns                 SellerCampaign[]
   kitchenSchedule                 KitchenSchedule?
   kitchenDeliveryAreas            KitchenDeliveryArea[]
   kitchenDateRules                KitchenDateRule[]
@@ -5867,4 +5868,79 @@ model LoyaltyReward {
 
   @@index([userId, vendorId, status])
   @@index([orderId])
+}
+
+/// One message a seller plans or sends to their own past buyers and followers (handbook 9a, M02, M04, M09, M12).
+model SellerCampaign {
+  id          String                    @id @default(cuid())
+  vendorId    String
+  /// DRAFT, SCHEDULED, SENDING, SENT, HELD (a check failed right before sending, nothing went out) or CANCELLED
+  status      String                    @default("DRAFT")
+  audience    String
+  productId   String?
+  /// BEST (one channel per buyer), APP or EMAIL
+  channel     String                    @default("BEST")
+  title       String
+  message     String
+  /// STORE, ITEM or COOKING_DAY
+  linkKind    String                    @default("STORE")
+  linkId      String?
+  promoCodeId String?
+  sendAt      DateTime?
+  timeZone    String
+  heldReason  String?
+  startedAt   DateTime?
+  /// Set once the list of people is saved, so a run that was cut short carries on instead of starting again.
+  listedAt    DateTime?
+  finishedAt  DateTime?
+  matched     Int                       @default(0)
+  leftOut     Json?
+  createdAt   DateTime                  @default(now())
+  updatedAt   DateTime                  @updatedAt
+  vendor      Vendor                    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  recipients  SellerCampaignRecipient[]
+
+  @@index([vendorId, createdAt])
+  @@index([status, sendAt])
+}
+
+/// One person, one channel, one message per campaign.
+model SellerCampaignRecipient {
+  id         String         @id @default(cuid())
+  campaignId String
+  vendorId   String
+  userId     String
+  /// APP or EMAIL
+  channel    String
+  /// WAITING, SENT, FAILED or SKIPPED
+  status     String         @default("WAITING")
+  reason     String?
+  logId      String?
+  sentAt     DateTime?
+  openedAt   DateTime?
+  campaign   SellerCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, userId])
+  @@index([vendorId, userId, sentAt])
+  @@index([campaignId, status])
+}
+
+/// What buyers search for. Never tied to a person: visitorKey is a one-way code that changes every month.
+model DemandSearch {
+  id         String   @id @default(cuid())
+  day        DateTime @db.Date
+  term       String
+  country    String
+  place      String   @default("")
+  visitorKey String
+
+  @@unique([day, term, visitorKey])
+  @@index([country, day])
+  @@index([visitorKey, day])
+}
+
+/// When each timed job last started, so many servers share one clock.
+model JobTick {
+  name  String   @id
+  ranAt DateTime
 }
