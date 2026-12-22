@@ -24,6 +24,8 @@ import { kitchenScheduleService } from "./kitchen-schedule.service";
 import { manualOrdersService } from "./manual-orders.service";
 import { marketFoodRulesService } from "./market-food-rules.service";
 import { mealsService } from "./meals.service";
+import { recipesService } from "./recipes.service";
+import { shoppingListsService } from "./shopping-lists.service";
 
 function userId(request: Request): string {
   if (!request.user) throw new AppError("Unauthorized", 401);
@@ -173,6 +175,45 @@ homeCookRouter.get("/me/prep", asyncHandler(async (request, response) => {
 }));
 homeCookRouter.put("/me/meals/:id/batch", asyncHandler(async (request, response) => {
   response.json(await kitchenPrepService.saveBatch(userId(request), String(request.params.id), body(request)));
+}));
+
+// Private recipes, shopping lists and what a day cost.
+homeCookRouter.get("/me/recipes", asyncHandler(async (request, response) => {
+  response.json(await recipesService.list(userId(request)));
+}));
+homeCookRouter.get("/me/recipes/:mealId", asyncHandler(async (request, response) => {
+  response.json(await recipesService.get(userId(request), String(request.params.mealId)));
+}));
+homeCookRouter.put("/me/recipes/:mealId", asyncHandler(async (request, response) => {
+  response.json(await recipesService.save(userId(request), String(request.params.mealId), body(request)));
+}));
+homeCookRouter.delete("/me/recipes/:mealId", asyncHandler(async (request, response) => {
+  response.json(await recipesService.remove(userId(request), String(request.params.mealId)));
+}));
+homeCookRouter.get("/me/shopping", asyncHandler(async (request, response) => {
+  response.json(await shoppingListsService.home(userId(request)));
+}));
+homeCookRouter.post("/me/shopping", asyncHandler(async (request, response) => {
+  response.status(201).json(await shoppingListsService.create(userId(request), body(request)));
+}));
+homeCookRouter.get("/me/shopping/:id", asyncHandler(async (request, response) => {
+  response.json(await shoppingListsService.get(userId(request), String(request.params.id)));
+}));
+homeCookRouter.post("/me/shopping/:id/refresh", asyncHandler(async (request, response) => {
+  response.json(await shoppingListsService.refresh(userId(request), String(request.params.id), body(request)));
+}));
+homeCookRouter.put("/me/shopping/:id/have", asyncHandler(async (request, response) => {
+  response.json(await shoppingListsService.saveHave(userId(request), String(request.params.id), body(request)));
+}));
+homeCookRouter.put("/me/shopping/:id/received", asyncHandler(async (request, response) => {
+  response.json(await shoppingListsService.saveReceived(userId(request), String(request.params.id), body(request)));
+}));
+homeCookRouter.put("/me/shopping/:id/costs", asyncHandler(async (request, response) => {
+  response.json(await shoppingListsService.saveCosts(userId(request), String(request.params.id), body(request)));
+}));
+homeCookRouter.delete("/me/shopping/:id", asyncHandler(async (request, response) => {
+  await shoppingListsService.remove(userId(request), String(request.params.id));
+  response.status(204).end();
 }));
 
 homeCookRouter.get("/me/outside-orders", asyncHandler(async (request, response) => {

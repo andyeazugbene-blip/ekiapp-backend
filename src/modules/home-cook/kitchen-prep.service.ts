@@ -20,6 +20,7 @@ interface PrepLine {
   portions: number;
   size: string;
   choices: { group: string; label: string }[];
+  optionIds: string[];
   allergens: string[];
   mayContain: string[];
   ingredients: string | null;
@@ -42,7 +43,7 @@ export interface PrepOrder {
   lines: PrepLine[];
 }
 
-interface Snapshot { size?: { label?: string }; choices?: { group: string; label: string }[]; allergens?: string[]; mayContain?: string[]; ingredients?: string | null; prepacked?: boolean; storage?: string | null; useBy?: string | null }
+interface Snapshot { size?: { label?: string }; choices?: { group: string; label: string; optionId?: string }[]; allergens?: string[]; mayContain?: string[]; ingredients?: string | null; prepacked?: boolean; storage?: string | null; useBy?: string | null }
 
 function lineFrom(productId: string, title: string, quantity: number, portions: number, note: string | null, raw: unknown): PrepLine {
   const snapshot = (raw ?? {}) as Snapshot;
@@ -50,6 +51,7 @@ function lineFrom(productId: string, title: string, quantity: number, portions: 
     productId, title, quantity, portions, note,
     size: snapshot.size?.label ?? "",
     choices: (snapshot.choices ?? []).map(({ group, label }) => ({ group, label })),
+    optionIds: (snapshot.choices ?? []).flatMap((choice) => (choice.optionId ? [choice.optionId] : [])),
     allergens: snapshot.allergens ?? [], mayContain: snapshot.mayContain ?? [],
     ingredients: snapshot.ingredients ?? null, prepacked: snapshot.prepacked === true, storage: snapshot.storage ?? null, useBy: snapshot.useBy ?? null,
   };

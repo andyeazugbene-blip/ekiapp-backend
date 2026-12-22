@@ -415,6 +415,9 @@ model Vendor {
   newBuyerOffers NewBuyerOffer[]
   newBuyerClaims NewBuyerClaim[]
   seasonalEvents SeasonalEvent[]
+  recipes Recipe[]
+  shoppingLists ShoppingList[]
+  kitchenStock KitchenStock[]
   kitchenSchedule                 KitchenSchedule?
   kitchenDeliveryAreas            KitchenDeliveryArea[]
   kitchenDateRules                KitchenDateRule[]
@@ -5208,6 +5211,7 @@ model Meal {
   product            Product          @relation(fields: [productId], references: [id], onDelete: Cascade)
   vendor             Vendor           @relation(fields: [vendorId], references: [id], onDelete: Cascade)
   cookingDays        CookingDayMeal[]
+  recipe             Recipe?
 
   @@index([vendorId, status])
 }
@@ -6026,4 +6030,64 @@ model SeasonalEvent {
   vendor        Vendor    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
 
   @@index([vendorId, status])
+}
+
+/// A cook's private recipe for one meal. Buyers never see it: what they see is the meal's own ingredients and allergens.
+model Recipe {
+  mealId    String   @id
+  vendorId  String
+  /// How many portions one batch makes
+  portions  Int
+  /// [{ id, kind: INGREDIENT | PACKAGING, name, amount, unit, loss, optionId, productId, packAmount, packUnit, packPrice }]
+  lines     Json
+  note      String?
+  /// Goes up on every change. A shopping list keeps the recipe it was made with.
+  version   Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  meal      Meal     @relation(fields: [mealId], references: [productId], onDelete: Cascade)
+  vendor    Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@index([vendorId])
+}
+
+/// What to buy for one or more days, what arrived, and what the cooking really cost.
+model ShoppingList {
+  id             String     @id @default(cuid())
+  vendorId       String
+  dates          DateTime[] @db.Date
+  currency       String
+  /// { mealId: { title, version, portions, lines } } as they were when each meal joined the list
+  recipes        Json
+  /// { mealId: portions } the cook makes on top of the orders
+  extra          Json       @default("{}")
+  /// [{ key, kind, name, unit, need, meals, productId, pack, have, got, paid }], amounts in thousandths of g, ml or one piece
+  lines          Json
+  checkedAt      DateTime?
+  receivedAt     DateTime?
+  labourMinor    Int?
+  transportMinor Int?
+  feesMinor      Int?
+  otherMinor     Int?
+  costedAt       DateTime?
+  version        Int        @default(1)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+  vendor         Vendor     @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@index([vendorId, createdAt])
+}
+
+/// What the cook last said they had. Eki never changes it by itself.
+model KitchenStock {
+  vendorId   String
+  key        String
+  name       String
+  /// Thousandths of g, ml or one piece
+  amount     Float
+  unit       String
+  recordedAt DateTime
+  vendor     Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@id([vendorId, key])
 }
