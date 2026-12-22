@@ -14,21 +14,29 @@ import { publicOrigin } from "../public-stores/public-seo";
 import { baseStyles } from "../public-stores/public-stores.page";
 import { lines, renderSvgSharePage, shortLink, type CardFormat } from "../public-stores/share-cards";
 import { shareWording } from "../reviews/review-share";
+import { dishTitle } from "../home-cook/meal-orders";
+import { photosOf, saveWebReviewPhoto } from "../reviews/review-photos";
 import { reviewsService } from "../reviews/reviews.service";
 
 const firstName = (name: string) => name.trim().split(/\s+/)[0] || "A buyer";
-const REVIEW = { id: true, rating: true, comment: true, status: true, shareOk: true } as const;
+const REVIEW = { id: true, rating: true, comment: true, status: true, shareOk: true, photoIds: true } as const;
+
+/** The different dishes or listings in one order, for "by dish" reviews. */
+export const dishesOf = (items: { productId: string; productTitle: string; mealSnapshot: unknown }[]): { id: string; name: string }[] =>
+  [...new Map(items.map((item) => [item.productId, { id: item.productId, name: dishTitle(item) }])).values()];
 
 /** What the buyer sees for one order: their review, or a blank form. */
 export async function reviewForOrder(userId: string, orderId: string) {
   const order = await prisma.order.findFirst({ where: { id: orderId, buyerId: userId, guestLinkPending: false }, select: { vendorId: true } });
   if (!order?.vendorId) throw new AppError("Order not found", 404);
-  const [vendor, review, sharing] = await Promise.all([
+  const [vendor, review, sharing, items] = await Promise.all([
     prisma.vendor.findUnique({ where: { id: order.vendorId }, select: { storeName: true } }),
     prisma.review.findFirst({ where: { buyerId: userId, orderId }, orderBy: { createdAt: "desc" }, select: REVIEW }),
     launchSettingsService.isOn("HOME_COOK"),
+    prisma.orderItem.findMany({ where: { orderId }, select: { productId: true, productTitle: true, mealSnapshot: true }, orderBy: { createdAt: "asc" } }),
   ]);
-  return { vendorId: order.vendorId, review, sharing, wording: shareWording(vendor?.storeName ?? "The seller") };
+  const photos = review ? (await photosOf([review])).get(review.id) ?? [] : [];
+  return { vendorId: order.vendorId, review: review && { ...review, photoIds: undefined, photos }, dishes: dishesOf(items), sharing, wording: shareWording(vendor?.storeName ?? "The seller") };
 }
 
 export async function setReviewShare(userId: string, reviewId: string, on: boolean) {
@@ -49,12 +57,13 @@ export async function reviewCardsFor(userId: string) {
     prisma.review.findMany({ where: { ...written, shareOk: true }, orderBy: { createdAt: "desc" }, take: 50 }),
     prisma.review.count({ where: { ...written, shareOk: false } }),
   ]);
+  const photos = await photosOf(rows);
   const buyers = await prisma.user.findMany({ where: { id: { in: rows.map((row) => row.buyerId) } }, select: { id: true, name: true } });
   return {
     platformOn,
     notShared,
     items: rows.map((row) => ({
-      id: row.id, rating: row.rating, quote: row.comment, name: firstName(buyers.find((buyer) => buyer.id === row.buyerId)?.name ?? ""), createdAt: row.createdAt.toISOString(),
+      id: row.id, photos: photos.get(row.id) ?? [], rating: row.rating, quote: row.comment, name: firstName(buyers.find((buyer) => buyer.id === row.buyerId)?.name ?? ""), createdAt: row.createdAt.toISOString(),
       path: `/store/${encodeURIComponent(vendor.storeSlug)}/card/review/${encodeURIComponent(row.id)}`,
     })),
   };
@@ -128,6 +137,19 @@ export async function postOrderReview(orderId: string, body: Record<string, unkn
   const comment = typeof body.comment === "string" ? body.comment.trim() : "";
   if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new AppError("Choose from 1 to 5 stars", 400);
   if (!comment || comment.length > 1000) throw new AppError("Write your review in up to 1,000 characters", 400);
-  const review = await reviewsService.createReview(order.buyerId, { orderId, vendorId: order.vendorId, rating, comment, shareOk: body.shareOk === true });
+  const items = dishesOf(await prisma.orderItem.findMany({ where: { orderId }, select: { productId: true, productTitle: true, mealSnapshot: true } }));
+  // With one dish there is nothing to ask. With more, the buyer can say which one, or leave it about the whole order.
+  const productId = items.length === 1 ? items[0].id : items.find((item) => item.id === body.productId)?.id;
+  if (await prisma.review.findFirst({ where: { orderId, buyerId: order.buyerId }, select: { id: true } })) throw new AppError("Already reviewed", 409);
+  const photoIds = Array.isArray(body.photoIds) ? body.photoIds.filter((id): id is string => typeof id === "string") : [];
+  const review = await reviewsService.createReview(order.buyerId, { orderId, vendorId: order.vendorId, productId, rating, comment, shareOk: body.shareOk === true, photoIds });
   return { review: { id: review.id, rating: review.rating, comment: review.comment, status: review.status, shareOk: review.shareOk } };
+}
+
+/** One photo for a review that isn't sent yet, from the private order page. */
+export async function postOrderReviewPhoto(orderId: string, body: Record<string, unknown>) {
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { buyerId: true, status: true } });
+  if (!order || !(await launchSettingsService.isOn("HOME_COOK"))) throw new AppError("Order not found", 404);
+  if (order.status !== "DELIVERED" && order.status !== "COMPLETED") throw new AppError("You can leave a review once you have your order.", 409);
+  return { photo: await saveWebReviewPhoto(orderId, order.buyerId, body.image) };
 }

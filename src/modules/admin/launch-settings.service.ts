@@ -263,6 +263,16 @@ export const LAUNCH_SETTINGS = {
     unit: "minutes",
     source: "Engineering default",
   },
+  WEB_QUESTIONS: {
+    group: "Web store",
+    label: "Message a seller from the web",
+    help: "Shows Message on web stores. A buyer proves their email with a code, the seller answers in the app, and the answer is emailed. Turning it off hides the button and stops new messages from the web.",
+    default: 1,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    source: "Home Cook handbook, 19 Dec 2026: ask a seller a question before ordering",
+  },
   STORE_FOLLOW: {
     group: "Web store",
     label: "Follow this seller",

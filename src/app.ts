@@ -1,4 +1,6 @@
 import { prisma } from "./lib/prisma";
+import { getOrderAgainPage } from "./modules/public-stores/order-again";
+import { getQuestionPage } from "./modules/public-stores/ask-seller";
 import { getPublicPollPage } from "./modules/public-stores/poll-page";
 import { getReviewCardPage } from "./modules/growth/review-cards.service";
 import { getSupplierInvitePage } from "./modules/public-stores/supplier-page";
@@ -95,7 +97,7 @@ const swaggerAndPublicPagePaths = (req: { path: string }) =>
 // Private pages opened from a signed link run their own inline scripts and show
 // uploaded photos. They hold order details, so everything else stays closed:
 // no outside scripts, and nothing on the page can send data to another site.
-const PRIVATE_LINK_PAGES = ["/track/", "/gift/", "/gift-cards", "/group/", "/group-organiser/", "/meal-box/", "/stall/", "/together/", "/pay/", "/booking/", "/kitchen-sheets/", "/statement/"];
+const PRIVATE_LINK_PAGES = ["/track/", "/gift/", "/gift-cards", "/group/", "/group-organiser/", "/meal-box/", "/stall/", "/together/", "/pay/", "/booking/", "/kitchen-sheets/", "/statement/", "/question/", "/order-again/"];
 const privateLinkHelmet = helmet({
   contentSecurityPolicy: { directives: { "script-src": ["'self'", "'unsafe-inline'"], "script-src-attr": ["'unsafe-inline'"], "img-src": ["'self'", "data:", "https:"], "connect-src": ["'self'"] } },
 });
@@ -339,6 +341,12 @@ app.get("/store/:slug/track/:orderNumber", (req, res) => {
 });
 app.get("/track/:token", (req, res, next) => {
   Promise.resolve(getPrivateTrackPage(req, res)).catch(next);
+});
+app.get("/order-again/:token", (req, res, next) => {
+  Promise.resolve(getOrderAgainPage(req, res)).catch(next);
+});
+app.get("/question/:token", (req, res, next) => {
+  Promise.resolve(getQuestionPage(req, res)).catch(next);
 });
 app.get("/gift/:token", (req, res, next) => {
   Promise.resolve(getGiftPage(req, res)).catch(next);

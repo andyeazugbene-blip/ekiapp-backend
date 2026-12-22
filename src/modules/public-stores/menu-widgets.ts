@@ -303,8 +303,8 @@ export function renderMenuSection(store: PublicStore, menu: PublicMenu): string 
       ${trust ? `<p class="kitchen-trust">${trust}</p>` : ""}
       ${renderEarlyAccess(store, menu)}
       ${menu.cookingDays.flatMap((day) => (day.earlyUntil ? [`<p class="menu-note"><strong>Early access for app followers</strong><br />${esc(day.name ? `${day.name}, ${longDay(day.date, dateLocale)}` : longDay(day.date, dateLocale))}. You can order now. It opens to everyone ${esc(deadline(day.earlyUntil, menu))}.</p>`] : [])).join("")}
-      ${menu.paused ? `<p class="menu-note is-closed">This kitchen isn't taking new orders right now. Follow it for new cooking days.</p>`
-        : next ? `<p class="menu-note"><strong>${esc(next.name ?? "Next cooking day")}: ${esc(longDay(next.date, dateLocale))}</strong><br />Order by ${esc(deadline(next.orderBy, menu))}${next.minPortions ? `<br />${next.portionsOrdered >= next.minPortions ? "Going ahead: enough orders are in." : `Cooks if ${next.minPortions} portions are ordered by then (${next.portionsOrdered} so far). If not, you're refunded in full.`}` : ""}</p>` : ""}
+      ${menu.paused ? `<p class="menu-note is-closed">${esc(store.storeName)} isn't taking orders right now. Follow to hear when they cook next.</p>`
+        : next ? `<p class="menu-note"><strong>${esc(next.name ?? "Next cooking day")}: ${esc(longDay(next.date, dateLocale))}</strong><br />Order by ${esc(deadline(next.orderBy, menu))}${next.portionsLeft !== null && next.maxPortions !== null ? `<br />${next.portionsLeft === 0 ? "Sold out" : `${next.portionsLeft} of ${next.maxPortions} left`}` : ""}${next.minPortions ? `<br />${next.portionsOrdered >= next.minPortions ? "Going ahead: enough orders are in." : `Cooks if ${next.minPortions} portions are ordered by then (${next.portionsOrdered} so far). If not, you're refunded in full.`}` : ""}</p>` : ""}
       <div class="section-head"><h2>Choose your meal</h2><span class="muted">${esc(cuisines.join(", "))}</span></div>
       ${renderFilters(menu, days)}
       <ul class="meals">${cards}</ul>

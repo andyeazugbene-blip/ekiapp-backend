@@ -96,7 +96,7 @@ describe("a store with a kitchen", () => {
 
   it("a paused kitchen says so and offers no prices to order", async () => {
     vi.spyOn(publicStoresService, "getMenu").mockResolvedValue({ ...menu, paused: true });
-    expect(await page("/store/ada")).toContain("isn't taking new orders");
+    expect(await page("/store/ada")).toContain("isn't taking orders right now");
     expect(await page("/store/ada/meal/m1")).not.toContain("Add to order");
   });
 });

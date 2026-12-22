@@ -22,6 +22,9 @@ import { GIFT_JS, payerGiftSection, renderGiftFields } from "./gift-page";
 import { mealLock, type MealLock } from "./group-pages";
 import { renderReviewSection } from "./review-widget";
 import { APP_PASS_JS, loadWebStoreFeatures, renderMadeWithEki, renderAppBar, renderFollow, renderNewBuyerBanner, renderNewBuyerCard, renderSellerPermission, WIDGET_STYLES, type WebStoreFeatures } from "./page-widgets";
+import { renderAsk, renderOrderHelp, renderStoreActions } from "./ask-seller";
+import { canOrderAgain } from "./order-again";
+import { renderReviewList } from "./review-list";
 import { NO_INDEX, productHead, publicOrigin, scriptJson, storeHead } from "./public-seo";
 import { publicStoresService, type PlacedOrder } from "./public-stores.service";
 import type { PublicProduct, PublicStore, PublicStoreTrackedOrder } from "./public-stores.types";
@@ -786,7 +789,7 @@ export function renderTopbar(right: string, line = "Pay securely, no app needed"
   </div>`;
 }
 
-function renderStoreHeader(store: PublicStore, features: WebStoreFeatures): string {
+function renderStoreHeader(store: PublicStore, features: WebStoreFeatures, quotes = false): string {
   const avatar = store.avatar
     ? `<div class="avatar"><img src="${escape(store.avatar)}" alt="${escape(store.storeName)}" /></div>`
     : `<div class="avatar">${escape(store.storeName.slice(0, 2).toUpperCase())}</div>`;
@@ -800,7 +803,7 @@ function renderStoreHeader(store: PublicStore, features: WebStoreFeatures): stri
             <h1>${escape(store.storeName)}${store.verificationStatus === "VERIFIED" ? ` <span class="badge">Verified Vendor</span>` : ""}</h1>
             <p class="sub">${escape([[store.city, store.country].filter(Boolean).join(", "), store.rating === null ? "" : `${store.rating} ★ (${store.reviewCount} ${store.reviewCount === 1 ? "review" : "reviews"})`].filter(Boolean).join(" · "))}</p>
             <p class="copy">${escape(store.description || `Order from ${store.storeName} and pay securely.`)}</p>
-            ${renderFollow(store, features)}
+            <div class="actions-row">${renderFollow(store, features)}${renderStoreActions(store, features, quotes)}</div>
           </div>
         </div>
         <div class="trust-strip">
@@ -817,7 +820,7 @@ function renderBreak(store: PublicStore): string {
   return store.awayText ? `<p role="status" style="margin:16px 0;padding:14px 16px;border-radius:14px;background:#FFF6D6;color:#6B5200;font-weight:600">${escape(store.awayText)}</p>` : "";
 }
 
-function renderStorePage(store: PublicStore, products: PublicProduct[], features: WebStoreFeatures, menu: PublicMenu | null, services: StoreServices | null = null, stalls: PublicStall[] = [], together: PublicTogether[] = []): string {
+function renderStorePage(store: PublicStore, products: PublicProduct[], features: WebStoreFeatures, menu: PublicMenu | null, services: StoreServices | null = null, stalls: PublicStall[] = [], together: PublicTogether[] = [], reviews = ""): string {
   const both = menu !== null && products.length > 0;
   const newest = (dates: Date[]) => Math.max(0, ...dates.map((date) => date.getTime()));
   const newestFirst = store.firstSection === "meals" || store.firstSection === "foodstuffs" ? store.firstSection : menu && newest(menu.meals.map((meal) => meal.createdAt)) >= newest(products.map((product) => product.createdAt)) ? "meals" : "foodstuffs";
@@ -847,7 +850,7 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
   <div class="shell">
     ${renderAppBar(store, features)}
     ${renderTopbar(`<a class="top-btn" id="top-cart-button" href="/store/${encodeURIComponent(store.storeSlug)}/cart">View Cart (0)</a>`)}
-    ${renderStoreHeader(store, features)}
+    ${renderStoreHeader(store, features, services !== null && (services.chef !== null || services.party))}
     <div class="container">
       ${renderBreak(store)}
       ${renderNewBuyerBanner(features)}
@@ -864,6 +867,7 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
       </div>
       <ul class="products">${productsHtml}</ul>
       </section>`}
+      ${reviews}
     </div>
     <div class="sticky-cart" id="sticky-cart">
       <div class="sticky-cart-inner">
@@ -1004,14 +1008,14 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
 }
 
 /** One meal, with its choices, dates and allergens. */
-function renderMealPage(store: PublicStore, menu: PublicMenu, meal: MenuMeal, features: WebStoreFeatures, kit: DishKit | null, lock: MealLock | null): string {
+function renderMealPage(store: PublicStore, menu: PublicMenu, meal: MenuMeal, features: WebStoreFeatures, kit: DishKit | null, lock: MealLock | null, reviews = ""): string {
   const shared = { ...meal, priceInCents: meal.fromPriceInCents, currency: menu.currency, category: null, stock: meal.soldOut || menu.paused ? 0 : 1 };
   return `${baseStyles(`${meal.title} | ${store.storeName}`, meal.description || meal.title, productHead(store, shared, `${publicOrigin()}${mealPath(store.storeSlug, meal.id)}`) + WIDGET_STYLES + MENU_STYLES)}
   <div class="shell">
     ${renderAppBar(store, features)}
     ${renderTopbar(`<a class="top-btn" id="meal-cart-button" href="/store/${encodeURIComponent(store.storeSlug)}/cart">View Cart</a>`)}
     <div class="container">${renderNewBuyerBanner(features)}</div>
-    ${renderMealBody(store, menu, meal, features.appPrompts, kit, lock)}
+    ${renderMealBody(store, menu, meal, features.appPrompts, kit, lock, features.questions ? renderAsk(store) : "", reviews)}
   </div>
 </body>
 </html>`;
@@ -1722,6 +1726,7 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
             <div class="form-card">
               <p class="section-label">Payment</p>
               <div class="payment-box">💳 Credit / Debit Card <span class="muted">Visa, Mastercard, Amex</span></div>
+              ${menu ? `<label class="permission" id="allergen-row" hidden><input type="checkbox" id="allergen-check" /><span>I've checked the allergens for everyone eating this order.</span></label>` : ""}
               <p class="say" id="checkout-say" role="alert"></p>
               <button class="summary-pay" type="submit" id="checkout-submit">Pay Securely</button>
               <p class="foot-note">By paying you accept the <a href="/terms" style="text-decoration:underline">terms</a> and <a href="/refund-policy" style="text-decoration:underline">refund policy</a>.</p>
@@ -1878,6 +1883,7 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
         fitForm(cart.length > 0);
         if(giftBox) giftBox.hidden = !mealLines().length;
         document.getElementById('mixed-note').hidden = !(cart.length && mealLines().length);
+        if(document.getElementById('allergen-row')) document.getElementById('allergen-row').hidden = !mealLines().length;
         // The welcome offer goes on the first meal order; the server checks it again.
         var mealOff = quote && quote.groups.length ? (welcome ? welcomeOff(quote.groups[0].subtotalInCents) : newBuyerOff()) : 0;
         if(!cart.length && mealLines().length){
@@ -1952,6 +1958,8 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
         }
         var submit = document.getElementById('checkout-submit');
         if(submit && submit.disabled) return;
+        var checked = document.getElementById('allergen-check');
+        if(checked && mealLines().length && !checked.checked){ show('Check the allergens in your order, then tick the box.'); checked.focus(); return; }
         setPaying(true);
         var formData = new FormData(form);
         var payload = {
@@ -2151,7 +2159,7 @@ function renderUnpaidPage(store: PublicStore, returnPath: string | null): string
 </html>`;
 }
 
-function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder, ended: "cancelled" | "refunded" | null, features: WebStoreFeatures, change: OpenDateChange | null, token: string, review = "", gift = ""): string {
+function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder, ended: "cancelled" | "refunded" | null, features: WebStoreFeatures, change: OpenDateChange | null, token: string, review = "", gift = "", again = false): string {
   const steps = statusSteps(order).map((step) => `
     <div class="step${step.complete ? " complete" : ""}${step.active ? " active" : ""}">
       <div class="step-dot">${step.complete ? "✓" : ""}</div>
@@ -2207,6 +2215,8 @@ function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder, end
     .vendor-details{flex:1;min-width:0}
     .vendor-details strong{font-size:13px;display:block}
     .vendor-details span{font-size:11px;color:#6b7280}
+    .again-link{display:flex;align-items:center;justify-content:center;min-height:50px;margin-top:16px;border-radius:12px;background:#134f3b;color:#fff;font-size:15px;font-weight:800;text-decoration:none}
+    .again-link:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
     .download-banner{margin-top:20px;border-radius:14px;background:#0d2a20;color:#fff;padding:24px;text-align:center}
     .download-banner h3{margin:0;font-size:16px;font-weight:800;color:#fff}
     .download-banner p{margin:6px 0 16px;font-size:12px;color:rgba(255,255,255,.7);line-height:1.5}
@@ -2250,6 +2260,8 @@ function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder, end
               <span>${escape([store.city, store.country].filter(Boolean).join(", "))}</span>
             </div>
           </div>
+          ${again ? `<a class="again-link" href="/order-again/${encodeURIComponent(token)}">Order again</a>` : ""}
+          ${renderOrderHelp(store, features, token)}
         </div>
       </div>
 
@@ -2343,7 +2355,7 @@ export async function getPublicStorePage(request: Request, response: Response): 
     const services = await homeCookPageData.services(store.vendorId);
     // Dates fill up quickly, so a page with a menu or bookings is kept for less time.
     if (menu || services || stalls.length + together.length > 0) response.setHeader("Cache-Control", inEarlyWindow(menu) ? "private, no-store" : MENU_CACHE);
-    const page = renderStorePage(store, productsResult.items, await loadWebStoreFeatures(store), menu, services, stalls, together);
+    const page = renderStorePage(store, productsResult.items, await loadWebStoreFeatures(store), menu, services, stalls, together, await renderReviewList({ vendorId: store.vendorId }, menu?.kitchen.dateLocale ?? "en-GB"));
     const storeCurrency = productsResult.items[0]?.currency ?? menu?.currency ?? "GBP";
     response.status(200).send(page.replace("</body>", renderRatesInit(rates, storeCurrency) + (await renderMadeWithEki(store)) + "</body>"));
   } catch (error) {
@@ -2367,7 +2379,7 @@ export async function getPublicStoreMealPage(request: Request, response: Respons
     const [features, kit] = await Promise.all([loadWebStoreFeatures(store), kitForDish(store.vendorId, meal.id).catch(() => null)]);
     const lock = await mealLock(request, store, menu);
     if (lock) response.setHeader("Cache-Control", "private, no-store");
-    const page = renderMealPage(store, menu, meal, features, kit, lock);
+    const page = renderMealPage(store, menu, meal, features, kit, lock, await renderReviewList({ productId: meal.id }, menu.kitchen.dateLocale));
     response.status(200).send(page.replace("</body>", renderRatesInit(rates, menu.currency) + (await renderMadeWithEki(store)) + "</body>"));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode ?? 500;
@@ -2513,7 +2525,7 @@ export async function getPrivateTrackPage(request: Request, response: Response):
       }
     }
     const { store, order, ended, dateChange } = await publicStoresService.getStoreOrderById(orderId);
-    const page = renderTrackPage(store, order, ended, await loadWebStoreFeatures(store), dateChange, String(request.params.token), ended ? "" : await renderReviewSection(orderId, String(request.params.token)), ended || order.status === "delivered" ? "" : await payerGiftSection(orderId).catch(() => ""));
+    const page = renderTrackPage(store, order, ended, await loadWebStoreFeatures(store), dateChange, String(request.params.token), ended ? "" : await renderReviewSection(orderId, String(request.params.token)), ended || order.status === "delivered" ? "" : await payerGiftSection(orderId).catch(() => ""), (ended !== null || order.status === "delivered") && (await canOrderAgain(orderId)));
     response.status(200).send(page.replace("</body>", renderRatesInit(await getExchangeRates(), order.currency) + (await renderMadeWithEki(store)) + "</body>"));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode ?? 500;

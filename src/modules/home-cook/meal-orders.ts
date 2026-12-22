@@ -13,6 +13,13 @@ export function mealLineTitle(line: Pick<PricedMealLine, "title" | "snapshot">):
   return `${line.title} (${[snapshot.size.label, ...snapshot.choices.map((choice) => choice.label)].join(", ")})`;
 }
 
+/** The dish on its own again: order lines carry the size and choices after the name. */
+export function dishTitle(item: { productTitle: string; mealSnapshot: unknown }): string {
+  const snapshot = item.mealSnapshot as { size?: { label?: string }; choices?: { label: string }[] } | null;
+  const tail = snapshot ? ` (${[snapshot.size?.label, ...(snapshot.choices ?? []).map((choice) => choice.label)].filter(Boolean).join(", ")})` : "";
+  return tail && item.productTitle.endsWith(tail) ? item.productTitle.slice(0, -tail.length) : item.productTitle;
+}
+
 export interface CostedMealGroup extends MealGroup {
   commission: Awaited<ReturnType<typeof resolveVendorCommission>>;
   platformFeeInCents: number;

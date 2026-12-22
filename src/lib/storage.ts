@@ -101,6 +101,7 @@ const _MAX_SIZES: Record<string, number> = {
   cover: 5 * 1024 * 1024,         // 5MB
   verification: 10 * 1024 * 1024, // 10MB
   attachment: 5 * 1024 * 1024,    // 5MB
+  review: 5 * 1024 * 1024,        // 5MB
 };
 
 const ALLOWED_CONTENT_TYPES = new Set([
@@ -156,6 +157,18 @@ export async function generatePresignedUpload(
   const publicUrl = PRIVATE_UPLOAD_CATEGORIES.has(category) ? undefined : `${PUBLIC_URL}/${key}`;
 
   return { uploadUrl, publicUrl, key };
+}
+
+/** Stores a file the server already holds and has checked. Returns its public link. */
+export async function storePublicObject(key: string, body: Buffer, contentType: string): Promise<string> {
+  if (!s3 || !BUCKET) {
+    if (process.env.NODE_ENV === "production") throw new Error("Storage is not configured");
+    const mockBaseUrl = process.env.PUBLIC_URL_BASE?.trim().replace(/\/+$/, "") ?? `http://localhost:${process.env.PORT ?? 4000}`;
+    return `${mockBaseUrl}/api/uploads/mock-download?key=${encodeURIComponent(key)}`;
+  }
+  const url = getPublicUrl(key);
+  await s3.send(new PutObjectCommand({ Bucket: BUCKET, Key: key, Body: body, ContentType: contentType }));
+  return url;
 }
 
 export async function objectExists(key: string): Promise<boolean> {

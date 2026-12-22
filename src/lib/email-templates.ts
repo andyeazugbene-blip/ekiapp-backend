@@ -108,6 +108,18 @@ export const emailTemplates = {
     };
   },
 
+  storeAnswer(params: { storeName: string; text: string; url: string }): { subject: string; html: string } {
+    return {
+      subject: `${params.storeName} answered you`.replace(/[\r\n]+/g, " "),
+      html: baseLayout(`
+        <h2 style="color: #111827; margin: 0 0 16px;">${escapeHtml(params.storeName)} answered you</h2>
+        <p style="color: #374151; white-space: pre-wrap;">${escapeHtml(params.text)}</p>
+        <a href="${escapeHtml(params.url)}" style="display: inline-block; background: #2D6654; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; margin: 16px 0;">Write back</a>
+        <p style="font-size: 12px; color: #6b7280;">You asked ${escapeHtml(params.storeName)} a question on Eki. This link is private. Anyone who has it can read these messages.</p>
+      `),
+    };
+  },
+
   mealBox(params: { title: string; body: string; boxName: string; storeName: string; url: string; button: string }): { subject: string; html: string } {
     return {
       subject: params.title.replace(/[\r\n]+/g, " "),

@@ -7,6 +7,8 @@ import type { PublicStore } from "./public-stores.types";
 /** Optional parts of the web store. Each has a switch in Admin, Settings, Launch decisions. */
 export interface WebStoreFeatures {
   follow: boolean;
+  /** Buyers can message the seller from the web. */
+  questions: boolean;
   sellerEmail: boolean;
   appPrompts: boolean;
   /** The seller's app welcome offer, such as "10% off", or null. Only shown with app prompts on. */
@@ -18,16 +20,17 @@ export interface WebStoreFeatures {
 }
 
 export async function loadWebStoreFeatures(store: Pick<PublicStore, "isTest" | "vendorId">): Promise<WebStoreFeatures> {
-  const [follow, sellerEmail, appPrompts, gifts] = await Promise.all([
+  const [follow, sellerEmail, appPrompts, gifts, questions] = await Promise.all([
     launchSettingsService.isOn("STORE_FOLLOW"),
     launchSettingsService.isOn("SELLER_EMAIL_PERMISSION"),
     launchSettingsService.isOn("WEB_APP_PROMPTS"),
     launchSettingsService.isOn("HOME_COOK"),
+    launchSettingsService.isOn("WEB_QUESTIONS"),
   ]);
   const welcome = appPrompts && !store.isTest ? await appWelcomeService.offerText(store.vendorId) : null;
   // A web follow needs a real email, and demo stores take no real people.
   const newBuyer = store.isTest ? null : await newBuyerOfferService.publicOffer(store.vendorId);
-  return { follow: follow && !store.isTest, sellerEmail, appPrompts, welcome, newBuyer, gifts };
+  return { follow: follow && !store.isTest, questions: questions && !store.isTest, sellerEmail, appPrompts, welcome, newBuyer, gifts };
 }
 
 const offerDetails = (offer: PublicOffer): string => [offer.minimum ? `On orders of ${offer.minimum} or more.` : "", offer.everything ? "" : `Covers: ${offer.covers}.`, `Until ${offer.until}.`].filter(Boolean).join(" ");
@@ -75,6 +78,15 @@ export const WIDGET_STYLES = `<style>
     .first-offer-card .say.is-good{color:#134f3b;font-weight:700}
     .follow{margin-top:10px}
     .follow-btn{display:inline-flex;align-items:center;min-height:38px;padding:0 16px;border:1px solid #134f3b;border-radius:999px;background:#fff;color:#134f3b;font:inherit;font-size:13px;font-weight:700;cursor:pointer}
+    .follow-btn{text-decoration:none}
+    .actions-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+    .actions-row .follow,.actions-row .store-actions{display:contents}
+    .actions-row .follow-form{order:9;flex:1 1 100%;box-sizing:border-box;margin:2px 0 0}
+    .share-say:empty{display:none}
+    .follow-note a{color:#134f3b;font-weight:700;text-decoration:underline}
+    .share-say{font-size:13px}
+    .follow-form textarea{display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:10px 12px;border:1px solid #cbd8ce;border-radius:8px;font:inherit;font-size:16px}
+    .follow-form .ask-small{margin:10px 0 0;font-size:12px}
     .follow-btn.is-following{background:#134f3b;color:#fff;border-color:#fff}
     .follow-form{margin:10px 0 0;max-width:380px;padding:14px;border:1px solid #dbe7dd;border-radius:12px;background:#fff;color:#111827;text-align:left}
     .follow-form p{margin:0 0 10px;font-size:13px;color:#4b5563}

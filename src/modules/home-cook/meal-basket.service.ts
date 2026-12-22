@@ -379,7 +379,7 @@ export async function publicMenu(kitchen: Kitchen, now = new Date(), viewer: Men
         const atKitchen = windows.length > 0 && (collection || delivery);
         if (meals.length === 0 || (!atKitchen && points.length === 0)) return [];
         const earlyUntil = day.publicFrom && day.publicFrom > now ? day.publicFrom : null;
-        return [{ id: day.id, date, name: day.name, orderBy: day.orderBy, windows: atKitchen ? windows : [], collection: atKitchen && collection, delivery: atKitchen && delivery, points, portionsLeft: room, meals, minPortions: day.minPortions, portionsOrdered: used.byCookingDay[day.id] ?? 0, earlyUntil }];
+        return [{ id: day.id, date, name: day.name, orderBy: day.orderBy, windows: atKitchen ? windows : [], collection: atKitchen && collection, delivery: atKitchen && delivery, points, portionsLeft: room, maxPortions: day.maxPortions, meals, minPortions: day.minPortions, portionsOrdered: used.byCookingDay[day.id] ?? 0, earlyUntil }];
       })
     : [];
   const orderDates = methods.includes("MADE_TO_ORDER") ? openDates({ schedule: schedule.input, ...open }) : [];

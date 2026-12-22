@@ -972,6 +972,8 @@ model Review {
   shareOk      Boolean   @default(false)
   shareOkAt    DateTime?
   shareWording String?
+  /// Upload ids, in the order the buyer added them.
+  photoIds    String[]     @default([])
   moderatedBy String?
   moderatedAt DateTime?
   createdAt   DateTime     @default(now())
@@ -1339,6 +1341,8 @@ model Conversation {
   escalatedAt    DateTime?
   escalatedById  String?
   escalationNote String?
+  /// Asked from the web store, so the seller's answers are emailed too.
+  askedOnWeb     Boolean            @default(false)
   messages       Message[]
   createdAt      DateTime           @default(now())
   updatedAt      DateTime           @updatedAt

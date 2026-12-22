@@ -1,3 +1,4 @@
+import { postOrderMessage, postQuestionReply } from "./ask-seller";
 import { Router } from "express";
 
 import { optionalAuthenticate } from "../../middlewares/authenticate";
@@ -15,6 +16,8 @@ import {
   removeWebStoreFollow,
   requestPublicStoreOrderLookup,
   requestWebStoreFollow,
+  postQuestionCode,
+  postQuestion,
   trackPublicStoreEvent,
   listPublicStoreProducts,
   quotePublicMeals,
@@ -22,6 +25,7 @@ import {
   verifyGlobalPublicStoreOrderLookup,
   postOrderAction,
   postWebReview,
+  postWebReviewPhoto,
   requestDemandAlert,
   confirmDemandAlert,
   confirmNewBuyerCode,
@@ -49,11 +53,14 @@ privateLinksRouter.get("/app-features", asyncHandler(async (_request, response) 
   response.status(200).json({ homeCook, sellerSuggestions: !homeCook || suggestions });
 }));
 privateLinksRouter.post("/orders/:token/actions", paymentsRateLimiter, asyncHandler(postOrderAction));
+privateLinksRouter.post("/questions/:token", paymentsRateLimiter, asyncHandler(postQuestionReply));
 privateLinksRouter.post("/gifts/:token/arrived", paymentsRateLimiter, asyncHandler(postGiftArrived));
 privateLinksRouter.post("/gift-cards/check", paymentsRateLimiter, asyncHandler(postGiftCardCheck));
 privateLinksRouter.post("/gift-cards/buy", paymentsRateLimiter, optionalAuthenticate, asyncHandler(postBuyGiftCard));
 privateLinksRouter.post("/groups/:token/close", paymentsRateLimiter, asyncHandler(postCloseGroup));
 privateLinksRouter.post("/meal-boxes/:token/:action", paymentsRateLimiter, asyncHandler(postMealPlanAction));
+privateLinksRouter.post("/orders/:token/message", paymentsRateLimiter, asyncHandler(postOrderMessage));
+privateLinksRouter.post("/orders/:token/review-photo", paymentsRateLimiter, asyncHandler(postWebReviewPhoto));
 privateLinksRouter.post("/orders/:token/review", paymentsRateLimiter, asyncHandler(postWebReview));
 privateLinksRouter.post("/pay/:token", paymentsRateLimiter, optionalAuthenticate, asyncHandler(postPay));
 privateLinksRouter.post("/bookings/:token/:action", paymentsRateLimiter, asyncHandler(postBookingAction));
@@ -75,6 +82,8 @@ publicStoresRouter.post("/order-lookup/verify", asyncHandler(verifyGlobalPublicS
 publicStoresRouter.post("/follow/remove", asyncHandler(removeWebStoreFollow));
 publicStoresRouter.post("/:slug/follow/request", emailCodeRateLimiter, asyncHandler(requestWebStoreFollow));
 publicStoresRouter.post("/:slug/follow/confirm", emailCodeRateLimiter, asyncHandler(confirmWebStoreFollow));
+publicStoresRouter.post("/:slug/questions/code", emailCodeRateLimiter, asyncHandler(postQuestionCode));
+publicStoresRouter.post("/:slug/questions/send", emailCodeRateLimiter, asyncHandler(postQuestion));
 publicStoresRouter.post("/:slug/bookings/code", emailCodeRateLimiter, asyncHandler(postBookingCode));
 publicStoresRouter.post("/:slug/alerts/request", emailCodeRateLimiter, asyncHandler(requestDemandAlert));
 publicStoresRouter.post("/:slug/alerts/confirm", emailCodeRateLimiter, asyncHandler(confirmDemandAlert));

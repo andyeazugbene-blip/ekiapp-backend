@@ -10,8 +10,9 @@ import { countAppVisit, shareOf } from "./share-results";
 import type { PublicStoreEventType, TrackPublicStoreEventInput } from "./public-stores.types";
 import { parseMealLines } from "../home-cook/meal-basket.service";
 import { publicStoresService } from "./public-stores.service";
-import { postOrderReview } from "../growth/review-cards.service";
+import { postOrderReview, postOrderReviewPhoto } from "../growth/review-cards.service";
 import { newBuyerOfferService } from "../growth/new-buyer-offer.service";
+import { requestQuestionCode, sendQuestion } from "./ask-seller";
 import { followsService } from "../follows/follows.service";
 import { demandService } from "../home-cook/demand.service";
 import { appWelcomeService } from "../growth/app-welcome.service";
@@ -336,6 +337,16 @@ export async function confirmWebStoreFollow(request: Request, response: Response
   response.status(200).json(await followsService.confirmWebCode(parseSlug(request), email, code));
 }
 
+export async function postQuestionCode(request: Request, response: Response): Promise<void> {
+  await requestQuestionCode(parseSlug(request), parseLookupEmail(request.body), request.body);
+  response.status(200).json({ message: "We sent a 6-digit code to your email." });
+}
+
+export async function postQuestion(request: Request, response: Response): Promise<void> {
+  const { email, code } = parseLookupVerification(request.body);
+  response.status(200).json(await sendQuestion(parseSlug(request), email, code, request.body));
+}
+
 function parseAlertTarget(body: unknown): { kind: "WAITLIST"; productId: string } | { kind: "POLL"; pollId: string } {
   const input = (body ?? {}) as Record<string, unknown>;
   const id = (value: unknown) => (typeof value === "string" && /^[a-z0-9]{10,40}$/i.test(value) ? value : null);
@@ -381,6 +392,12 @@ export async function postWebReview(request: Request, response: Response): Promi
   const orderId = readOrderTrackToken(String(request.params.token ?? ""));
   if (!orderId) throw new AppError("Order not found", 404);
   response.status(200).json(await postOrderReview(orderId, (request.body ?? {}) as Record<string, unknown>));
+}
+
+export async function postWebReviewPhoto(request: Request, response: Response): Promise<void> {
+  const orderId = readOrderTrackToken(String(request.params.token ?? ""));
+  if (!orderId) throw new AppError("Order not found", 404);
+  response.status(200).json(await postOrderReviewPhoto(orderId, (request.body ?? {}) as Record<string, unknown>));
 }
 
 export async function postOrderAction(request: Request, response: Response): Promise<void> {

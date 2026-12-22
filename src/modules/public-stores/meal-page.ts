@@ -24,7 +24,7 @@ function groupHint(group: Choice): string {
 }
 
 /** Everything the page's script needs to offer real dates, times and prices for this meal. */
-function orderData(menu: PublicMenu, meal: MenuMeal, lock: MealLock | null) {
+export function orderData(menu: PublicMenu, meal: MenuMeal, lock: MealLock | null) {
   const regular = meal.readyMade ? menu.readyDates.filter((entry) => !meal.useBy || entry.date <= meal.useBy) : meal.madeToOrder ? menu.orderDates : [];
   const days = menu.cookingDays.flatMap((day) => {
     const entry = day.meals.find((other) => other.mealId === meal.id);
@@ -81,7 +81,7 @@ function renderKitOffer(store: PublicStore, menu: PublicMenu, kit: DishKit): str
 }
 
 /** B03: size, choices, date, time and how to get it, then one button. */
-export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuMeal, appPrompts = false, kit: DishKit | null = null, lock: MealLock | null = null): string {
+export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuMeal, appPrompts = false, kit: DishKit | null = null, lock: MealLock | null = null, ask = "", reviews = ""): string {
   const data = orderData(menu, meal, lock);
   const locale = menu.kitchen.dateLocale;
   const price = (cents: number) => esc(menuMoney(cents, menu.currency, locale));
@@ -108,6 +108,7 @@ export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuM
         ${meal.dietary.length ? `<p>Suitable for: ${esc(meal.dietary.map((label) => DIETARY_WORDS[label] ?? label).join(", "))}</p>` : ""}
         <p>This comes from ${esc(store.storeName)}. Ask them before you order if you're not sure.</p>
       </div>
+      ${ask ? `<details><summary>Ask ${esc(store.storeName)} a question</summary>${ask}</details>` : ""}
       ${meal.careNote ? `<details><summary>Storage and reheating</summary><p>${esc(meal.careNote)}</p></details>` : ""}
       ${meal.ingredients ? `<details><summary>Ingredients</summary><p>${esc(meal.ingredients)}</p></details>` : ""}
       ${meal.storage ? `<p class="hint">${STORAGE_WORDS[meal.storage]}.${meal.useBy ? ` Use by ${esc(new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${meal.useBy}T00:00:00Z`)))}.` : ""}</p>` : ""}
@@ -130,6 +131,7 @@ export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuM
         <p class="hint" style="margin-top:20px">Cooked by ${esc(menu.kitchen.name)}${menu.kitchen.businessAddress ? `, ${esc(menu.kitchen.businessAddress)}` : ""}. ${TERMS_LINKS}</p>
       </form>`}
       ${kit ? renderKitOffer(store, menu, kit) : ""}
+      ${reviews}
     </div>
     ${closed ? "" : `<div class="meal-bar"><div class="meal-bar-inner">
       <p class="say" id="meal-say" role="alert"></p>

@@ -12,6 +12,7 @@ import { eventsService, EVENT_NAMES } from "../events/events.service";
 import { eventOutboxService } from "../events/event-outbox.service";
 import { registerCoreEventHandlers } from "../events/core-event-handlers";
 import { notificationDeliveryService } from "../notifications/notification-delivery.service";
+import { emailWebAnswer } from "./web-question-email";
 import type {
   CreateConversationInput,
   ListConversationsQuery,
@@ -659,6 +660,7 @@ export const messagesService = {
       else pushNotifications.newMessage(recipientId, senderName, conversationId);
     }
     if (!isGeneralSupportReply) pushNotifications.newMessage(recipientId, senderName, conversationId);
+    if (conversation.askedOnWeb && sender?.vendor) await emailWebAnswer(conversationId, recipientId, senderName, input.text);
 
     return serializeMessage(message.id);
   },

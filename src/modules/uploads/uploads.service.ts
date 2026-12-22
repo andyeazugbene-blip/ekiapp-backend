@@ -14,6 +14,7 @@ const MAX_SIZES: Record<string, number> = {
   message: 5 * 1024 * 1024,
   dispute_evidence: 10 * 1024 * 1024,
   delivery_proof: 5 * 1024 * 1024,
+  review: 5 * 1024 * 1024,
 };
 
 function generateKey(userId: string, input: RequestUploadInput): string {
