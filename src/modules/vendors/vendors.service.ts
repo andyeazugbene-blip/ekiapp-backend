@@ -17,11 +17,12 @@ import type {
   UpdateVendorInput,
 } from "./vendors.types";
 
-async function ensureWallet(vendorId: string, tx: Prisma.TransactionClient): Promise<void> {
+/** The wallet is in the store's own currency: withdrawals are sent in the currency the wallet names. */
+async function ensureWallet(vendorId: string, currency: string, tx: Prisma.TransactionClient): Promise<void> {
   await tx.wallet.upsert({
     where: { vendorId },
     update: {},
-    create: { vendorId, currency: env.defaultCurrency },
+    create: { vendorId, currency: currency.toLowerCase() },
   });
 }
 
@@ -282,7 +283,7 @@ export const vendorsService = {
             },
           });
 
-          await ensureWallet(vendor.id, tx);
+          await ensureWallet(vendor.id, primaryCurrency, tx);
 
           for (const market of markets) {
             // Assignments cover Foodstuffs shipping markets only.

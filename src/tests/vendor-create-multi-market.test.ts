@@ -30,15 +30,18 @@ const m = vi.mocked(prisma, true);
 const resolveCurrency = vi.mocked(resolveCurrencyForMarket);
 const ensureInitialAssignment = vi.mocked(vendorMarketsService.ensureInitialAssignment);
 
+const walletUpsert = vi.fn();
+
 beforeEach(() => {
   vi.clearAllMocks();
   m.vendor.findUnique.mockResolvedValue(null as never);
   m.vendor.findFirst.mockResolvedValue(null as never);
   resolveCurrency.mockResolvedValue("GBP" as never);
+  walletUpsert.mockReset();
   m.$transaction.mockImplementation(async (callback: any) => {
     const tx = {
       vendor: { create: vi.fn().mockResolvedValue({ id: "vendor-new", storeName: "Test Store", country: "United Kingdom", currency: "GBP" }) },
-      wallet: { upsert: vi.fn() },
+      wallet: { upsert: walletUpsert },
       user: { updateMany: vi.fn() },
     };
     return callback(tx);
@@ -67,6 +70,12 @@ describe("vendorsService.createVendor — markets[] multi-select onboarding", ()
     expect(ensureInitialAssignment).toHaveBeenNthCalledWith(1, "vendor-new", "United Kingdom", expect.anything());
     expect(ensureInitialAssignment).toHaveBeenNthCalledWith(2, "vendor-new", "France", expect.anything());
     expect(ensureInitialAssignment).toHaveBeenNthCalledWith(3, "vendor-new", "Belgium", expect.anything());
+  });
+
+  it("opens the wallet in the store's own currency, because withdrawals are sent in it", async () => {
+    await vendorsService.createVendor("user-1", { storeName: "Test Store", country: "United Kingdom" });
+
+    expect(walletUpsert).toHaveBeenCalledWith(expect.objectContaining({ create: { vendorId: "vendor-new", currency: "gbp" } }));
   });
 
   it("a single-country legacy request (no markets[]) still creates exactly one assignment for that country", async () => {
