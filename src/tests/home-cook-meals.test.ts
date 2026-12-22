@@ -103,6 +103,8 @@ describe("kitchen calendar", () => {
     expect(coversPostcode("L", "LS1 1AA", "GB")).toBe(false);
     expect(coversPostcode("LS1 1", "LS1 1AA", "GB")).toBe(true);
     expect(coversPostcode("LS1 1", "LS1 2AA", "GB")).toBe(false);
+    expect(coversPostcode("LS11", "LS1 1AA", "GB")).toBe(false);
+    expect(coversPostcode("ls11aa", "LS1 1AA", "GB")).toBe(true);
     expect(coversPostcode("SW1A", "SW1A 1AA", "GB")).toBe(true);
     expect(coversPostcode("SW1", "SW1A 1AA", "GB")).toBe(true);
     expect(coversPostcode("SW1", "SW11 1AA", "GB")).toBe(false);

@@ -51,7 +51,7 @@ function describe(line: PrepOrder["lines"][number]): string {
 
 const orderRows = (orders: PrepOrder[]): string => orders.map((order) => `<tr>
       <td><span class="box"></span></td>
-      <td>${esc(order.from)} to ${esc(order.to)}<br />${order.fulfilment === "COLLECTION" ? (order.place ? `Collects: ${esc(order.place)}` : "Collects") : `Deliver: ${esc(order.address ?? "")}${order.place ? `<br />${esc(order.place)}` : ""}`}</td>
+      <td>${order.fulfilment === "COURIER" ? "By courier" : `${esc(order.from)} to ${esc(order.to)}`}<br />${order.fulfilment === "COLLECTION" ? (order.place ? `Collects: ${esc(order.place)}` : "Collects") : `Deliver: ${esc(order.address ?? "")}${order.place ? `<br />${esc(order.place)}` : ""}`}</td>
       <td><strong>${esc(order.buyer)}</strong><br />${esc(order.number)}</td>
       <td>${order.lines.map(describe).join("<br />")}${order.notes ? `<br />${esc(order.notes)}` : ""}</td>
     </tr>`).join("");

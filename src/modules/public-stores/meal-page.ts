@@ -1,5 +1,5 @@
 import type { PublicMenu } from "../home-cook/meal-basket.service";
-import { longDay, menuMoney, renderMealBasketScript, TERMS_LINKS, type MenuMeal } from "./menu-widgets";
+import { areaFacts, longDay, menuMoney, renderMealBasketScript, TERMS_LINKS, type MenuMeal } from "./menu-widgets";
 import { esc, renderAlertWidget } from "./page-widgets";
 import type { DishKit } from "../home-cook/kits.service";
 import type { MealLock } from "./group-pages";
@@ -30,8 +30,9 @@ function orderData(menu: PublicMenu, meal: MenuMeal, lock: MealLock | null) {
     if (!entry || entry.portionsLeft === 0) return [];
     return [{ cookingDayId: day.id, name: day.name, date: day.date, orderBy: day.orderBy, left: entry.portionsLeft, minimum: day.minPortions && day.portionsOrdered < day.minPortions ? { needed: day.minPortions, ordered: day.portionsOrdered } : null, windows: day.windows, collection: day.collection, delivery: day.delivery, points: day.points }];
   });
-  const plain = regular.map((entry) => ({ cookingDayId: null, name: days.length === 0 ? null : meal.readyMade ? "Ready to go" : "Cooked for you", date: entry.date, orderBy: null, left: null, minimum: null, windows: entry.windows, collection: menu.collection !== null, delivery: menu.delivery !== null, points: [] as typeof menu.cookingDays[number]["points"] }));
-  const dates = [...days, ...plain].sort((a, b) => a.date.localeCompare(b.date));
+  const plain = regular.map((entry) => ({ cookingDayId: null, name: days.length === 0 ? null : meal.readyMade ? "Ready to go" : "Cooked for you", date: entry.date, orderBy: null, left: null, minimum: null, windows: entry.windows, collection: menu.collection !== null, delivery: menu.delivery !== null, points: [] as typeof menu.cookingDays[number]["points"], arriveOn: null as string | null }));
+  const sent = meal.byCourier && !lock ? (menu.courier?.dates ?? []).filter((entry) => !meal.useBy || entry.arriveOn <= meal.useBy).map((entry) => ({ cookingDayId: null, name: null, date: entry.date, orderBy: entry.orderBy, left: null, minimum: null, windows: [], collection: false, delivery: false, points: [] as typeof menu.cookingDays[number]["points"], arriveOn: entry.arriveOn as string | null })) : [];
+  const dates = [...days.map((day) => ({ ...day, arriveOn: null as string | null })), ...plain, ...sent].sort((a, b) => (a.arriveOn ?? a.date).localeCompare(b.arriveOn ?? b.date));
   return {
     id: meal.id,
     title: meal.title,
@@ -42,7 +43,8 @@ function orderData(menu: PublicMenu, meal: MenuMeal, lock: MealLock | null) {
     timeZone: menu.kitchen.timeZone,
     postcodeWord: menu.kitchen.words.postcode,
     area: menu.collection?.area ?? null,
-    areas: menu.delivery?.areas ?? [],
+    areas: (menu.delivery?.areas ?? []).map((area) => ({ name: area.name, feeInCents: area.feeInCents, facts: areaFacts(area, menu) })),
+    courier: sent.length > 0 && menu.courier ? { carrier: menu.courier.carrier, feeInCents: menu.courier.fromFeeInCents, minimum: menu.courier.minOrderInCents } : null,
     // Joining a group, or opened from a collection point: one day, one time and one place.
     dates: !lock ? dates : dates.filter((entry) => lock.open && entry.cookingDayId === lock.cookingDayId && entry.date === lock.date).map((entry) => ({
       ...entry, windows: entry.windows.filter((window) => window.from === lock.from),
@@ -111,7 +113,7 @@ export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuM
       <p><a class="meal-back" href="${storeHref}#meals">See the rest of the menu →</a></p>` : `<form id="meal-form" novalidate>
         ${sizes}${groups}
         <fieldset><legend>When do you want it?</legend><div id="meal-dates"></div></fieldset>
-        <fieldset id="meal-ways-box" hidden><legend>How will you get it?</legend><div id="meal-ways"></div>
+        <fieldset id="meal-ways-box" hidden><legend>How would you like to get your order?</legend><div id="meal-ways"></div>
           <div id="meal-delivery" hidden>
             <div class="check-row"><label>Your ${esc(menu.kitchen.words.postcode.replace(/^P/, "p"))}<input type="text" id="meal-postcode" autocomplete="postal-code" maxlength="12" /></label><button type="button" id="meal-check">Check delivery</button></div>
             <p class="say" id="meal-delivery-say" role="status"></p>
@@ -180,9 +182,12 @@ function mealPageScript(store: PublicStore, data: ReturnType<typeof orderData>):
         function deadline(at){ return new Intl.DateTimeFormat(meals.data.locale, { weekday:'short', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit', timeZone:meal.timeZone }).format(new Date(at)); }
         function drawDates(){
           var shown = showAll ? meal.dates : meal.dates.slice(0, FIRST);
-          byId('meal-dates').innerHTML = shown.map(function(date, index){
+          // A buyer far away needs to see that a courier can bring it, even when nearer dates come first.
+          var sent = meal.dates.find(function(date){ return date.arriveOn; });
+          if(sent && shown.indexOf(sent) === -1) shown = shown.slice(0, FIRST - 1).concat(sent);
+          byId('meal-dates').innerHTML = shown.map(function(date){
             var facts = [date.name, date.orderBy ? 'Order by ' + deadline(date.orderBy) : null, date.left !== null && date.left <= 10 ? date.left + ' left' : null, date.minimum ? 'Cooks if ' + date.minimum.needed + ' are ordered (' + date.minimum.ordered + ' so far), or full refund' : null].filter(Boolean).join(' · ');
-            return pick('date', index, chosen === date, meals.day(date.date), facts);
+            return pick('date', meal.dates.indexOf(date), chosen === date, date.arriveOn ? 'Arrives ' + meals.day(date.arriveOn) : meals.day(date.date), date.arriveOn ? 'Sent ' + meals.day(date.date) + ' by courier · ' + facts : facts);
           }).join('') + (meal.dates.length > shown.length ? '<button type="button" class="link-btn" id="meal-more-dates">Show more dates</button>' : '');
         }
         function drawRest(){
@@ -191,7 +196,8 @@ function mealPageScript(store: PublicStore, data: ReturnType<typeof orderData>):
           var ways = [];
           if(chosen.collection) ways.push(['COLLECTION', meals.data.collection, (meal.area ? meal.area + '. ' : '') + 'You get the full address after you pay.']);
           chosen.points.forEach(function(point){ ways.push(['POINT:' + point.id, 'Collect at ' + point.name, [point.area, point.from + ' to ' + point.to, point.feeInCents ? meals.money(point.feeInCents) + ' for each order' : 'No fee', 'Order by ' + deadline(point.orderBy), point.minOrders && point.orders < point.minOrders ? 'Goes ahead if ' + point.minOrders + ' people order (' + point.orders + ' so far), or full refund' : null, point.left !== null && point.left <= 10 ? point.left + ' places left' : null].filter(Boolean).join(' · ')]); });
-          if(chosen.delivery) ways.push(['LOCAL_DELIVERY', meal.group ? 'Delivered to ' + meal.groupName + "'s address" : 'Local delivery', meal.group ? meal.groupDelivery : meal.areas.map(function(area){ return area.name + ' ' + (area.feeInCents ? meals.money(area.feeInCents) : 'free'); }).join(', ')]);
+          if(chosen.delivery) ways.push(['LOCAL_DELIVERY', meal.group ? 'Delivered to ' + meal.groupName + "'s address" : 'Local delivery', meal.group ? meal.groupDelivery : meal.areas.map(function(area){ return area.name + ' ' + (area.feeInCents ? meals.money(area.feeInCents) : 'free') + (area.facts ? ' (' + area.facts + ')' : ''); }).join(', ')]);
+          if(chosen.arriveOn) ways.push(['COURIER', 'Sent by courier', [meal.courier.carrier, 'From ' + (meal.courier.feeInCents ? meals.money(meal.courier.feeInCents) : 'free'), meal.courier.minimum ? 'Smallest order ' + meals.money(meal.courier.minimum) : null, 'Packed to stay cold. Put it in the fridge or freezer when it comes.'].filter(Boolean).join(' · ')]);
           if(!ways.some(function(entry){ return entry[0] === way; })) way = ways.length === 1 ? ways[0][0] : null;
           byId('meal-ways').innerHTML = ways.map(function(entry){ return pick('way', entry[0], entry[0] === way, entry[1], entry[2]); }).join('');
           drawTimes();
@@ -204,7 +210,7 @@ function mealPageScript(store: PublicStore, data: ReturnType<typeof orderData>):
           if(!open.some(function(entry){ return entry.from === from; })) from = open.length === 1 ? open[0].from : null;
           byId('meal-times-box').hidden = open.length === 0;
           byId('meal-times').innerHTML = open.map(function(entry){ return pick('time', entry.from, entry.from === from, entry.from + ' to ' + entry.to, ''); }).join('');
-          byId('meal-delivery').hidden = way !== 'LOCAL_DELIVERY' || Boolean(meal.group);
+          byId('meal-delivery').hidden = (way !== 'LOCAL_DELIVERY' && way !== 'COURIER') || Boolean(meal.group);
         }
         function problem(){
           for(var i = 0; i < meal.groups.length; i++){
@@ -213,18 +219,18 @@ function mealPageScript(store: PublicStore, data: ReturnType<typeof orderData>):
           }
           if(!chosen) return { text:'Choose a date.', at:byId('meal-dates') };
           if(!way) return { text:'Choose how you will get your food.', at:byId('meal-ways-box') };
-          if(!from) return { text:'Choose a time.', at:byId('meal-times-box') };
+          if(!from && way !== 'COURIER') return { text:'Choose a time.', at:byId('meal-times-box') };
           if(meal.stock !== null && quantity > meal.stock) return { text:'Only ' + meal.stock + ' left.', at:byId('meal-count') };
           return null;
         }
         function line(){
-          return { mealId:meal.id, title:meal.title, sizeId:size().id, optionIds:picked().map(function(option){ return option.id; }), quantity:quantity, note:byId('meal-note').value.trim() || null, cookingDayId:chosen.cookingDayId, date:chosen.date, from:from, to:times().find(function(entry){ return entry.from === from; }).to, fulfilment:point() ? 'COLLECTION' : way, pointId:point() ? point().id : null, pointName:point() ? point().name : null, group:meal.group, groupName:meal.groupName };
+          return { mealId:meal.id, title:meal.title, sizeId:size().id, optionIds:picked().map(function(option){ return option.id; }), quantity:quantity, note:byId('meal-note').value.trim() || null, cookingDayId:chosen.cookingDayId, date:chosen.date, arriveOn:chosen.arriveOn || null, from:chosen.arriveOn ? '' : from, to:chosen.arriveOn ? '' : times().find(function(entry){ return entry.from === from; }).to, fulfilment:point() ? 'COLLECTION' : way, pointId:point() ? point().id : null, pointName:point() ? point().name : null, group:meal.group, groupName:meal.groupName };
         }
         function stop(found){ say(found.text); if(found.at) found.at.scrollIntoView({ block:'center', behavior:'smooth' }); }
 
         form.addEventListener('change', function(event){
           var input = event.target;
-          if(input.name === 'date'){ chosen = (showAll ? meal.dates : meal.dates.slice(0, FIRST))[Number(input.value)]; drawRest(); }
+          if(input.name === 'date'){ chosen = meal.dates[Number(input.value)]; drawRest(); }
           if(input.name === 'time') from = input.value;
           if(input.name === 'way'){ way = input.value; drawTimes(); }
           // "One, if you want" works like a choice you can also take back.
@@ -247,7 +253,7 @@ function mealPageScript(store: PublicStore, data: ReturnType<typeof orderData>):
           if(found){ box.textContent = found.text; return; }
           try { localStorage.setItem('eki_postcode', postcode); } catch (_error) {}
           box.classList.remove('is-error'); box.textContent = 'Checking...';
-          var wanted = line(); delete wanted.title; delete wanted.to; delete wanted.pointName; delete wanted.groupName;
+          var wanted = line(); delete wanted.title; delete wanted.to; delete wanted.arriveOn; delete wanted.pointName; delete wanted.groupName;
           fetch('/api/public/stores/' + encodeURIComponent(slug) + '/menu/quote', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ meals:[wanted], postcode:postcode }) })
             .then(function(response){ return response.json().then(function(answer){
               if(!response.ok) throw new Error(answer.message);

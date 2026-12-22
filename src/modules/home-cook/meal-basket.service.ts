@@ -1,17 +1,22 @@
 import type { HomeCookMethod, Meal, OrderFulfilment, Prisma } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
+import { resolveMarketCode } from "../../shared/currency";
 import { AppError } from "../../shared/errors/app-error";
 import { isPointOpen, pointUse, publicPoints } from "./collection-points.service";
 import { isTakingOrders } from "./cooking-days.service";
+import { isWholePostcode, parcelFee, sendsTo } from "./courier-rules";
+import { openCourier } from "./courier.service";
 import { assertGroupOpen, groupsInBasket, type GroupRow } from "./group-orders.service";
+import { homeCookCountry } from "./food-rules";
 import { blockersFor, localDay } from "./home-cook-eligibility";
 import type { Kitchen } from "./home-cook-setup.service";
 import { asList, asObject, clockText, dayText, oneOf, optionalText, requiredText, wholeNumber } from "./input";
-import { coversPostcode, dateToDay, dayLimit, dayToDate, emptyUse, left, momentOf, openDates, openWindows, tightest } from "./kitchen-calendar";
+import { areaClosedText, areaRunsOn, coversPostcode, dateToDay, dayLimit, dayToDate, emptyUse, left, momentOf, openDates, openWindows, tightest } from "./kitchen-calendar";
 import { readWindows } from "./kitchen-schedule-rows";
 import { loadDateRules, loadSchedule, loadUse } from "./kitchen-use";
 import { fromPrice, priceSelection, readChoices } from "./meal-options";
+import { formatWeight } from "./weights";
 
 type Client = Prisma.TransactionClient | typeof prisma;
 
@@ -35,6 +40,7 @@ export interface MealLineInput {
 export function parseMealLines(value: unknown): MealLineInput[] {
   return asList(value, "Meals", 50).map((entry) => {
     const line = asObject(entry, "Meal");
+    const fulfilment = oneOf(line.fulfilment, "way to get your food", ["COLLECTION", "LOCAL_DELIVERY", "COURIER"] as const);
     return {
       mealId: requiredText(line.mealId, "Meal", 60),
       sizeId: requiredText(line.sizeId, "Size", 40),
@@ -43,8 +49,9 @@ export function parseMealLines(value: unknown): MealLineInput[] {
       note: optionalText(line.note, "Note for the cook", 300),
       cookingDayId: optionalText(line.cookingDayId, "Cooking day", 60),
       date: dayText(line.date, "Date"),
-      from: clockText(line.from, "Time"),
-      fulfilment: oneOf(line.fulfilment, "way to get your food", ["COLLECTION", "LOCAL_DELIVERY"] as const),
+      // A courier brings it at no set time. `date` is then the day it is sent.
+      from: fulfilment === "COURIER" ? "" : clockText(line.from, "Time"),
+      fulfilment,
       pointId: optionalText(line.pointId, "Collection point", 60),
       group: optionalText(line.group, "Group order", 200),
     };
@@ -60,6 +67,8 @@ export interface PricedMealLine {
   /** Of the day's limit. Zero for ready-made food, which is limited by stock instead. */
   portions: number;
   stock: boolean;
+  /** Packed weight of the whole line, for food that can go by courier. */
+  grams?: number | null;
   note: string | null;
   snapshot: Prisma.InputJsonObject;
 }
@@ -72,6 +81,8 @@ export interface MealGroup {
   date: string;
   from: string;
   to: string;
+  /** The day a courier parcel arrives. */
+  arriveOn?: string | null;
   fulfilment: OrderFulfilment;
   lines: PricedMealLine[];
   subtotalInCents: number;
@@ -81,11 +92,12 @@ export interface MealGroup {
   groupOrder?: { id: string; organiserName: string } | null;
 }
 
-type PricedMeal = Pick<Meal, "productId" | "sizes" | "groups" | "allergens" | "mayContain" | "ingredients" | "prepacked" | "storage" | "useBy" | "version"> & { product: { title: string } };
+type PricedMeal = Pick<Meal, "productId" | "sizes" | "groups" | "allergens" | "mayContain" | "ingredients" | "prepacked" | "storage" | "useBy" | "version"> & Partial<Pick<Meal, "courierGrams">> & { product: { title: string } };
 
 export function priceMealLine(meal: PricedMeal, method: HomeCookMethod, allergenList: string, line: Pick<MealLineInput, "sizeId" | "optionIds" | "quantity" | "note">): PricedMealLine {
   const { title } = meal.product;
-  const priced = priceSelection(title, readChoices(meal), line);
+  const choices = readChoices(meal);
+  const priced = priceSelection(title, choices, line);
   const allergens = [...new Set([...meal.allergens, ...priced.optionAllergens])];
   const stock = method === "READY_MADE";
   return {
@@ -96,6 +108,7 @@ export function priceMealLine(meal: PricedMeal, method: HomeCookMethod, allergen
     totalInCents: priced.unitInCents * line.quantity,
     portions: stock ? 0 : priced.portions * line.quantity,
     stock,
+    grams: meal.courierGrams ? meal.courierGrams * (choices.sizes.find((size) => size.id === line.sizeId)?.portions ?? 1) * line.quantity : null,
     note: line.note,
     snapshot: {
       method, size: priced.size, choices: priced.choices, allergens,
@@ -135,6 +148,7 @@ export async function priceMealBasket(kitchen: Kitchen, sent: MealLineInput[], p
   const days = await prisma.cookingDay.findMany({ where: { vendorId: vendor.id, id: { in: lines.map((line) => line.cookingDayId).filter((id): id is string => id !== null) } } });
   const schedule = await loadSchedule(prisma, vendor.id);
   const today = localDay(now, profile.timeZone);
+  const courier = lines.some((line) => line.fulfilment === "COURIER") ? await openCourier(kitchen, now) : null;
 
   const mayOrderEarly = days.some((day) => day.publicFrom && day.publicFrom > now) && viewer.early ? await viewer.early() : false;
   const groups = new Map<string, MealGroup>();
@@ -150,6 +164,19 @@ export async function priceMealBasket(kitchen: Kitchen, sent: MealLineInput[], p
     const method: HomeCookMethod = day ? "COOKING_DAY" : meal.soldBy.includes("READY_MADE") ? "READY_MADE" : "MADE_TO_ORDER";
     if (!meal.soldBy.includes(method)) throw gone(`Choose a cooking day for ${title}.`);
     if (blockersFor(method, kitchen.eligibility).length > 0) throw gone("This kitchen isn't taking orders right now.", "KITCHEN_CLOSED");
+    if (line.fulfilment === "COURIER") {
+      const send = courier?.dates.find((entry) => entry.date === line.date);
+      if (!courier || day || line.group || method !== "READY_MADE" || !meal.courierGrams || (meal.storage !== "CHILLED" && meal.storage !== "FROZEN")) throw gone(`${title} can't be sent by courier. Choose another way to get it.`, "FULFILMENT_UNAVAILABLE");
+      if (!send) throw gone(`Choose another delivery date for ${title}.`, "MEAL_TIME_UNAVAILABLE");
+      if (meal.useBy && dateToDay(meal.useBy) < send.arriveOn) throw gone(`${title} has to arrive by ${niceDay(dateToDay(meal.useBy), place.rules.dateLocale)}, its use-by date. Choose an earlier date.`, "PAST_USE_BY");
+      const parcelKey = ["", line.date, "", "COURIER"].join("|");
+      const parcel: MealGroup = groups.get(parcelKey) ?? { key: parcelKey, method, cookingDayId: null, cookingDayName: null, date: line.date, from: "", to: "", arriveOn: send.arriveOn, fulfilment: "COURIER", lines: [], subtotalInCents: 0, deliveryFeeInCents: 0, point: null, groupOrder: null };
+      const priced = priceMealLine(meal, method, place.rules.allergenList, line);
+      parcel.lines.push(priced);
+      parcel.subtotalInCents += priced.totalInCents;
+      groups.set(parcelKey, parcel);
+      continue;
+    }
     if (meal.useBy && dateToDay(meal.useBy) < line.date) throw gone(`${title} has to be collected or delivered by ${niceDay(dateToDay(meal.useBy), place.rules.dateLocale)}.`);
     const point = line.pointId ? points.find((entry) => entry.id === line.pointId) : null;
     if (line.pointId && (!point || !day || point.cookingDayId !== day.id || line.fulfilment !== "COLLECTION")) throw gone("That collection point isn't available any more. Choose another way to get your food.", "FULFILMENT_UNAVAILABLE");
@@ -170,8 +197,21 @@ export async function priceMealBasket(kitchen: Kitchen, sent: MealLineInput[], p
 
   const result = [...groups.values()].sort((a, b) => a.key.localeCompare(b.key));
   const areas = result.some((group) => group.fulfilment === "LOCAL_DELIVERY") ? await prisma.kitchenDeliveryArea.findMany({ where: { vendorId: vendor.id }, orderBy: { feeInCents: "asc" } }) : [];
+  const money = (cents: number) => new Intl.NumberFormat(place.rules.dateLocale, { style: "currency", currency: vendor.currency.toUpperCase() }).format(cents / 100);
   for (const group of result) {
     const day = days.find((entry) => entry.id === group.cookingDayId);
+    if (group.fulfilment === "COURIER" && courier) {
+      const terms = courier.courier;
+      const word = place.rules.words.postcode.toLowerCase();
+      if (!postcode) throw new AppError(`Add your ${word} to check delivery`, 400, undefined, "POSTCODE_NEEDED");
+      if (!isWholePostcode(postcode, profile.countryCode)) throw new AppError(`Add your full ${word} to check delivery`, 400, undefined, "POSTCODE_NEEDED");
+      if (!sendsTo(terms, postcode, profile.countryCode)) throw gone(`${vendor.storeName} doesn't send meals to ${postcode.toUpperCase()}. Try collection.`, "DELIVERY_AREA_NOT_COVERED");
+      const grams = group.lines.reduce((sum, line) => sum + (line.grams ?? 0), 0);
+      if (grams > terms.maxGrams) throw gone(`This is too much for one parcel. The most is ${formatWeight(terms.maxGrams, place.rules.units.weight)}, and this is ${formatWeight(grams, place.rules.units.weight)}. Take something out, or choose another date for part of it.`, "PARCEL_TOO_HEAVY");
+      if (group.subtotalInCents < terms.minOrderInCents) throw new AppError(`Add ${money(terms.minOrderInCents - group.subtotalInCents)} more for delivery. The smallest order is ${money(terms.minOrderInCents)}.`, 409, { minOrderInCents: terms.minOrderInCents }, "DELIVERY_MINIMUM");
+      group.deliveryFeeInCents = parcelFee(terms, grams);
+      continue;
+    }
     if (group.point) {
       group.deliveryFeeInCents = points.find((entry) => entry.id === group.point?.id)?.feeInCents ?? 0;
       continue;
@@ -185,11 +225,12 @@ export async function priceMealBasket(kitchen: Kitchen, sent: MealLineInput[], p
     const goesTo = together ? together.postcode : postcode;
     if (!goesTo) throw new AppError(`Add your ${place.rules.words.postcode.toLowerCase()} to check delivery`, 400, undefined, "POSTCODE_NEEDED");
     const covering = areas.filter((area) => area.postcodes.some((code) => coversPostcode(code, goesTo, profile.countryCode)));
-    if (covering.length === 0) throw gone(`This kitchen doesn't deliver to ${together ? "this group's address" : goesTo.toUpperCase()}.`, "DELIVERY_AREA_NOT_COVERED");
-    const area = covering.find((entry) => group.subtotalInCents >= entry.minOrderInCents);
+    if (covering.length === 0) throw gone(`This kitchen doesn't deliver to ${together ? "this group's address" : goesTo.toUpperCase()}.${schedule.row.collectionOn && !together ? " Try collection." : ""}`, "DELIVERY_AREA_NOT_COVERED");
+    const onTheDay = covering.filter((area) => areaRunsOn(area, group.date, now, profile.timeZone));
+    if (onTheDay.length === 0) throw gone(areaClosedText(covering, group.date, now, profile.timeZone, place.rules.dateLocale), "FULFILMENT_UNAVAILABLE");
+    const area = onTheDay.find((entry) => group.subtotalInCents >= entry.minOrderInCents);
     if (!area) {
-      const minOrderInCents = Math.min(...covering.map((entry) => entry.minOrderInCents));
-      const money = (cents: number) => new Intl.NumberFormat(place.rules.dateLocale, { style: "currency", currency: vendor.currency.toUpperCase() }).format(cents / 100);
+      const minOrderInCents = Math.min(...onTheDay.map((entry) => entry.minOrderInCents));
       throw new AppError(`Add ${money(minOrderInCents - group.subtotalInCents)} more for delivery. The smallest order is ${money(minOrderInCents)}.`, 409, { minOrderInCents }, "DELIVERY_MINIMUM");
     }
     group.deliveryFeeInCents = area.feeInCents;
@@ -249,6 +290,9 @@ export async function assertRoom(client: Client, kitchen: Kitchen, groups: MealG
         used.byCookingDayMeal[key] = (used.byCookingDayMeal[key] ?? 0) + want.portions;
       }
       used.byCookingDay[day.id] = (used.byCookingDay[day.id] ?? 0) + portions;
+    } else if (group.fulfilment === "COURIER") {
+      if (!(await openCourier(kitchen, now))?.dates.some((entry) => entry.date === group.date)) throw gone(`Orders to send on ${when} have closed. Choose another date.`, "MEAL_TIME_UNAVAILABLE");
+      continue;
     } else {
       if (!schedule) throw full();
       const noticeHours = group.lines.some((line) => !line.stock) ? schedule.input.noticeHours : 0;
@@ -264,6 +308,14 @@ export async function assertRoom(client: Client, kitchen: Kitchen, groups: MealG
     // A collection point has its own limit and doesn't use up the kitchen's times.
     if (!group.point) used.byWindow[group.from] = (used.byWindow[group.from] ?? 0) + 1;
   }
+}
+
+/** A courier only carries parcels inside the kitchen's own country. */
+export function assertCourierCountry(kitchen: Kitchen, groups: MealGroup[], country: string): void {
+  if (!groups.some((group) => group.fulfilment === "COURIER")) return;
+  const own = homeCookCountry(kitchen.profile.countryCode);
+  const given = country.trim().toLowerCase();
+  if (given !== own?.name.toLowerCase() && given !== kitchen.profile.countryCode.toLowerCase() && resolveMarketCode(country) !== kitchen.profile.countryCode) throw gone(`${kitchen.vendor.storeName} sends meals only inside ${own?.name ?? "its own country"}.`, "DELIVERY_AREA_NOT_COVERED");
 }
 
 /** Inside the saving transaction: check room once more and take ready-made stock. */
@@ -296,6 +348,7 @@ export async function publicMenu(kitchen: Kitchen, now = new Date(), viewer: Men
   const lastDay = [today, ...dayRows.map((day) => dateToDay(day.date)), dateToDay(new Date(now.getTime() + (schedule.input.horizonDays + 1) * 86_400_000))].sort().pop()!;
   const [rules, use] = await Promise.all([loadDateRules(prisma, vendor.id, today, lastDay), loadUse(prisma, vendor.id, today, lastDay)]);
   const { paused } = schedule.input;
+  const courier = paused || !methods.includes("READY_MADE") ? null : await openCourier(kitchen, now);
   const open = { rules, use, now, timeZone: profile.timeZone };
 
   // Handbook AD09: inside the early access window only followers see the day; everyone else is told when it opens.
@@ -345,7 +398,10 @@ export async function publicMenu(kitchen: Kitchen, now = new Date(), viewer: Men
       prepacked: rows.some((row) => row.prepacked),
     },
     collection: schedule.row.collectionOn ? { area: schedule.row.collectionArea } : null,
-    delivery: schedule.row.deliveryOn ? { areas: areas.map(({ name, feeInCents, minOrderInCents }) => ({ name, feeInCents, minOrderInCents })) } : null,
+    delivery: schedule.row.deliveryOn ? { areas: areas.map(({ name, feeInCents, minOrderInCents, weekdays, orderByTime }) => ({ name, feeInCents, minOrderInCents, weekdays, orderByTime })) } : null,
+    courier: courier && courier.dates.length > 0
+      ? { carrier: courier.courier.carrier, transitDays: courier.courier.transitDays, fromFeeInCents: parcelFee(courier.courier, 1), minOrderInCents: courier.courier.minOrderInCents, everywhere: courier.courier.postcodes.length === 0, dates: courier.dates }
+      : null,
     meals: rows.map((row) => {
       const choices = readChoices(row);
       return {
@@ -364,9 +420,10 @@ export async function publicMenu(kitchen: Kitchen, now = new Date(), viewer: Men
         useBy: row.useBy ? dateToDay(row.useBy) : null,
         madeToOrder: row.soldBy.includes("MADE_TO_ORDER") && methods.includes("MADE_TO_ORDER"),
         readyMade: row.soldBy.includes("READY_MADE"),
+        byCourier: courier !== null && row.courierGrams !== null && row.soldBy.includes("READY_MADE") && (row.storage === "CHILLED" || row.storage === "FROZEN"),
         stock: row.soldBy.includes("READY_MADE") ? row.product.stock : null,
         soldOut: row.soldBy.includes("READY_MADE")
-          ? row.product.stock === 0 || readyDates.length === 0 || (row.useBy !== null && dateToDay(row.useBy) < today)
+          ? row.product.stock === 0 || (readyDates.length === 0 && !(row.courierGrams !== null && courier !== null && courier.dates.length > 0)) || (row.useBy !== null && dateToDay(row.useBy) < today)
           : !(row.soldBy.includes("MADE_TO_ORDER") && orderDates.length > 0) && !cookingDays.some((day) => day.meals.some((entry) => entry.mealId === row.productId && entry.portionsLeft !== 0)),
       };
     }),

@@ -157,7 +157,7 @@ function parseCheckoutBody(body: unknown) {
   }
   // Someone collecting a meal has no address to give.
   // A group order already knows where it goes.
-  const needsAddress = items.length > 0 || meals.some((meal) => meal.fulfilment === "LOCAL_DELIVERY" && !meal.group);
+  const needsAddress = items.length > 0 || meals.some((meal) => meal.fulfilment === "COURIER" || (meal.fulfilment === "LOCAL_DELIVERY" && !meal.group));
   const address = (field: string) => (needsAddress ? requireText(field) : typeof raw[field] === "string" ? raw[field].trim() : "");
 
   return {

@@ -9,7 +9,8 @@ import { tellAdmins, tellBuyer, tellCook } from "./buyer-messages";
 import { localDay } from "./home-cook-eligibility";
 import { requireKitchen } from "./home-cook-setup.service";
 import { asList, clockText, dayText, oneOf, optionalText, requiredText, type Input } from "./input";
-import { dateToDay, dayToDate, momentOf } from "./kitchen-calendar";
+import { waitsInDepot } from "./courier-rules";
+import { addDays, dateToDay, dayToDate, momentOf, weekdayOf } from "./kitchen-calendar";
 import { openManual, readLines } from "./kitchen-use";
 import { AWAITING_HANDOVER, kitchenTimeZone } from "./meal-handover";
 import { mealLineTitle } from "./meal-orders";
@@ -18,8 +19,11 @@ import { marketFoodRulesService } from "./market-food-rules.service";
 const HOUR = 3_600_000;
 export const CHANGE_REASONS = ["UNWELL", "EQUIPMENT", "INGREDIENTS", "EMERGENCY", "TOO_BUSY", "OTHER"] as const;
 
+/** Kept for the kitchen's record; a cook reaches it from the parcel, not from this list of reasons. */
+const PARCEL_REFUND = "PARCEL";
+
 const ORDER_SELECT = {
-  id: true, orderNumber: true, status: true, totalAmount: true, currency: true, fulfilment: true, fulfilOn: true, fulfilFrom: true, fulfilTo: true, checkoutId: true,
+  id: true, orderNumber: true, status: true, totalAmount: true, currency: true, fulfilment: true, fulfilOn: true, arriveOn: true, fulfilFrom: true, fulfilTo: true, checkoutId: true,
   buyer: { select: { name: true } },
   collectionPoint: { select: { name: true } },
   items: { select: { productTitle: true, quantity: true } },
@@ -46,7 +50,7 @@ const view = (order: AffectedOrder) => ({
   orderNumber: order.orderNumber,
   buyer: order.buyer.name.split(" ")[0] || "Buyer",
   items: order.items.map((item) => `${item.quantity} × ${item.productTitle}`),
-  time: `${order.fulfilFrom} to ${order.fulfilTo}`,
+  time: order.fulfilment === "COURIER" ? "By courier" : `${order.fulfilFrom} to ${order.fulfilTo}`,
   totalInCents: order.totalAmount,
   paid: order.status !== "PENDING",
   askedAlready: order.kitchenChanges.length > 0,
@@ -56,6 +60,16 @@ async function dayName(vendorId: string, day: string): Promise<string> {
   const profile = await prisma.homeCookProfile.findUnique({ where: { vendorId }, select: { countryCode: true, regionCode: true } });
   const locale = profile ? (await marketFoodRulesService.resolve(profile.countryCode, profile.regionCode)).rules.dateLocale : "en-GB";
   return new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(dayToDate(day));
+}
+
+/** The words for a new date. A parcel has a day it arrives and no time. */
+async function newDateText(vendorId: string, change: Pick<KitchenChange, "newDate" | "newFrom" | "newTo">, courier: boolean): Promise<string> {
+  const date = dateToDay(change.newDate!);
+  if (!courier) return `${await dayName(vendorId, date)}, ${change.newFrom} to ${change.newTo}`;
+  return `sent ${await dayName(vendorId, date)}, arrives ${await dayName(vendorId, addDays(date, await transitDaysOf(vendorId)))}`;
+}
+async function transitDaysOf(vendorId: string): Promise<number> {
+  return (await prisma.kitchenCourier.findUnique({ where: { vendorId }, select: { transitDays: true } }))?.transitDays ?? 1;
 }
 
 const refundKey = (rowId: string) => `kitchen-change:${rowId}`;
@@ -113,7 +127,7 @@ export async function openChangeFor(order: Pick<Order, "id" | "vendorId" | "fulf
   if (!order.fulfilment || !order.vendorId) return null;
   const row = await prisma.kitchenChangeOrder.findFirst({ where: { orderId: order.id, outcome: "WAITING", change: { answerBy: { gt: new Date() } } }, include: { change: true }, orderBy: { createdAt: "desc" } });
   if (!row?.change.newDate || !row.change.answerBy) return null;
-  return { newWhen: `${await dayName(order.vendorId, dateToDay(row.change.newDate))}, ${row.change.newFrom} to ${row.change.newTo}`, answerBy: row.change.answerBy, timeZone: await kitchenTimeZone(order.vendorId), message: row.change.message };
+  return { newWhen: await newDateText(order.vendorId, row.change, order.fulfilment === "COURIER"), answerBy: row.change.answerBy, timeZone: await kitchenTimeZone(order.vendorId), message: row.change.message };
 }
 
 export const kitchenChangesService = {
@@ -165,6 +179,10 @@ export const kitchenChangesService = {
       const start = momentOf(newDate, newFrom, profile.timeZone);
       if (start.getTime() < now.getTime() + 4 * HOUR) throw new AppError("Choose a new time at least 4 hours from now, so buyers can answer.", 400);
       if (newDate === date && orders.every((order) => order.fulfilFrom === newFrom)) throw new AppError("Choose a different date or time", 400);
+      if (orders.some((order) => order.fulfilment === "COURIER")) {
+        if (orders.some((order) => order.status === "DISPATCHED" && order.fulfilment === "COURIER")) throw new AppError("A parcel is already on its way. Tell us what went wrong from that order instead.", 409, undefined, "ALREADY_SENT");
+        if (waitsInDepot(newDate, await transitDaysOf(vendor.id))) throw new AppError("Some of these go by courier, and food sent that day would sit in a depot over a Sunday or holiday. Choose another day.", 400);
+      }
       // Two days to answer, and always closed half a day before the new time when there is room for that.
       const answerBy = new Date(Math.max(now.getTime() + 2 * HOUR, Math.min(now.getTime() + 48 * HOUR, start.getTime() - 12 * HOUR)));
       move = { newDate: dayToDate(newDate), newFrom, newTo, answerBy };
@@ -187,15 +205,22 @@ export const kitchenChangesService = {
     const from = await dayName(vendor.id, date);
     const words = message ? `\n\nFrom the cook: ${message}` : "";
     if (move) {
-      const to = `${await dayName(vendor.id, dateToDay(move.newDate))}, ${move.newFrom} to ${move.newTo}`;
+      const change = move;
+      const [to, toByCourier] = await Promise.all([newDateText(vendor.id, change, false), orders.some((order) => order.fulfilment === "COURIER") ? newDateText(vendor.id, change, true) : ""]);
       const until = new Intl.DateTimeFormat("en-GB", { weekday: "long", hour: "2-digit", minute: "2-digit", timeZone: profile.timeZone }).format(move.answerBy);
       await Promise.all(orders.filter((order) => order.status !== "PENDING").map((order) => tellBuyer(order.id, {
         title: `${vendor.storeName} needs to change your date`, button: "Choose what to do",
-        body: `The cook can't make your order for ${from}.\n\nNew date offered: ${to}.${order.collectionPoint ? ` The place stays the same: ${order.collectionPoint.name}.` : ""}${words}\n\nSay yes, or get all your money back. If you don't answer by ${until}, we refund you automatically.`,
+        body: `The cook can't make your order for ${from}.\n\nNew date offered: ${order.fulfilment === "COURIER" ? toByCourier : to}.${order.collectionPoint ? ` The place stays the same: ${order.collectionPoint.name}.` : ""}${words}\n\nSay yes, or get all your money back. If you don't answer by ${until}, we refund you automatically.`,
       })));
     }
     await this.runRefunds(change.id, userId);
     return this.get(userId, change.id);
+  },
+
+  /** One parcel that can't be put right. The buyer gets everything back. */
+  async refundParcel(userId: string, order: Pick<Order, "id" | "vendorId" | "fulfilOn">, message: string) {
+    const change = await prisma.kitchenChange.create({ data: { vendorId: order.vendorId!, kind: "CANCEL", date: order.fulfilOn!, reason: PARCEL_REFUND, message, orders: { create: { orderId: order.id, outcome: "REFUNDING" } } } });
+    await this.runRefunds(change.id, userId);
   },
 
   /** Works through the refunds of one change. The daily job calls it again for anything left. */
@@ -210,8 +235,8 @@ export const kitchenChangesService = {
         title: "Your order was cancelled", status: "CANCELLED", dedupeKey: `kitchen-change-told:${row.id}`,
         body: row.change.reason === "NOT_ENOUGH_ORDERS"
           ? `Not enough orders came in for ${from}, so this cooking day won't go ahead. We're sending all your money back to the card you paid with. Banks usually take 5 to 10 days to show it.`
-          : row.change.reason === "NOT_ENOUGH_AT_POINT"
-          ? `${row.change.message ?? "Not enough orders came in for your collection point."} We're sending all your money back to the card you paid with. Banks usually take 5 to 10 days to show it.`
+          : row.change.reason === "NOT_ENOUGH_AT_POINT" || row.change.reason === PARCEL_REFUND
+          ? `${row.change.message ?? "Your order can't go ahead."} We're sending all your money back to the card you paid with. Banks usually take 5 to 10 days to show it.`
           : `The cook can't make your order for ${from}. We're sending all your money back to the card you paid with. Banks usually take 5 to 10 days to show it.${row.change.message ? `\n\nFrom the cook: ${row.change.message}` : ""}`,
       });
     }
@@ -226,7 +251,7 @@ export const kitchenChangesService = {
     const claimed = await prisma.$transaction(async (tx) => {
       const claim = await tx.kitchenChangeOrder.updateMany({ where: { id: row.id, outcome: "WAITING" }, data: { outcome: accept ? "MOVED" : "REFUNDING", answeredAt: new Date() } });
       if (claim.count === 1 && accept) {
-        const moved = await tx.order.updateMany({ where: { id: order.id, status: { in: AWAITING_HANDOVER } }, data: { fulfilOn: row.change.newDate, fulfilFrom: row.change.newFrom, fulfilTo: row.change.newTo, cookingDayId: null, missedAt: null, earningsDueAt: null, buyerArrivedAt: null, ...(order.status === "DISPATCHED" ? { status: "CONFIRMED" as const } : {}) } });
+        const moved = await tx.order.updateMany({ where: { id: order.id, status: { in: AWAITING_HANDOVER } }, data: { fulfilOn: row.change.newDate, ...(order.fulfilment === "COURIER" ? { arriveOn: dayToDate(addDays(dateToDay(row.change.newDate!), await transitDaysOf(row.change.vendorId))) } : { fulfilFrom: row.change.newFrom, fulfilTo: row.change.newTo }), cookingDayId: null, missedAt: null, earningsDueAt: null, buyerArrivedAt: null, ...(order.status === "DISPATCHED" ? { status: "CONFIRMED" as const } : {}) } });
         if (moved.count === 0) throw new AppError("This order is no longer on.", 409, undefined, "ORDER_ENDED");
       }
       return claim.count === 1;

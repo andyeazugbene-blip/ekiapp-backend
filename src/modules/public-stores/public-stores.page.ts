@@ -87,7 +87,7 @@ function statusSteps({ status, handover }: PublicStoreTrackedOrder) {
     { key: "placed", label: "Order placed", helper: "The kitchen has your order" },
     { key: "accepted", label: "Kitchen confirmed", helper: `Planned for ${handover.when}` },
     { key: "preparing", label: "Cooking", helper: "Your food is being made" },
-    { key: "dispatched", label: handover.kind === "COLLECTION" ? "Ready for you" : "On its way", helper: handover.when },
+    { key: "dispatched", label: handover.kind === "COLLECTION" ? "Ready for you" : "On its way", helper: handover.parcel ? [handover.parcel.carrier, handover.parcel.tracking ? `tracking ${handover.parcel.tracking}` : null].filter(Boolean).join(", ") : handover.when },
     { key: "delivered", label: handover.kind === "COLLECTION" ? "Collected" : "Delivered", helper: "Enjoy your meal" },
   ] : [
     { key: "placed", label: "Order placed", helper: "Order received" },
@@ -1825,7 +1825,7 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
         catch (_error) { return (amount / 100).toFixed(2) + ' ' + String(currency || 'EUR').toUpperCase(); }
       }
       function mealLines(){ return meals ? meals.lines() : []; }
-      function delivers(){ return mealLines().some(function(line){ return line.fulfilment === 'LOCAL_DELIVERY' && !line.group; }); }
+      function delivers(){ return mealLines().some(function(line){ return line.fulfilment === 'COURIER' || (line.fulfilment === 'LOCAL_DELIVERY' && !line.group); }); }
       /** A shared address or a collection point can have a fee, though this buyer types no address. */
       function placeFees(){ return mealLines().some(function(line){ return line.pointId || line.group; }); }
       function show(text){

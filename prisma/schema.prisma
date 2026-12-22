@@ -421,6 +421,8 @@ model Vendor {
   kitchenStock KitchenStock[]
   kitchenSchedule                 KitchenSchedule?
   kitchenDeliveryAreas            KitchenDeliveryArea[]
+  kitchenCourier                  KitchenCourier?
+  mealParcels                     MealParcel[]
   kitchenDateRules                KitchenDateRule[]
   cookingDays                     CookingDay[]
   collectionPoints                CollectionPoint[]
@@ -698,6 +700,9 @@ model Order {
   fulfilOn              DateTime?            @db.Date
   fulfilFrom            String?
   fulfilTo              String?
+  // The day a courier parcel should reach the buyer. fulfilOn is the day it is sent.
+  arriveOn              DateTime?            @db.Date
+  parcels               MealParcel[]
   // Handing a meal over: tries at the buyer's code, "I'm outside", a missed collection,
   // and the moment the cook's money may move to their balance.
   handoverTries         Int                  @default(0)
@@ -5223,6 +5228,7 @@ enum OrderFulfilment {
   COLLECTION
   LOCAL_DELIVERY
   AT_EVENT
+  COURIER
 }
 
 enum CookingDayStatus {
@@ -5249,6 +5255,8 @@ model Meal {
   prepacked          Boolean          @default(false)
   storage            String? // CHILLED | FROZEN | AMBIENT, ready-made only
   useBy              DateTime?        @db.Date
+  // Packed weight of one portion. Set only on chilled or frozen food the seller sends by courier.
+  courierGrams       Int?
   // Goes up on every edit, so a basket built on old choices is noticed.
   version            Int              @default(1)
   createdAt          DateTime         @default(now())
@@ -5288,10 +5296,59 @@ model KitchenDeliveryArea {
   postcodes       String[]
   feeInCents      Int
   minOrderInCents Int      @default(0)
+  weekdays        Int[]    @default([]) // empty: every day the kitchen hands food over
+  orderByTime     String? // latest time to order for the same day
   createdAt       DateTime @default(now())
   vendor          Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
 
   @@index([vendorId])
+}
+
+/// How a kitchen sends chilled or frozen ready-made meals by courier.
+model KitchenCourier {
+  vendorId           String   @id
+  active             Boolean  @default(false)
+  carrier            String
+  packaging          String[] @default([]) // INSULATED_BOX, ICE_PACKS, FROZEN_SOLID
+  // When the seller last confirmed the packaging was tested for the whole journey.
+  safeCheckedAt      DateTime
+  sendDays           Int[]    @default([]) // 0 Sunday to 6 Saturday
+  cutoffDays         Int      @default(1) // days before sending
+  cutoffTime         String
+  transitDays        Int      @default(1)
+  postcodes          String[] @default([]) // empty: the whole country
+  notPostcodes       String[] @default([])
+  feeInCents         Int // covers the first kilogram
+  perKgInCents       Int      @default(0)
+  packagingFeeInCents Int     @default(0)
+  minOrderInCents    Int      @default(0)
+  maxGrams           Int
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  vendor             Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+}
+
+/// One parcel of cold food. A replacement is a second row on the same order.
+model MealParcel {
+  id          String    @id @default(cuid())
+  orderId     String
+  vendorId    String
+  carrier     String
+  tracking    String?
+  packedCold  Boolean   @default(false)
+  packedTemp  Float?
+  sentAt      DateTime  @default(now())
+  arriveOn    DateTime  @db.Date
+  problem     String? // LATE, LOST, DAMAGED, WARM, RETURNED
+  problemNote String?
+  problemAt   DateTime?
+  outcome     String? // WAIT, SEND_AGAIN, REPLACED, REFUND
+  createdAt   DateTime  @default(now())
+  order       Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  vendor      Vendor    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, sentAt])
+  @@index([vendorId, sentAt])
 }
 
 /// A day off, or a day with its own limit.

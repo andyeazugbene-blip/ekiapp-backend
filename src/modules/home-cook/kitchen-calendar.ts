@@ -105,11 +105,28 @@ export function openDates(input: { schedule: ScheduleInput; rules: Map<string, D
   return dates;
 }
 
+type AreaTimes = { weekdays: number[]; orderByTime: string | null };
+/** Does the cook deliver to this area on this day, and is there still time to order for it? */
+export function areaRunsOn(area: AreaTimes, day: string, now: Date, timeZone: string): boolean {
+  if (area.weekdays.length > 0 && !area.weekdays.includes(weekdayOf(day))) return false;
+  return !area.orderByTime || momentOf(day, area.orderByTime, timeZone) > now;
+}
+export function weekdayNames(weekdays: number[], locale: string): string {
+  // 4 January 1970 was a Sunday.
+  return [...weekdays].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((day) => new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" }).format(new Date(Date.UTC(1970, 0, 4 + day)))).join(", ");
+}
+export function areaClosedText(areas: AreaTimes[], day: string, now: Date, timeZone: string, locale: string): string {
+  const late = areas.find((area) => area.weekdays.length === 0 || area.weekdays.includes(weekdayOf(day)));
+  if (late) return `For delivery on this day, orders close at ${late.orderByTime}. Choose another date.`;
+  return `This kitchen delivers there on ${weekdayNames([...new Set(areas.flatMap((area) => area.weekdays))], locale)}. Choose one of those days.`;
+}
+
 const compact = (value: string): string => value.toUpperCase().replace(/[^A-Z0-9]/g, "");
 
 /**
  * Does a delivery area written as "LS1" or "LS" cover this postcode?
  * UK codes are matched by their first half, so LS1 never covers LS10 or LS11.
+ * "LS1 1" with a space means part of LS1; "LS11" without one is its own area.
  */
 export function coversPostcode(area: string, postcode: string, countryCode: string): boolean {
   const wanted = compact(area);
@@ -120,5 +137,7 @@ export function coversPostcode(area: string, postcode: string, countryCode: stri
   if (/^[A-Z]{1,2}$/.test(wanted)) return outward.replace(/\d.*$/, "") === wanted;
   // Central London writes SW1 as SW1A, SW1V and so on.
   if (/\d[A-Z]$/.test(outward) && outward.slice(0, -1) === wanted) return true;
-  return wanted === outward || (wanted.length > outward.length && wanted.startsWith(outward) && given.startsWith(wanted));
+  if (wanted === outward) return true;
+  const [first, second] = area.trim().toUpperCase().split(/\s+/);
+  return wanted === given || (Boolean(second) && compact(first) === outward && given.startsWith(wanted));
 }

@@ -18,7 +18,7 @@ import { vendorMilestoneNotificationsService } from "../vendors/vendor-milestone
 import { loadKitchen } from "../home-cook/home-cook-setup.service";
 import { openChangeFor, type OpenDateChange } from "../home-cook/kitchen-changes.service";
 import { buyerHandoverOf, type BuyerHandover } from "../home-cook/meal-handover";
-import { priceMealBasket, publicMenu, type MealLineInput, type PublicMenu } from "../home-cook/meal-basket.service";
+import { assertCourierCountry, priceMealBasket, publicMenu, type MealLineInput, type PublicMenu } from "../home-cook/meal-basket.service";
 import { costMealGroups, createMealOrders, mealLineCharges, mealLineTitle } from "../home-cook/meal-orders";
 import { appWelcomeService } from "../growth/app-welcome.service";
 import { earlyAccessService } from "../growth/early-access.service";
@@ -685,6 +685,9 @@ async function findTrackedOrderByNumber(vendor: VendorStoreRecord, orderNumber: 
 /** Who is looking at a menu: a signed-in app account, or the early access cookie the store page set. */
 export interface MenuWho { userId?: string | null; cookie?: string }
 
+/** What the payment page shows under each meal. */
+const mealGroupWhen = (group: { date: string; from: string; to: string; arriveOn?: string | null }): string => (group.arriveOn ? `Sent ${group.date}, arrives ${group.arriveOn}` : `${group.date}, ${group.from} to ${group.to}`);
+
 async function earlyFor(vendorId: string, who: MenuWho): Promise<boolean> {
   const userId = who.userId ?? earlyAccessService.userFromCookie(who.cookie, vendorId);
   return earlyAccessService.isFollower(userId, vendorId);
@@ -999,8 +1002,8 @@ export const publicStoresService = {
     const groups = await priceMealBasket(kitchen, lines, postcode, new Date(), { early: () => earlyFor(vendor.id, who) });
     return {
       currency: kitchen.vendor.currency,
-      groups: groups.map(({ key, cookingDayName, date, from, to, fulfilment, subtotalInCents, deliveryFeeInCents, point, lines: priced }) => ({
-        key, cookingDayName, date, from, to, fulfilment, subtotalInCents, deliveryFeeInCents, pointName: point?.name ?? null,
+      groups: groups.map(({ key, cookingDayName, date, from, to, arriveOn, fulfilment, subtotalInCents, deliveryFeeInCents, point, lines: priced }) => ({
+        key, cookingDayName, date, from, to, arriveOn: arriveOn ?? null, fulfilment, subtotalInCents, deliveryFeeInCents, pointName: point?.name ?? null,
         lines: priced.map((line) => ({ mealId: line.productId, title: mealLineTitle(line), quantity: line.quantity, unitInCents: line.unitInCents, totalInCents: line.totalInCents })),
       })),
       totalInCents: groups.reduce((sum, group) => sum + group.subtotalInCents + group.deliveryFeeInCents, 0),
@@ -1061,6 +1064,7 @@ export const publicStoresService = {
     // Inside a cooking day's early access window only an app account that follows the store can order.
     const early = () => earlyAccessService.isFollower(input.signedInUserId, vendor.id);
     let mealGroups = kitchen ? await costMealGroups(vendor.id, await priceMealBasket(kitchen, mealLines, normalizeText(input.postcode) || null, new Date(), { early })) : [];
+    if (kitchen) assertCourierCountry(kitchen, mealGroups, normalizeText(input.country));
     let mealsTotalAmount = mealGroups.reduce((sum, group) => sum + group.totalInCents, 0);
 
     const products = await prisma.product.findMany({
@@ -1496,11 +1500,11 @@ export const publicStoresService = {
               price_data: {
                 currency,
                 unit_amount: charge,
-                product_data: { name: `${mealLineTitle(line)} x ${line.quantity}`.slice(0, 250), description: `${group.date}, ${group.from} to ${group.to}`, metadata: { productId: line.productId } },
+                product_data: { name: `${mealLineTitle(line)} x ${line.quantity}`.slice(0, 250), description: mealGroupWhen(group), metadata: { productId: line.productId } },
               },
             })),
             ...(group.deliveryFeeInCents > 0
-              ? [{ quantity: 1, price_data: { currency, unit_amount: group.deliveryFeeInCents, product_data: { name: group.point ? `Collection point fee: ${group.point.name}` : "Local delivery", description: `${group.date}, ${group.from} to ${group.to}` } } }]
+              ? [{ quantity: 1, price_data: { currency, unit_amount: group.deliveryFeeInCents, product_data: { name: group.point ? `Collection point fee: ${group.point.name}` : group.fulfilment === "COURIER" ? "Delivery by courier" : "Local delivery", description: mealGroupWhen(group) } } }]
               : []),
           ]),
         ],

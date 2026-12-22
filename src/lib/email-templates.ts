@@ -231,7 +231,7 @@ export const emailTemplates = {
           <p style="color: #374151; margin: 0 0 6px;">Send them this page. It shows the food, allergens, time and code, and no prices. We don't contact them.</p>
           <p style="margin: 0; overflow-wrap: anywhere;"><a href="${gift.url}" style="color: #2D6654; font-weight: 600;">${gift.url}</a></p>
         </div>` : ""}
-        <p style="color: #6b7280; font-size: 14px;">${handover ? "The cook is getting your food ready for this time." : "The vendor will prepare your order and notify you when it ships."}${params.trackUrl ? "" : " You can track your order status in the app."}</p>
+        <p style="color: #6b7280; font-size: 14px;">${handover ? "The cook is getting your food ready." : "The vendor will prepare your order and notify you when it ships."}${params.trackUrl ? "" : " You can track your order status in the app."}</p>
         ${params.trackUrl ? `<a href="${params.trackUrl}" style="display: inline-block; background: #2D6654; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; margin: 8px 0 16px;">Track my order</a>
         <p style="color: #6b7280; font-size: 13px;">This link is private. Anyone who has it can see this order.</p>` : ""}
         ${params.appInvite ? `<p style="color: #374151; font-size: 14px;"><a href="${params.appInvite.url}" style="color: #2D6654; font-weight: 600;">${params.appInvite.offer ? `Track live and get ${escapeHtml(params.appInvite.offer)} your next order in the Eki app.` : "Track live in the Eki app."}</a></p>` : ""}

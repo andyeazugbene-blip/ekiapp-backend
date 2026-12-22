@@ -4,7 +4,7 @@ import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
 import { localDay } from "./home-cook-eligibility";
 import { requireKitchen } from "./home-cook-setup.service";
-import { asList, asObject, dayText, optionalText, optionalWholeNumber, requiredText, wholeNumber, type Input } from "./input";
+import { asList, asObject, clockText, dayText, optionalText, optionalWholeNumber, requiredText, wholeNumber, type Input } from "./input";
 import { addDays, dateToDay, dayLimit, dayToDate, parseWindows } from "./kitchen-calendar";
 import { loadDateRules, loadSchedule, loadUse } from "./kitchen-use";
 
@@ -30,7 +30,7 @@ export const kitchenScheduleService = {
           }
         : {}),
       paused: Boolean(row?.pausedAt),
-      areas: areas.map(({ id, name, postcodes, feeInCents, minOrderInCents }) => ({ id, name, postcodes, feeInCents, minOrderInCents })),
+      areas: areas.map(({ id, name, postcodes, feeInCents, minOrderInCents, weekdays, orderByTime }) => ({ id, name, postcodes, feeInCents, minOrderInCents, weekdays, orderByTime })),
       dates: [...rules].map(([date, rule]) => ({ date, ...rule })).sort((a, b) => a.date.localeCompare(b.date)),
       currency: vendor.currency,
       today,
@@ -50,7 +50,7 @@ export const kitchenScheduleService = {
       const area = asObject(entry, "Delivery area");
       const postcodes = [...new Set(asList(area.postcodes, "Postcodes", 60).map((code) => requiredText(code, "Postcode", 12).toUpperCase()))];
       if (postcodes.length === 0) throw new AppError("Add at least one postcode to each delivery area", 400);
-      return { vendorId: vendor.id, name: requiredText(area.name, "Area name", 60), postcodes, feeInCents: wholeNumber(area.feeInCents, "Delivery fee", 0, 10_000_000), minOrderInCents: optionalWholeNumber(area.minOrderInCents, "Smallest order", 0, 100_000_000) ?? 0 };
+      return { vendorId: vendor.id, name: requiredText(area.name, "Area name", 60), postcodes, feeInCents: wholeNumber(area.feeInCents, "Delivery fee", 0, 10_000_000), minOrderInCents: optionalWholeNumber(area.minOrderInCents, "Smallest order", 0, 100_000_000) ?? 0, weekdays: [...new Set(asList(area.weekdays, "Delivery days", 7).map((day) => wholeNumber(day, "Day", 0, 6)))].sort(), orderByTime: area.orderByTime ? clockText(area.orderByTime, "Order-by time") : null };
     });
     if (!collectionOn && !deliveryOn) throw new AppError("Choose collection, delivery or both", 400);
     if (collectionOn && !collectionArea) throw new AppError("Add the area buyers collect from", 400);

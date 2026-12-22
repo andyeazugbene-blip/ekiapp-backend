@@ -33,7 +33,7 @@ export const shipmentsService = {
     if (!hasItems) {
       throw new AppError("Forbidden", 403);
     }
-    if (order.fulfilment) throw new AppError("This order is handed over in person, so it has no parcel to track.", 409);
+    if (order.fulfilment) throw new AppError("Follow this food order from the kitchen's order page.", 409);
 
     // Check if shipment already exists
     const existing = await prisma.shipment.findUnique({ where: { orderId } });

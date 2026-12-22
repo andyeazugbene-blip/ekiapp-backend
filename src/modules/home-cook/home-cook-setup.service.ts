@@ -101,6 +101,7 @@ export function placeSummary(place: ResolvedFoodRules) {
     words: rules.words,
     dateLocale: rules.dateLocale,
     businessTip: rules.businessTip,
+    mealCourier: rules.mealCourier,
     fromHome: rules.fromHome,
   };
 }

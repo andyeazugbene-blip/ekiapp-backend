@@ -62,6 +62,8 @@ export interface FoodRules {
   words: { collection: string; takeaway: string; postcode: string };
   dateLocale: string;
   businessTip: string | null;
+  /** May cooked, chilled or frozen meals be sent by courier here? */
+  mealCourier: boolean;
   /** What local rules allow from a home kitchen. */
   fromHome: Record<HomeCookMethod, MethodPermission>;
   /** Cancellation terms sellers may offer here, and the largest deposit they may ask for. */
@@ -93,6 +95,7 @@ const UK: FoodRules = {
   words: { collection: "Collection", takeaway: "Takeaway", postcode: "Postcode" },
   dateLocale: "en-GB",
   businessTip: "Selling food counts as a business. Tell HMRC you're self-employed.",
+  mealCourier: true,
   fromHome: allMethods("ALLOWED"),
   bookings: { terms: [...BOOKING_TERMS], maxDepositPercent: 50 },
 };
@@ -139,6 +142,7 @@ const US: FoodRules = {
   tax: { display: "ADDED_AT_CHECKOUT", label: "Sales tax" },
   words: { collection: "Pickup", takeaway: "Takeout", postcode: "ZIP code" },
   dateLocale: "en-US",
+  mealCourier: false,
   businessTip: null,
   fromHome: allMethods("NEEDS_PERMIT"),
   bookings: { terms: [...BOOKING_TERMS], maxDepositPercent: 50 },
@@ -174,6 +178,7 @@ const AUSTRALIA: FoodRules = {
   tax: { display: "INCLUDED", label: "GST" },
   words: { collection: "Pick-up", takeaway: "Takeaway", postcode: "Postcode" },
   dateLocale: "en-AU",
+  mealCourier: false,
   businessTip: null,
 };
 
@@ -389,6 +394,8 @@ export function parseFoodRules(raw: unknown): FoodRules {
     },
     dateLocale,
     businessTip: optionalText(input.businessTip, "Business tip", 200),
+    // Rules saved before this choice existed keep courier off.
+    mealCourier: input.mealCourier === true,
     fromHome: Object.fromEntries(
       HOME_COOK_METHODS.map((method) => [method, oneOf(fromHome[method], `Rule for ${method}`, ["ALLOWED", "NEEDS_PERMIT", "NOT_ALLOWED"] as const)]),
     ) as Record<HomeCookMethod, MethodPermission>,

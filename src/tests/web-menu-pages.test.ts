@@ -24,7 +24,7 @@ const product = { id: "p1", vendorId: "v1", title: "Garri", description: null, p
 const menu = {
   paused: false, currency: "GBP",
   kitchen: { name: "Ada's Kitchen", cuisines: ["Nigerian"], cookingStyle: null, serviceArea: "Leeds", businessAddress: "1 Market Row", timeZone: "Europe/London", dateLocale: "en-GB", words: { collection: "Collection", postcode: "Postcode" }, tax: {}, prepacked: false },
-  collection: { area: "Headingley" }, delivery: { areas: [{ name: "Leeds", feeInCents: 300, minOrderInCents: 0 }] },
+  collection: { area: "Headingley" }, delivery: { areas: [{ name: "Leeds", feeInCents: 300, minOrderInCents: 0, weekdays: [5, 6], orderByTime: "12:00" }] },
   meals: [{
     id: "m1", createdAt: new Date("2026-07-01"), title: NASTY, description: null, images: [], fromPriceInCents: 900,
     sizes: [{ id: "s1", label: "Regular", priceInCents: 900, portions: 1, available: true }, { id: "s2", label: "Family", priceInCents: 2500, portions: 4, available: true }],

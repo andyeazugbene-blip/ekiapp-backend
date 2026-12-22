@@ -16,6 +16,7 @@ import { demandDashboard } from "./demand-dashboard.service";
 import { kitchenWrappedService } from "./kitchen-wrapped";
 import { experiencesService } from "./experiences.service";
 import { foodIncidentsService } from "./food-incidents.service";
+import { courierService } from "./courier.service";
 import { handoverService } from "./handover.service";
 import { homeCookReviewService } from "./home-cook-review.service";
 import { homeCookSetupService } from "./home-cook-setup.service";
@@ -164,6 +165,18 @@ homeCookRouter.delete("/me/cooking-days/:id", asyncHandler(async (request, respo
   response.status(204).end();
 }));
 
+homeCookRouter.get("/me/courier", asyncHandler(async (request, response) => {
+  response.json(await courierService.get(userId(request)));
+}));
+homeCookRouter.put("/me/courier", asyncHandler(async (request, response) => {
+  response.json(await courierService.save(userId(request), body(request)));
+}));
+homeCookRouter.post("/me/orders/:id/parcel", asyncHandler(async (request, response) => {
+  response.json(await courierService.send(userId(request), String(request.params.id), body(request)));
+}));
+homeCookRouter.post("/me/orders/:id/parcel-problem", asyncHandler(async (request, response) => {
+  response.json(await courierService.problem(userId(request), String(request.params.id), body(request)));
+}));
 homeCookRouter.post("/me/orders/:id/ready", asyncHandler(async (request, response) => {
   response.json(await handoverService.markReady(userId(request), String(request.params.id)));
 }));

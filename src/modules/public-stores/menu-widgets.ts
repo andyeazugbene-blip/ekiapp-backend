@@ -1,3 +1,4 @@
+import { weekdayNames } from "../home-cook/kitchen-calendar";
 import type { PublicMenu } from "../home-cook/meal-basket.service";
 import { APP_PASS_JS, esc } from "./page-widgets";
 import { scriptJson } from "./public-seo";
@@ -149,6 +150,7 @@ export function renderMealBasketScript(store: PublicStore, menu: PublicMenu | nu
       function heading(group){
         var line = group.first;
         var dayName = line.cookingDayId && data.days.find(function(entry){ return entry.id === line.cookingDayId; });
+        if(line.fulfilment === 'COURIER') return '<h3>Arrives ' + safe(day(line.arriveOn || line.date)) + '</h3><p>Sent by courier on ' + safe(day(line.date)) + '</p>';
         return '<h3>' + safe(day(line.date)) + ', ' + safe(line.from) + ' to ' + safe(line.to) + '</h3><p>' + safe(line.pointName ? 'Collect at ' + line.pointName : line.fulfilment === 'COLLECTION' ? data.collection : 'Delivery') + (line.groupName ? ' · ' + safe(line.groupName) + "\'s group order" : '') + (dayName && dayName.name ? ' · ' + safe(dayName.name) : '') + '</p>';
       }
       /** Draws the meals, one box for each time food is handed over. */
@@ -180,6 +182,16 @@ export function renderMealBasketScript(store: PublicStore, menu: PublicMenu | nu
       return { read:read, write:write, add:add, count:count, total:total, money:money, day:day, safe:safe, mount:mount, lines:lines, data:data, clearKey:key };
     })();
   </script>`;
+}
+
+/** "min £20, Fri, Sat, order by 12:00": the limits of one delivery area. */
+export function areaFacts(area: NonNullable<PublicMenu["delivery"]>["areas"][number], menu: PublicMenu): string {
+  const { dateLocale } = menu.kitchen;
+  return [
+    area.minOrderInCents > 0 ? `smallest order ${menuMoney(area.minOrderInCents, menu.currency, dateLocale)}` : null,
+    area.weekdays.length > 0 ? weekdayNames(area.weekdays, dateLocale) : null,
+    area.orderByTime ? `order by ${area.orderByTime}` : null,
+  ].filter(Boolean).join(", ");
 }
 
 export function deadline(at: Date, menu: PublicMenu): string {
@@ -225,7 +237,8 @@ export function renderMenuSection(store: PublicStore, menu: PublicMenu): string 
   const canGroup = !menu.paused && !store.isTest && (menu.cookingDays.some((day) => !day.earlyUntil) || menu.orderDates.length > 0 || menu.readyDates.length > 0);
   const ways = [
     menu.collection ? `${words.collection}: ${menu.collection.area ?? "address shown after you pay"}` : null,
-    menu.delivery ? `Local delivery: ${menu.delivery.areas.map((area) => `${area.name} (${area.feeInCents === 0 ? "free" : menuMoney(area.feeInCents, menu.currency, dateLocale)})`).join(", ")}` : null,
+    menu.delivery ? `Local delivery: ${menu.delivery.areas.map((area) => `${area.name} (${[area.feeInCents === 0 ? "free" : menuMoney(area.feeInCents, menu.currency, dateLocale), areaFacts(area, menu)].filter(Boolean).join(", ")})`).join("; ")}` : null,
+    menu.courier && menu.meals.some((meal) => meal.byCourier) ? `Sent by courier: chilled and frozen meals ${menu.courier.everywhere ? "to most of the country" : "to some areas"}, from ${menu.courier.fromFeeInCents === 0 ? "free" : menuMoney(menu.courier.fromFeeInCents, menu.currency, dateLocale)}` : null,
   ].filter((way): way is string => way !== null);
   return `<section id="meals">
       ${renderEarlyAccess(store, menu)}

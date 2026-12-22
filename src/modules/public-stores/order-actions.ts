@@ -44,6 +44,15 @@ export function renderOrderActions(handover: BuyerHandover | null, change: OpenD
   if (handover.missedAt && !handover.done) {
     parts.push(`<section class="oa"><h2>The cook didn't see you</h2><p>Your food was ready and the collection time has ended. Message the cook to arrange another time. If this is wrong, tell us below.</p></section>`);
   }
+  if (handover.kind === "COURIER" && !handover.done && (handover.parcel || handover.canReceive)) {
+    const { parcel } = handover;
+    parts.push(`<section class="oa">
+        <h2>${parcel?.outcome === "SEND_AGAIN" ? "A new parcel is coming" : parcel?.outcome === "WAIT" ? "Your parcel is late" : "Your parcel"}</h2>
+        ${parcel?.outcome === "SEND_AGAIN" ? `<p>Something went wrong with the first one. The kitchen is sending another, and you don't pay anything more.</p>` : `<p>${esc(handover.when)}.${parcel ? `\n${esc(parcel.carrier)}${parcel.tracking ? `, tracking number <strong>${esc(parcel.tracking)}</strong>` : ""}` : ""}</p>`}
+        <p>Put it in the fridge or freezer as soon as it comes. If it's warm or damaged, don't eat it. Tell us below.</p>
+        ${handover.canReceive ? `<div class="oa-row"><button type="button" data-action="RECEIVED" data-ask="Only say yes once you have your food. The cook is paid straight away.">I've got my food</button></div>` : ""}
+      </section>`);
+  }
   if (handover.code) {
     parts.push(`<section class="oa">
         <h2>Your ${handover.kind === "COLLECTION" ? "collection" : "delivery"} code</h2>
@@ -55,7 +64,7 @@ export function renderOrderActions(handover: BuyerHandover | null, change: OpenD
         </div>` : ""}
       </section>`);
   }
-  if (handover.code || handover.done) {
+  if (handover.code || handover.done || handover.parcel) {
     parts.push(`<section class="oa"><details>
         <summary>Something is wrong</summary>
         <form id="oa-problem">

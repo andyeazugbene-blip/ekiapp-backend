@@ -27,6 +27,7 @@ export async function buyerOrderAction(orderId: string, input: Input) {
   if (about === "FOOD_SAFETY") return foodIncidentsService.reportByBuyer(order, problem);
   const description = requiredText(problem.description, "What happened", 2000);
   if (description.length < 5) throw new AppError("Tell us a little more about what happened", 400);
+  if (about === "NOT_RECEIVED" && order.fulfilment === "COURIER" && order.arriveOn && order.arriveOn > new Date()) throw new AppError("Wait until the day your parcel should arrive. Until then, message the cook.", 409, undefined, "TOO_EARLY");
   // A buyer who was never served can say so even when the cook hasn't marked anything.
   if (about === "NOT_RECEIVED" && AWAITING_HANDOVER.includes(order.status) && order.status !== "DISPATCHED") {
     if (!order.fulfilOn || order.fulfilOn > new Date()) throw new AppError("Wait until your collection or delivery day. Until then, message the cook.", 409, undefined, "TOO_EARLY");
