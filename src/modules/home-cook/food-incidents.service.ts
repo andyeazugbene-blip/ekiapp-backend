@@ -2,6 +2,8 @@ import type { FoodIncident, Order } from "@prisma/client";
 import type { Request } from "express";
 
 import { prisma } from "../../lib/prisma";
+import { adminRolesService, permissionMatches } from "../admin/admin-roles.service";
+import { notificationsService } from "../notifications/notifications.service";
 import { AppError } from "../../shared/errors/app-error";
 import { recordAudit } from "../../shared/utils/audit";
 import { tellAdmins, tellBuyer, tellCook } from "./buyer-messages";
@@ -44,6 +46,13 @@ async function open(data: { vendorId: string; reportedBy: "COOK" | "BUYER"; repo
 export const hasOpenIncident = async (productId: string): Promise<boolean> =>
   (await prisma.foodIncident.count({ where: { productId, kind: { not: "OTHER" }, status: { not: "RESOLVED" } } })) > 0;
 
+/** Admins who can work on a report, so it can be given to someone who is able to act on it. */
+async function reviewers() {
+  const admins = await prisma.user.findMany({ where: { role: "ADMIN", isSuspended: false }, select: { id: true, name: true, email: true } });
+  const able = await Promise.all(admins.map(async (admin) => permissionMatches(await adminRolesService.userPermissions(admin.id), "verification.mutate")));
+  return admins.filter((_, index) => able[index]).map((admin) => ({ id: admin.id, name: admin.name || admin.email }));
+}
+
 export const foodIncidentsService = {
   async report(userId: string, input: Input) {
     const { vendor } = await requireKitchen(userId);
@@ -70,19 +79,21 @@ export const foodIncidentsService = {
     const status = query.status === undefined || query.status === "" ? undefined : oneOf(query.status, "status", ["OPEN", "CONTACTED", "RESOLVED"] as const);
     const rows = await prisma.foodIncident.findMany({ where: { status }, include: { vendor: { select: { id: true, storeName: true } } }, orderBy: [{ status: "asc" }, { createdAt: "desc" }], take: 100 });
     const meals = new Map((await prisma.product.findMany({ where: { id: { in: rows.map((row) => row.productId).filter((id): id is string => id !== null) } }, select: { id: true, title: true } })).map((row) => [row.id, row.title]));
-    return { items: rows.map((row) => ({ id: row.id, kind: row.kind, status: row.status, reportedBy: row.reportedBy, storeName: row.vendor.storeName, vendorId: row.vendorId, meal: row.productId ? meals.get(row.productId) ?? null : null, date: row.date ? dateToDay(row.date) : null, createdAt: row.createdAt })) };
+    const names = new Map((await prisma.user.findMany({ where: { id: { in: rows.map((row) => row.assignedToId).filter((id): id is string => id !== null) } }, select: { id: true, name: true, email: true } })).map((user) => [user.id, user.name || user.email]));
+    return { items: rows.map((row) => ({ id: row.id, assignedTo: row.assignedToId ? names.get(row.assignedToId) ?? "Former admin" : null, kind: row.kind, status: row.status, reportedBy: row.reportedBy, storeName: row.vendor.storeName, vendorId: row.vendorId, meal: row.productId ? meals.get(row.productId) ?? null : null, date: row.date ? dateToDay(row.date) : null, createdAt: row.createdAt })) };
   },
 
   async adminDetail(id: string) {
     const incident = await prisma.foodIncident.findUnique({ where: { id }, include: { vendor: { select: { storeName: true } } } });
     if (!incident) throw new AppError("Report not found", 404);
-    const [orders, manual, batch, meal] = await Promise.all([
+    const [orders, manual, batch, meal, team] = await Promise.all([
       reached(incident), outside(incident),
       incident.productId && incident.date ? prisma.mealBatch.findUnique({ where: { vendorId_productId_date: { vendorId: incident.vendorId, productId: incident.productId, date: incident.date } } }) : null,
       incident.productId ? prisma.meal.findUnique({ where: { productId: incident.productId }, select: { status: true, allergens: true, product: { select: { title: true } } } }) : null,
+      reviewers(),
     ]);
     return {
-      id: incident.id, kind: incident.kind, status: incident.status, reportedBy: incident.reportedBy, description: incident.description, createdAt: incident.createdAt, buyersToldAt: incident.buyersToldAt, adminNote: incident.adminNote, resolvedAt: incident.resolvedAt,
+      id: incident.id, kind: incident.kind, status: incident.status, reportedBy: incident.reportedBy, description: incident.description, createdAt: incident.createdAt, buyersToldAt: incident.buyersToldAt, adminNote: incident.adminNote, assignedToId: incident.assignedToId, team, resolvedAt: incident.resolvedAt,
       vendorId: incident.vendorId, storeName: incident.vendor.storeName, date: incident.date ? dateToDay(incident.date) : null, orderId: incident.orderId,
       meal: meal ? { title: meal.product.title, status: meal.status, allergens: meal.allergens } : null,
       batch: batch ? { code: batch.code, madeOn: dateToDay(batch.madeOn), useBy: batch.useBy ? dateToDay(batch.useBy) : null } : null,
@@ -94,7 +105,16 @@ export const foodIncidentsService = {
   async adminAct(id: string, input: Input, adminId: string, request: Request) {
     const incident = await prisma.foodIncident.findUnique({ where: { id } });
     if (!incident) throw new AppError("Report not found", 404);
-    const action = oneOf(input.action, "action", ["TELL_BUYERS", "RESOLVE", "NOTE"] as const);
+    const action = oneOf(input.action, "action", ["TELL_BUYERS", "RESOLVE", "NOTE", "ASSIGN"] as const);
+    if (action === "ASSIGN") {
+      if (incident.status === "RESOLVED") throw new AppError("This report is already closed", 409);
+      const assignee = input.assignedToId === null ? null : (await reviewers()).find((admin) => admin.id === input.assignedToId);
+      if (assignee === undefined) throw new AppError("Choose an admin who can review kitchens", 400);
+      await prisma.foodIncident.update({ where: { id }, data: { assignedToId: assignee?.id ?? null } });
+      await recordAudit({ actorId: adminId, action: "FOOD_INCIDENT_ASSIGN", entityType: "FoodIncident", entityId: id, metadata: { assignedToId: assignee?.id ?? null }, request, failClosed: true });
+      if (assignee && assignee.id !== adminId) await notificationsService.enqueue({ userId: assignee.id, type: "ADMIN_BROADCAST", title: "A food safety report is yours", body: "Open Home Cook, Food safety.", data: { type: "admin_alert", foodIncidentId: id } }).catch(() => undefined);
+      return this.adminDetail(id);
+    }
     const note = action === "TELL_BUYERS" ? requiredText(input.message, "Message to buyers", 1000) : requiredText(input.note, "Note", 2000);
     if (action !== "NOTE" && incident.status === "RESOLVED") throw new AppError("This report is already closed", 409);
     let told = 0;

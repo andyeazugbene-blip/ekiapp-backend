@@ -2,6 +2,7 @@ import { Router } from "express";
 import type { Request } from "express";
 
 import { authenticate } from "../../middlewares/authenticate";
+import { adminNumbersService } from "./admin-numbers.service";
 import { requireAdminPermission } from "../../middlewares/require-admin-permission";
 import { require2fa } from "../../middlewares/require-2fa";
 import { AppError } from "../../shared/errors/app-error";
@@ -552,6 +553,19 @@ adminHomeCookRouter.post("/kitchens/:vendorId/checks/:key", canReview, asyncHand
 }));
 adminHomeCookRouter.post("/kitchens/:vendorId/decision", canReview, asyncHandler(async (request, response) => {
   response.json(await homeCookReviewService.decide(String(request.params.vendorId), body(request), userId(request), request));
+}));
+
+adminHomeCookRouter.get("/activation", asyncHandler(requireAdminPermission("analytics.read")), asyncHandler(async (request, response) => {
+  response.json(await adminNumbersService.activation(request.query.days));
+}));
+adminHomeCookRouter.post("/activation/:vendorId/remind", canReview, asyncHandler(async (request, response) => {
+  response.json(await adminNumbersService.remind(String(request.params.vendorId), body(request), userId(request), request));
+}));
+adminHomeCookRouter.get("/sales", asyncHandler(requireAdminPermission("analytics.read")), asyncHandler(async (request, response) => {
+  response.json(await adminNumbersService.sales(request.query.days));
+}));
+adminHomeCookRouter.get("/memberships", asyncHandler(requireAdminPermission("subscriptions.read")), asyncHandler(async (request, response) => {
+  response.json(await adminNumbersService.memberships(request.query));
 }));
 
 adminHomeCookRouter.get("/both-sides", canRead, asyncHandler(async (request, response) => {

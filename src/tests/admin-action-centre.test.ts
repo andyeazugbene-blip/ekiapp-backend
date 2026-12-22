@@ -72,7 +72,7 @@ describe("getActionCentre — honest aggregates", () => {
   it("omits sections the admin cannot read and reports the viewer permissions", async () => {
     perms.value = ["verification.read", "disputes.read"];
     const res = await getActionCentre("admin1");
-    expect(res.sections.map((s) => s.key).sort()).toEqual(["disputes", "verification"]);
+    expect(res.sections.map((s) => s.key).sort()).toEqual(["disputes", "expiringPapers", "foodReports", "kitchens", "verification"]);
     expect(res.kpis).toBeNull();
     expect(res.viewerPermissions).toEqual(["verification.read", "disputes.read"]);
   });

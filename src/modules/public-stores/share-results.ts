@@ -20,6 +20,7 @@ const PLACES = {
   copy: "Copied link", qr: "QR code", card: "Share picture", poll: "Poll", more: "Other apps", other: "Somewhere else",
 } as const;
 export type SharePlace = keyof typeof PLACES;
+export const sharePlaceLabel = (place: string): string => (place in PLACES ? PLACES[place as SharePlace] : PLACES.other);
 
 const COOKIE = "eki_share";
 const PARAMS = ["source", "src", "utm_source"];

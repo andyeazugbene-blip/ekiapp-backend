@@ -5763,6 +5763,8 @@ model FoodIncident {
   // What Eki told buyers, so someone who got the food as a gift sees it too.
   buyersMessage String?
   adminNote    String?
+  // The admin looking into it.
+  assignedToId String?
   resolvedAt   DateTime?
   resolvedById String?
   createdAt    DateTime           @default(now())

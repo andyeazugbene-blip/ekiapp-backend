@@ -26,6 +26,7 @@ import { EVENT_NAMES, eventsService } from "../events/events.service";
 export type BroadcastAudience =
   | "all" | "vendors" | "buyers"
   | "active_vendors" | "new_vendors"
+  | "home_cooks" | "private_chefs" | "event_hosts"
   | "individual_vendor" | "individual_buyer" | "individual_user"
   | "last_30_days_buyers" | "repeat_buyers" | "inactive_buyers"
   | "first_time_buyers" | "top_customers"
@@ -62,6 +63,7 @@ const OPERATIONAL_EVENT_KEY = "admin_broadcast";
 
 const VALID_AUDIENCES = new Set<BroadcastAudience>([
   "all", "vendors", "buyers", "active_vendors", "new_vendors",
+  "home_cooks", "private_chefs", "event_hosts",
   "individual_vendor", "individual_buyer", "individual_user",
   "last_30_days_buyers", "repeat_buyers", "inactive_buyers",
   "first_time_buyers", "top_customers", "bought_specific_product",
@@ -157,6 +159,9 @@ function whereForAudience(audience: BroadcastAudience): Prisma.UserWhereInput {
   if (audience === "buyers") return { role: UserRole.BUYER };
   if (audience === "vendors") return { role: UserRole.VENDOR };
   if (audience === "active_vendors") return { role: UserRole.VENDOR, vendor: { isSuspended: false } };
+  if (audience === "home_cooks") return { role: UserRole.VENDOR, vendor: { sellingCategories: { some: { category: "HOME_COOK", status: "APPROVED" } } } };
+  if (audience === "private_chefs") return { role: UserRole.VENDOR, vendor: { homeCookProfile: { methods: { has: "PRIVATE_CHEF" } }, sellingCategories: { some: { category: "HOME_COOK", status: "APPROVED" } } } };
+  if (audience === "event_hosts") return { role: UserRole.VENDOR, vendor: { homeCookProfile: { methods: { has: "DINING_EXPERIENCE" } }, sellingCategories: { some: { category: "HOME_COOK", status: "APPROVED" } } } };
   if (audience === "new_vendors") {
     const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
     return { role: UserRole.VENDOR, createdAt: { gte: sevenDaysAgo } };
