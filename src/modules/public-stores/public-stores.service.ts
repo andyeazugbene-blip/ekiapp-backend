@@ -14,6 +14,7 @@ import { logger } from "../../lib/logger";
 import { stripe } from "../../lib/stripe";
 import { CURSOR_ORDER_BY, MAX_VENDOR_WEIGHT_GRAMS } from "../../shared/constants";
 import { AppError } from "../../shared/errors/app-error";
+import { CARD_DECLINED_MESSAGE } from "../../shared/errors/messages";
 import { calculatePlatformFee as calcPlatformFee } from "../../shared/pricing";
 import { otpService } from "../auth/otp.service";
 import { resolveVendorCommission } from "../subscriptions/subscription-plan-utils";
@@ -1566,16 +1567,10 @@ export const publicStoresService = {
         stripeCode: stripeErr.code,
       });
       if (stripeErr.type === "StripeCardError") {
-        throw new AppError(stripeErr.message ?? "Card declined", 400);
+        throw new AppError(CARD_DECLINED_MESSAGE, 400, undefined, "CARD_DECLINED");
       }
-      if (stripeErr.type === "StripeInvalidRequestError") {
-        throw new AppError(stripeErr.message ?? "Payment request invalid", 400);
-      }
-      if (stripeErr.type === "StripeAuthenticationError") {
-        throw new AppError(`Stripe auth error: ${stripeErr.message ?? "Invalid key"}`, 502);
-      }
-      // TEMP: surface the raw Stripe error for debugging
-      throw new AppError(`Stripe: ${stripeErr.message ?? String(stripeError)}`, 502);
+      // Stripe's own words can name accounts and keys. They stay in the log.
+      throw new AppError("We couldn't open the payment page. You haven't been charged. Please try again in a few minutes.", 502, undefined, "PAYMENT_PAGE_UNAVAILABLE");
     }
 
     return {

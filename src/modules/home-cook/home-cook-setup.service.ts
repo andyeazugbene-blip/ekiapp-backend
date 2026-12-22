@@ -276,6 +276,11 @@ export const homeCookSetupService = {
     if (!vendor) {
       const storeName = required(input.storeName, "Kitchen name", 80);
       if (storeName.length < 2) throw new AppError("Kitchen name is too short", 400);
+      const taken = await prisma.vendor.findFirst({
+        where: { storeName: { equals: storeName, mode: "insensitive" }, city: { equals: data.city, mode: "insensitive" }, country: place.country.name, closedAt: null, isTest: false },
+        select: { id: true },
+      });
+      if (taken) throw new AppError("Another store already uses this name in your area. Add your town or a word to make it yours.", 409, undefined, "KITCHEN_NAME_IN_USE");
       await vendorsService.createVendor(userId, { storeName, description: description ?? undefined, country: place.country.name }, { category: "HOME_COOK" });
       vendor = (await loadVendor(userId))!;
     }

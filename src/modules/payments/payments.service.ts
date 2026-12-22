@@ -8,6 +8,7 @@ import { lostRace, retryLostRace } from "../../lib/lost-race";
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
 import { AppError } from "../../shared/errors/app-error";
+import { CARD_DECLINED_MESSAGE } from "../../shared/errors/messages";
 import { calculatePlatformFee as calcPlatformFee } from "../../shared/pricing";
 import { referralsService } from "../referrals/referrals.service";
 import { rewardsService } from "../rewards/rewards.service";
@@ -804,7 +805,7 @@ class PaymentsService {
 
       // Card-declined or invalid request → client error
       if (stripeErr.type === "StripeCardError") {
-        throw new AppError(stripeErr.message ?? "Card declined", 400, undefined, "CARD_DECLINED");
+        throw new AppError(CARD_DECLINED_MESSAGE, 400, undefined, "CARD_DECLINED");
       }
       if (stripeErr.type === "StripeInvalidRequestError") {
         throw new AppError("Payment request invalid", 400, undefined, "STRIPE_INVALID_REQUEST");

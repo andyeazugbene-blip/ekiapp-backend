@@ -59,10 +59,6 @@ export function errorHandler(
   });
   captureException(error, requestContext);
 
-  const message = error instanceof Error ? error.message : "Internal server error";
-  response.status(500).json({
-    message: "Internal server error",
-    // Include error details for debugging (remove in hardened production)
-    debug: message,
-  });
+  // The details are in the log. They can hold file paths and queries, so they never go to the caller.
+  response.status(500).json({ message: "Internal server error" });
 }
