@@ -26,6 +26,7 @@ import { APP_PASS_JS, loadWebStoreFeatures, renderMadeWithEki, renderAppBar, ren
 import { renderAsk, renderOrderHelp, renderStoreActions } from "./ask-seller";
 import { canOrderAgain } from "./order-again";
 import { renderReviewList } from "./review-list";
+import { countrySpellings } from "../../shared/delivery-eligibility";
 import { NO_INDEX, productHead, publicOrigin, scriptJson, storeHead } from "./public-seo";
 import { publicStoresService, type PlacedOrder } from "./public-stores.service";
 import type { PublicProduct, PublicStore, PublicStoreTrackedOrder } from "./public-stores.types";
@@ -483,7 +484,9 @@ export function baseStyles(title: string, description: string, extraHead = ""): 
     }
     .grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
     .field{display:flex;flex-direction:column;gap:5px}
-    .field input{
+    .field .delivery-problem{color:#b42318;font-size:14px;line-height:1.4}
+    .field .delivery-problem:empty{display:none}
+    .field input,.field select{
       width:100%;
       min-height:38px;
       border:1px solid #e3ece5;
@@ -773,7 +776,7 @@ function renderRatesInit(rates: Record<string, number> | null, storeCurrency: st
 }
 
 function renderCurrencySelector(): string {
-  const codes = ["GBP","USD","EUR","NGN","GHS","KES","CAD"];
+  const codes = ["GBP","USD","EUR","NGN","GHS","KES","CAD","AUD"];
   return `<div class="currency-wrap">
     <button class="currency-btn" type="button"><span class="cur-label">GBP</span> ▾</button>
     <div class="currency-drop">${codes.map(c => `<button data-code="${c}" onclick="ekiSetCur('${c}')">${c}</button>`).join("")}</div>
@@ -982,6 +985,24 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
         link.setAttribute('href', href.pathname + href.search);
       });
       fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/events', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ event:'open', source:source }) }).catch(function(){});
+      /** A bundle price needs every item, so the link offers them in one tap. */
+      function showBundle(promo){
+        var parts = promo.productIds.map(function(id){ return products.find(function(entry){ return entry.id === id; }); });
+        var spot = document.querySelector('ul.products');
+        if(!spot || !parts.length || parts.indexOf(undefined) !== -1) return;
+        var full = parts.reduce(function(sum, part){ return sum + part.priceInCents; }, 0);
+        var box = document.createElement('section'), title = document.createElement('strong'), what = document.createElement('p'), add = document.createElement('button');
+        box.id = 'bundle-offer'; box.style.cssText = 'margin:12px 0;padding:16px;border:1px solid #cfe5d8;border-radius:14px;background:#f1f9f4;overflow-wrap:anywhere';
+        title.textContent = promo.deal.name + ': ' + formatPrice(Math.max(0, full - promo.value), parts[0].currency) + ' instead of ' + formatPrice(full, parts[0].currency);
+        what.textContent = parts.map(function(part){ return part.title; }).join(' + '); what.style.cssText = 'margin:6px 0 12px;font-size:13px;color:#4b5563';
+        add.type = 'button'; add.textContent = 'Add all to basket'; add.style.cssText = 'min-height:44px;padding:0 18px;border:0;border-radius:10px;background:#134f3b;color:#fff;font-weight:700;font-size:14px';
+        add.addEventListener('click', function(){
+          var cart = readCart();
+          parts.forEach(function(part){ if(!cart.some(function(item){ return item.productId === part.id && Number(item.quantity) > 0; })) addProduct(part.id); });
+          add.textContent = 'All in your basket'; add.disabled = true;
+        });
+        box.append(title, what, add); spot.parentNode.insertBefore(box, spot);
+      }
       if(promoCode){
         fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/promo/' + encodeURIComponent(promoCode))
           .then(function(response){ return response.ok ? response.json() : Promise.reject(new Error('invalid')); })
@@ -989,6 +1010,7 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
             var promo = data && data.promo;
             if(!promo) return;
             var allowed = new Set(Array.isArray(promo.productIds) ? promo.productIds : []);
+            if(promo.deal && promo.deal.kind === 'BUNDLE'){ showBundle(promo); return; }
             products.forEach(function(product){
               if(!promo.appliesToAllProducts && !allowed.has(product.id)) return;
               var next = promo.type === 'PERCENTAGE'
@@ -1468,7 +1490,7 @@ function renderProductPage(store: PublicStore, product: PublicProduct, features:
             var promo = data && data.promo;
             if(!promo) return;
             var allowed = new Set(Array.isArray(promo.productIds) ? promo.productIds : []);
-            if(!promo.appliesToAllProducts && !allowed.has(productId)) return;
+            if((!promo.appliesToAllProducts && !allowed.has(productId)) || (promo.deal && promo.deal.kind === 'BUNDLE')) return;
             var nextPrice = promo.type === 'PERCENTAGE'
               ? Math.max(0, basePrice - Math.round(basePrice * Number(promo.value || 0) / 100))
               : Math.max(0, basePrice - Number(promo.value || 0));
@@ -1675,7 +1697,16 @@ function renderCartPage(store: PublicStore, products: PublicProduct[], menu: Pub
 </html>`;
 }
 
-function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cancelled: boolean, promoCodeRaw: string | undefined, features: WebStoreFeatures, menu: PublicMenu | null, giftCard = ""): string {
+/** Only countries this store delivers to, so nobody types one that is refused after pressing Pay. */
+function renderCountryField(store: PublicStore, countries: string[]): string {
+  const home = store.country?.trim() || "United Kingdom";
+  if (countries.length === 0) return `<input name="country" autocomplete="country-name" value="${escape(home)}" required />`;
+  const spellings = countrySpellings(home).map((name) => name.toLowerCase());
+  const chosen = countries.find((name) => spellings.includes(name.toLowerCase())) ?? countries[0];
+  return `<select name="country" autocomplete="country-name" required>${countries.map((name) => `<option${name === chosen ? " selected" : ""}>${escape(name)}</option>`).join("")}</select>`;
+}
+
+function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cancelled: boolean, promoCodeRaw: string | undefined, features: WebStoreFeatures, menu: PublicMenu | null, giftCard = "", countries: string[] = []): string {
   const serializedProducts = JSON.stringify(products.map((product) => ({
     id: product.id,
     title: product.title,
@@ -1711,7 +1742,7 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
                 <label class="field field-full"><span>Street address</span><input name="streetAddress" autocomplete="street-address" required /></label>
                 <label class="field"><span>City</span><input name="city" autocomplete="address-level2" required /></label>
                 <label class="field"><span>Postcode</span><input name="postcode" autocomplete="postal-code" required /></label>
-                <label class="field field-full"><span>Country</span><input name="country" value="${escape(store.deliveryCountries[0] || store.country || "United Kingdom")}" required /></label>
+                <label class="field field-full"><span>Country</span>${renderCountryField(store, countries)}<span class="delivery-problem" id="delivery-problem" role="alert"></span></label>
               </div>
             </div>
             <div class="form-card" id="promo-card">
@@ -1760,6 +1791,8 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
       var products = JSON.parse(${scriptJson(serializedProducts)});
       var params = new URLSearchParams(window.location.search);
       var promoCode = String(params.get('promo') || '').trim().toUpperCase();
+      /** False while the code gives nothing for this basket: it is then left out, so it never stops the payment. */
+      var promoHelps = true;
       var promo = null;
       ${APP_PASS_JS}
       var appPass = ekiAppPass();
@@ -1860,7 +1893,7 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
         var needsAddress = hasProducts || delivers() || !mealLines().length;
         var card = document.getElementById('address-card');
         card.style.display = needsAddress ? '' : 'none';
-        card.querySelectorAll('input').forEach(function(input){ input.disabled = !needsAddress; });
+        card.querySelectorAll('input,select').forEach(function(input){ input.disabled = !needsAddress; });
         document.getElementById('promo-card').style.display = hasProducts || !mealLines().length ? '' : 'none';
       }
       /** The server's price for the meals, with the delivery fee for this postcode. */
@@ -1873,6 +1906,22 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
         fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/menu/quote', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ meals:lines, postcode:postcode }) })
           .then(function(response){ return response.json().then(function(data){ if(run !== quoteRun) return; if(!response.ok) throw new Error(data.message); quote = data; show(''); renderSummary(); askNewBuyer(); }); })
           .catch(function(error){ if(run !== quoteRun) return; renderSummary(); show(error && error.message && !/fetch|JSON/i.test(error.message) ? error.message : "We couldn't check your meals. Try again."); });
+      }
+      // Delivery for foodstuffs, shown before paying. The server works it out again at checkout.
+      var foodDelivery = null, deliveryRun = 0;
+      function askDelivery(){
+        var run = ++deliveryRun, cart = readCart(), country = String(form.elements.country.value || '').trim();
+        foodDelivery = null;
+        if(!cart.length || !country){ renderSummary(); return; }
+        renderSummary();
+        fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/delivery/quote', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ country:country, items:cart.map(function(item){ return { productId:item.productId, quantity:item.quantity }; }) }) })
+          .then(function(response){ return response.json().then(function(data){ return { ok:response.ok, data:data }; }); })
+          .then(function(answer){
+            if(run !== deliveryRun) return;
+            foodDelivery = answer.ok ? { fee:answer.data.feeInCents } : { problem:answer.data && answer.data.message || '' };
+            renderSummary();
+          })
+          .catch(function(){ if(run === deliveryRun){ foodDelivery = { problem:'' }; renderSummary(); } });
       }
       var giftBox = document.getElementById('gift-card-box');
       function renderSummary(){
@@ -1919,9 +1968,18 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
             if(!product || (!promo.appliesToAllProducts && !allowed.has(product.id))) return sum;
             return sum + product.priceInCents * Number(item.quantity || 0);
           }, 0);
-          discount = promo.type === 'PERCENTAGE'
+          var units = cart.reduce(function(sum, item){ return sum + (allowed.has(item.productId) ? Number(item.quantity || 0) : 0); }, 0);
+          var missing = promo.deal && promo.deal.kind === 'BUNDLE' && promo.productIds.some(function(id){ return !cart.some(function(item){ return item.productId === id && Number(item.quantity) > 0; }); });
+          var short = promo.minOrderAmount && subtotal < promo.minOrderAmount;
+          var why = missing ? 'Add every item in "' + promo.deal.name + '" to your cart to get the bundle price.'
+            : eligible <= 0 ? "This code doesn't cover anything in your cart."
+            : short ? 'Spend at least ' + formatPrice(promo.minOrderAmount, currency) + ' to use this code.' : '';
+          var promoSays = document.getElementById('promo-message');
+          if(promoSays) promoSays.textContent = why ? why + ' You can still order without it.' : 'Code ' + promoCode + ' is on.';
+          promoHelps = !why;
+          discount = why ? 0 : promo.type === 'PERCENTAGE'
             ? Math.round(eligible * Number(promo.value || 0) / 100)
-            : Math.min(Number(promo.value || 0), eligible);
+            : Math.min(Number(promo.value || 0) * (promo.deal && promo.deal.kind === 'FLASH' ? units : 1), eligible);
         }
         var label = 'Coupon ' + promoCode;
         if(!promo && welcome){
@@ -1934,14 +1992,29 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
         }
         showDiscount(label, discount, function(amount){ return formatPrice(amount, currency); });
         document.getElementById('summary-subtotal').textContent = formatPrice(subtotal + mealTotal, currency);
-        document.getElementById('summary-delivery').textContent = 'Calculated at payment';
-        document.getElementById('summary-total').textContent = formatPrice(Math.max(0, subtotal + mealTotal - discount) + mealDelivery, currency);
+        var known = foodDelivery && foodDelivery.fee !== undefined && (!mealLines().length || quote);
+        var fees = mealDelivery + (known ? foodDelivery.fee : 0), due = Math.max(0, subtotal + mealTotal - discount) + fees;
+        var problem = foodDelivery && foodDelivery.problem || '';
+        document.getElementById('delivery-problem').textContent = problem;
+        document.getElementById('summary-delivery').textContent = known ? (fees ? formatPrice(fees, currency) : 'Free') : problem ? 'Not available' : foodDelivery || (mealLines().length && delivers() && !quote) ? 'Added before you pay' : 'Checking...';
+        document.getElementById('summary-total').textContent = formatPrice(due, currency);
+        if(known) setPayLabel('Pay ' + formatPrice(due, currency));
       }
       if(promoCode){
         fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/promo/' + encodeURIComponent(promoCode))
           .then(function(response){ return response.ok ? response.json() : Promise.reject(new Error('invalid')); })
           .then(function(data){ promo = data && data.promo ? data.promo : null; renderSummary(); })
-          .catch(function(){ promo = null; renderSummary(); });
+          .catch(function(error){
+            promo = null;
+            if(String(error && error.message) === 'invalid'){
+              // An old link must not stop someone paying the normal price.
+              var said = document.getElementById('promo-message'), typed = document.getElementById('promo-input');
+              if(said) said.textContent = 'The code ' + promoCode + ' has ended or is not for this store. You can still order at the normal price.';
+              if(typed) typed.value = '';
+              promoCode = '';
+            }
+            renderSummary();
+          });
       }
       if(appPass){
         fetch('/api/web-orders/welcome-quote', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ appToken: appPass, slug: storeSlug }) })
@@ -1950,6 +2023,7 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
           .catch(function(){});
       }
       fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/events', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ event:'start_checkout', source:'direct' }) }).catch(function(){});
+      form?.elements.country.addEventListener('change', askDelivery);
       form?.addEventListener('submit', function(event){
         event.preventDefault();
         var cart = readCart();
@@ -1973,7 +2047,7 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
           city: String(formData.get('city') || '').trim(),
           postcode: String(formData.get('postcode') || '').trim(),
           country: String(formData.get('country') || '').trim(),
-          promoCode: promoCode || undefined,
+          promoCode: promoCode && promoHelps ? promoCode : undefined,
           sellerEmailOptIn: formData.get('sellerEmailOptIn') === 'yes',
           items: cart
         };
@@ -2069,14 +2143,14 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
         var input = document.getElementById('promo-input');
         var msg = document.getElementById('promo-message');
         var code = String(input ? input.value : '').trim().toUpperCase();
-        if(!code){ if(msg) msg.textContent = 'Enter a promo code.'; return; }
+        if(!code){ if(msg) msg.textContent = promoCode ? 'Code removed.' : 'Enter a promo code.'; promo = null; promoCode = ''; renderSummary(); askNewBuyer(); return; }
         fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/promo/' + encodeURIComponent(code))
           .then(function(response){
             if(!response.ok) throw new Error('Invalid or expired code');
             return response.json();
           })
           .then(function(data){
-            if(data && data.promo){ promo = data.promo; promoCode = code; if(msg) msg.textContent = '✅ Coupon applied!'; renderSummary(); askNewBuyer(); }
+            if(data && data.promo){ promo = data.promo; promoCode = code; promoHelps = true; renderSummary(); askNewBuyer(); }
             else { promo = null; promoCode = ''; if(msg) msg.textContent = '❌ Invalid code'; renderSummary(); askNewBuyer(); }
           })
           .catch(function(){
@@ -2092,7 +2166,7 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
         form.elements.postcode.addEventListener('change', askQuote);
         askQuote();
       }
-      renderSummary();
+      askDelivery();
       setUpOffer();
     })();
   </script>
@@ -2454,7 +2528,7 @@ export async function getPublicStoreCheckoutPage(request: Request, response: Res
       publicStoresService.getMenu(slug, { cookie: request.headers.cookie }),
     ]);
     const promoParam = typeof request.query.promo === "string" ? request.query.promo : undefined;
-    const page = renderCheckoutPage(store, productsResult.items, request.query.cancelled === "true", promoParam, await loadWebStoreFeatures(store), menu, menu ? await giftCardBox(menu.currency) : "");
+    const page = renderCheckoutPage(store, productsResult.items, request.query.cancelled === "true", promoParam, await loadWebStoreFeatures(store), menu, menu ? await giftCardBox(menu.currency) : "", await publicStoresService.deliveryCountryNames(store.vendorId));
     const storeCurrency = productsResult.items[0]?.currency ?? menu?.currency ?? "GBP";
     response.status(200).send(page.replace("</body>", renderRatesInit(rates, storeCurrency) + "</body>"));
   } catch (error) {

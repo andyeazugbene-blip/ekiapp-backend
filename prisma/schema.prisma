@@ -2541,6 +2541,8 @@ enum AutomationType {
   // Notification Orchestration Spec v2, R04. New rules are seeded DRAFT
   // until the authoritative copy/policy has been verified.
   DRAFT_PRODUCT_REMINDER
+  // Handbook M14: off until the seller turns it on.
+  NEW_FOLLOWER_WELCOME
 }
 
 enum AutomationRunStatus {

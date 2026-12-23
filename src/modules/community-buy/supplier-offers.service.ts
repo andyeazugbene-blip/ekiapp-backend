@@ -270,8 +270,8 @@ export const supplierOffersService = {
   },
 
   async requestFoodstuff(userId: string, foodstuff: string, area?: string) {
-    if (!foodstuff?.trim()) throw new AppError("Tell us what you'd like to buy together", 400, undefined, "DEMAND_INVALID");
-    return prisma.demandRequest.create({ data: { userId, foodstuff: foodstuff.trim(), area: area?.trim() || null, market: V1_MARKET } });
+    if (typeof foodstuff !== "string" || !foodstuff.trim()) throw new AppError("Tell us what you'd like to buy together", 400, undefined, "DEMAND_INVALID");
+    return prisma.demandRequest.create({ data: { userId, foodstuff: foodstuff.trim(), area: (typeof area === "string" && area.trim()) || null, market: V1_MARKET } });
   },
 
   /** O2: a draft linked to the offer. O3's limits are enforced here, not only on screen. */

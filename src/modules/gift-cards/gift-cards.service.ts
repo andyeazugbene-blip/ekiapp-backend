@@ -1,3 +1,4 @@
+import { lostRace } from "../../lib/lost-race";
 import { Prisma } from "@prisma/client";
 import type { GiftCard, GiftCardStatus } from "@prisma/client";
 
@@ -80,7 +81,7 @@ function toPurchasedView(item: any): PurchasedGiftCardView {
 }
 
 function isSerializationFailure(error: unknown): boolean {
-  return error instanceof Prisma.PrismaClientKnownRequestError && (error.code === "P2034" || error.code === "P2002");
+  return lostRace(error) || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002");
 }
 
 export const giftCardsService = {

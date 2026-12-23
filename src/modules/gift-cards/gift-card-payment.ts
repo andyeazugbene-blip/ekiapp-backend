@@ -3,7 +3,7 @@
  * is held on the card while the buyer pays, spent once the payment is
  * confirmed, and put back when the order ends unpaid or is refunded.
  */
-import { retryLostRace } from "../../lib/lost-race";
+import { settleOnce } from "../../lib/lost-race";
 import { Prisma, RefundStatus, type GiftCardPayment, type PurchasedGiftCard } from "@prisma/client";
 
 import { sendEmail } from "../../lib/email";
@@ -12,6 +12,7 @@ import { logger } from "../../lib/logger";
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
 import { launchSettingsService } from "../admin/launch-settings.service";
+import { completeWalletRefund } from "../orders/order-paid";
 import { reverseRefundedOrder } from "../orders/refund-reversal";
 import { maskGiftCardCode, normaliseGiftCardCode } from "./gift-card-code";
 
@@ -181,7 +182,7 @@ export function splitRefund(input: { amount: number; orderTotal: number; giftPai
  * the seller's earnings and the stock are put right here too.
  */
 export async function completeGiftCardRefund(refundId: string): Promise<void> {
-  const done = await retryLostRace(() => prisma.$transaction(async (tx) => {
+  const done = await settleOnce(() => prisma.$transaction(async (tx) => {
     const claimed = await tx.refund.updateMany({ where: { id: refundId, provider: "gift_card", status: RefundStatus.REQUESTED }, data: { status: RefundStatus.COMPLETED } });
     if (claimed.count !== 1) return null;
     const refund = await tx.refund.findUniqueOrThrow({ where: { id: refundId } });
@@ -204,16 +205,16 @@ export async function completeGiftCardRefund(refundId: string): Promise<void> {
   }).catch((error: unknown) => logger.error("Gift card refund email failed", { refundId, errorMessage: String(error) }));
 }
 
-/** Finishes gift card refunds that were written down but cut off before the money moved. */
+/** Finishes gift card and wallet refunds that were written down but cut off before the money moved. */
 export async function finishGiftCardRefunds(now = new Date()): Promise<{ finished: number }> {
-  const waiting = await prisma.refund.findMany({ where: { provider: "gift_card", status: RefundStatus.REQUESTED, createdAt: { lt: new Date(now.getTime() - 10 * 60_000) } }, select: { id: true, idempotencyKey: true }, take: 50 });
+  const waiting = await prisma.refund.findMany({ where: { provider: { in: ["gift_card", "wallet"] }, status: RefundStatus.REQUESTED, createdAt: { lt: new Date(now.getTime() - 10 * 60_000) } }, select: { id: true, provider: true, idempotencyKey: true }, take: 50 });
   let finished = 0;
   for (const row of waiting) {
     // The bank card's part comes first. Until that is accepted, this one waits.
-    const bankCard = await prisma.refund.findUnique({ where: { idempotencyKey: row.idempotencyKey.replace(/:gift-card$/, "") }, select: { status: true } });
+    const bankCard = await prisma.refund.findUnique({ where: { idempotencyKey: row.idempotencyKey.replace(/:(gift-card|wallet)$/, "") }, select: { status: true } });
     if (bankCard?.status === RefundStatus.REQUESTED) continue;
     try {
-      await completeGiftCardRefund(row.id);
+      await (row.provider === "wallet" ? completeWalletRefund(row.id) : completeGiftCardRefund(row.id));
       finished += 1;
     } catch (error) {
       logger.error("A gift card refund is still waiting", { refundId: row.id, errorMessage: error instanceof Error ? error.message : String(error) });

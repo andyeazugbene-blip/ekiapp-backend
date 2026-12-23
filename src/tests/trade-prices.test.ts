@@ -7,7 +7,7 @@ vi.mock("../modules/admin/launch-settings.service", () => ({ launchSettingsServi
 
 import { supplierGroups } from "../modules/home-cook/shopping-lists.service";
 import type { Listing } from "../modules/home-cook/recipes.service";
-import { ekiDiscountOn } from "../modules/supply/suppliers.service";
+import { ekiDiscountOn } from "../modules/orders/order-paid";
 import { assertShownTradePrices, basketFor, priceBasket, tradePricesFor, unitPrice } from "../modules/supply/trade-prices";
 
 const trade = (priceMinor: number, minQuantity = 1) => ({ supplierId: "s", priceMinor, minQuantity });

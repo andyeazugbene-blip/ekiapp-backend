@@ -46,10 +46,10 @@ describe("stripeIdentityService.createVerificationSession", () => {
     await expect(stripeIdentityService.createVerificationSession("user-1")).rejects.toMatchObject({ statusCode: 403 });
   });
 
-  it("500s when Stripe returns a session with no url — never returns a dead link", async () => {
+  it("says the check could not start when Stripe returns a session with no url — never returns a dead link", async () => {
     m.vendor.findUnique.mockResolvedValue({ id: "vendor-1", verificationStatus: "UNVERIFIED", storeName: "Store", user: { email: "a@b.com" } });
     s.identity.verificationSessions.create.mockResolvedValue({ id: "vs_1", url: null });
-    await expect(stripeIdentityService.createVerificationSession("user-1")).rejects.toMatchObject({ statusCode: 500 });
+    await expect(stripeIdentityService.createVerificationSession("user-1")).rejects.toMatchObject({ statusCode: 424 });
     expect(m.vendor.update).not.toHaveBeenCalled();
   });
 

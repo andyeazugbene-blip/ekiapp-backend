@@ -21,11 +21,14 @@ import { askForReposts } from "../home-cook/card-reposts";
 import { decideCookingDays } from "../home-cook/cooking-day-minimum";
 import { demandService } from "../home-cook/demand.service";
 import { experiencesService } from "../home-cook/experiences.service";
+import { remindKitchens } from "../home-cook/kitchen-reminders";
 import { mealPlansService } from "../home-cook/meal-plans.service";
 import { withJobLock } from "./job-lock";
 
 const NAME = "home-cook-tick";
 const EVERY = 5 * 60_000;
+const REMINDERS = "kitchen-reminders";
+const HOURLY = 60 * 60_000;
 const ASK_EVERY = 60_000;
 
 /** The same names as the daily run, so the two never do the same job at once. */
@@ -39,6 +42,7 @@ const TASKS: [string, () => Promise<Record<string, unknown>>][] = [
   ["Home Cook: regular meal boxes", () => mealPlansService.sweep()],
   ["Gift cards: refunds that were cut off", () => finishGiftCardRefunds()],
   ["Waitlists: tell waiting buyers once a meal is back", () => demandService.sweep()],
+  ["Home Cook: setup and ingredient reminders", async () => ((await claimTick(new Date(), REMINDERS, HOURLY)) ? remindKitchens() : { waiting: true })],
 ];
 
 export async function runHomeCookTick(): Promise<Record<string, unknown>> {
@@ -54,11 +58,11 @@ export async function runHomeCookTick(): Promise<Record<string, unknown>> {
   return results;
 }
 
-/** True for one caller every five minutes, however many servers ask. */
-export async function claimTick(now = new Date()): Promise<boolean> {
-  const moved = await prisma.jobTick.updateMany({ where: { name: NAME, ranAt: { lt: new Date(now.getTime() - EVERY) } }, data: { ranAt: now } });
+/** True for one caller in each period, five minutes unless said otherwise, however many servers ask. */
+export async function claimTick(now = new Date(), name = NAME, every = EVERY): Promise<boolean> {
+  const moved = await prisma.jobTick.updateMany({ where: { name, ranAt: { lt: new Date(now.getTime() - every) } }, data: { ranAt: now } });
   if (moved.count > 0) return true;
-  const added = await prisma.jobTick.createMany({ data: [{ name: NAME, ranAt: now }], skipDuplicates: true });
+  const added = await prisma.jobTick.createMany({ data: [{ name, ranAt: now }], skipDuplicates: true });
   return added.count > 0;
 }
 

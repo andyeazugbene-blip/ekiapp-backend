@@ -536,8 +536,8 @@ function participantContributionStatus(statuses: string[]): "Confirmed" | "Proce
 
 export const communityCampaignsService = {
   async create(userId: string, input: CreateCampaignInput) {
-    if (!input.title?.trim()) throw new AppError("Title is required", 400);
-    if (!input.country) throw new AppError("Country is required", 400);
+    if (typeof input.title !== "string" || !input.title.trim()) throw new AppError("Title is required", 400);
+    if (typeof input.country !== "string" || !input.country) throw new AppError("Country is required", 400);
 
     // Community Buy Workstream 2: organising is available to every
     // authenticated user (WS1 canOrganise:true) — an OrganiserProfile is
@@ -1464,8 +1464,8 @@ export const communityCampaignsService = {
    * mis-click or compromised session cannot spam participants.
    */
   async messageAudience(adminId: string, campaignId: string, input: { audience: "participants" | "organiser" | "supplier" | "all"; title: string; message: string }) {
-    const title = input.title?.trim();
-    const message = input.message?.trim();
+    const title = typeof input.title === "string" ? input.title.trim() : "";
+    const message = typeof input.message === "string" ? input.message.trim() : "";
     if (!title || title.length > 140) throw new AppError("Title is required and must be 140 characters or fewer", 400);
     if (!message || message.length > 2000) throw new AppError("Message is required and must be 2000 characters or fewer", 400);
     if (!["participants", "organiser", "supplier", "all"].includes(input.audience)) throw new AppError("audience must be participants, organiser, supplier or all", 400);
@@ -2846,8 +2846,8 @@ export const communityCampaignsService = {
    * as the merged updates list above.
    */
   async postCampaignUpdate(userId: string, campaignId: string, input: { title: string; message: string }) {
-    const title = input.title?.trim();
-    const message = input.message?.trim();
+    const title = typeof input.title === "string" ? input.title.trim() : "";
+    const message = typeof input.message === "string" ? input.message.trim() : "";
     if (!title || title.length > 140) throw new AppError("Title is required and must be 140 characters or fewer", 400);
     if (!message || message.length > 2000) throw new AppError("Message is required and must be 2000 characters or fewer", 400);
 

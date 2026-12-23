@@ -1,4 +1,4 @@
-import { retryLostRace } from "../../lib/lost-race";
+import { settleOnce } from "../../lib/lost-race";
 import { PaymentStatus, WalletTransactionType } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../errors/app-error";
@@ -16,7 +16,7 @@ import { AppError } from "../errors/app-error";
  * The order status is NOT changed here — callers update status separately.
  */
 export async function releaseVendorEarnings(orderId: string): Promise<{ released: boolean; amount: number }> {
-  return retryLostRace(() => prisma.$transaction(async (tx) => {
+  return settleOnce(() => prisma.$transaction(async (tx) => {
     const order = await tx.order.findUnique({
       where: { id: orderId },
       include: {

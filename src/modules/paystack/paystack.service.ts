@@ -3,6 +3,7 @@ import crypto from "crypto";
 
 import { Prisma } from "@prisma/client";
 
+import { deliveryCharge } from "../delivery/delivery-charge";
 import { prisma } from "../../lib/prisma";
 import { assertNoBreak } from "../vendors/store-break";
 import { paystack } from "../../lib/paystack";
@@ -116,11 +117,16 @@ export const paystackService = {
       };
     });
 
-    // Delivery fee (use zone if available, otherwise flat)
-    const zone = await prisma.deliveryZone.findFirst({
-      where: { country: { equals: input.deliveryCountry, mode: "insensitive" }, isActive: true },
+    // The same delivery price as every other checkout: this seller's own zone first.
+    const delivery = await deliveryCharge({
+      vendorId,
+      country: input.deliveryCountry,
+      weightGrams: cart.items.reduce((sum, item) => sum + (item.product.weightGrams ?? 0) * item.quantity, 0),
+      currency,
     });
-    const deliveryFee = zone?.baseFeeAmount ?? 0;
+    if (!delivery.ok) throw new AppError(`This store doesn't deliver to ${input.deliveryCountry}.`, 400, undefined, "DELIVERY_NOT_AVAILABLE");
+    const zone = delivery.zone;
+    const deliveryFee = delivery.feeMinor;
     const commission = await resolveVendorCommission(vendorId, subtotal);
     if (!commission.canReceiveOrders) {
       throw new AppError("This vendor's plan does not allow receiving orders", 403);

@@ -295,6 +295,10 @@ export async function postEarlyPass(request: Request, response: Response): Promi
   response.status(200).json({ early: true });
 }
 
+export async function quotePublicDelivery(request: Request, response: Response): Promise<void> {
+  response.status(200).json(await publicStoresService.quoteDelivery(parseSlug(request), { country: request.body?.country, items: request.body?.items }));
+}
+
 export async function quotePublicMeals(request: Request, response: Response): Promise<void> {
   const postcode = typeof request.body?.postcode === "string" ? request.body.postcode.trim().slice(0, 20) : "";
   response.status(200).json(await publicStoresService.quoteMeals(parseSlug(request), parseMealLines(request.body?.meals), postcode || null, { userId: request.user?.id, cookie: request.headers.cookie }));

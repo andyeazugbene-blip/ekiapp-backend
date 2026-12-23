@@ -113,7 +113,7 @@ export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuM
       ${meal.ingredients ? `<details><summary>Ingredients</summary><p>${esc(meal.ingredients)}</p></details>` : ""}
       ${meal.storage ? `<p class="hint">${STORAGE_WORDS[meal.storage]}.${meal.useBy ? ` Use by ${esc(new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${meal.useBy}T00:00:00Z`)))}.` : ""}</p>` : ""}
       ${closed ? `<p class="menu-note is-closed">${menu.paused ? "This kitchen isn't taking new orders right now." : meal.soldOut ? "This meal is sold out." : lock?.open ? "This meal isn't available for this day." : "This group order has closed."}</p>
-      ${menu.paused || store.isTest || !meal.soldOut ? "" : renderAlertWidget({ slug: store.storeSlug, kind: "WAITLIST", id: meal.id, heading: "Tell me when it's back", wording: waitlistWording(store.storeName, meal.title), button: "Email me once", done: "You're on the list." })}
+      ${menu.paused || store.isTest || !meal.soldOut ? "" : renderAlertWidget({ slug: store.storeSlug, kind: "WAITLIST", id: meal.id, heading: "Missed out this time?", wording: waitlistWording(store.storeName, meal.title), button: "Email me once", done: "You're on the list." })}
       ${appPrompts && !store.isTest ? `<p class="hint">App followers hear first when ${esc(store.storeName)} opens the next cooking day. <a href="/get-app">Follow in the app</a></p>` : ""}
       <p><a class="meal-back" href="${storeHref}#meals">See the rest of the menu →</a></p>` : `<form id="meal-form" novalidate>
         ${sizes}${groups}
@@ -177,7 +177,7 @@ function mealPageScript(store: PublicStore, data: ReturnType<typeof orderData>):
           on.forEach(function(option){ option.allergens.forEach(function(name){ if(allergens.indexOf(name) === -1) allergens.push(name); }); });
           byId('meal-contains').firstElementChild.textContent = allergens.length ? 'Contains ' + allergens.join(', ') : 'No listed allergens';
           byId('meal-count').textContent = quantity;
-          byId('meal-add').textContent = 'Add to order · ' + meals.money(unit() * quantity);
+          byId('meal-add').textContent = (chosen && chosen.minimum ? 'Reserve my portion · ' : 'Add to order · ') + meals.money(unit() * quantity);
           say('');
         }
         function say(text){ byId('meal-say').textContent = text; byId('meal-say').classList.toggle('is-error', Boolean(text)); }
@@ -236,7 +236,7 @@ function mealPageScript(store: PublicStore, data: ReturnType<typeof orderData>):
 
         form.addEventListener('change', function(event){
           var input = event.target;
-          if(input.name === 'date'){ chosen = meal.dates[Number(input.value)]; drawRest(); }
+          if(input.name === 'date'){ chosen = meal.dates[Number(input.value)]; drawRest(); refresh(); }
           if(input.name === 'time') from = input.value;
           if(input.name === 'way'){ way = input.value; drawTimes(); }
           // "One, if you want" works like a choice you can also take back.

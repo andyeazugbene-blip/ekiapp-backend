@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import type Stripe from "stripe";
 import type { Request } from "express";
 
+import { deliveryCharge } from "../delivery/delivery-charge";
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
 import { logger } from "../../lib/logger";
@@ -576,7 +577,7 @@ export const renewalsService = {
       where: { id: renewalId },
       include: {
         items: { include: { product: { select: { weightGrams: true } } } },
-        subscription: { include: { paymentMethod: true, offer: { select: { fulfilmentMethod: true } }, deliveryAddress: { select: { country: true } } } },
+        subscription: { include: { paymentMethod: true, offer: { select: { fulfilmentMethod: true, vendorId: true } }, deliveryAddress: { select: { country: true } } } },
       },
     });
     if (renewal.status !== "READY_FOR_PAYMENT" && renewal.status !== "PAYMENT_FAILED") {
@@ -610,11 +611,17 @@ export const renewalsService = {
     let deliveryFeeAmount = 0;
     let deliveryZoneId: string | null = null;
     if (renewal.subscription.offer.fulfilmentMethod === "DELIVERY") {
-      const zone = await prisma.deliveryZone.findFirst({
-        where: { country: { equals: renewal.subscription.deliveryAddress.country, mode: "insensitive" }, isActive: true },
+      // The same price rule as a one-off order: this seller's own zone first, in the seller's currency.
+      const delivery = await deliveryCharge({
+        vendorId: renewal.subscription.offer.vendorId,
+        country: renewal.subscription.deliveryAddress.country,
+        weightGrams: renewal.items.reduce((sum, i) => sum + (i.product.weightGrams ?? 0) * i.quantity, 0),
+        currency: renewal.currency,
       });
-      if (!zone) {
-        const reason = `No active delivery coverage configured for ${renewal.subscription.deliveryAddress.country}`;
+      if (!delivery.ok) {
+        const reason = delivery.reason === "OVER_MAX_WEIGHT"
+          ? `This delivery is too heavy for ${renewal.subscription.deliveryAddress.country}`
+          : `No active delivery coverage configured for ${renewal.subscription.deliveryAddress.country}`;
         await prisma.renewal.update({ where: { id: renewalId }, data: { status: "PAYMENT_FAILED", failureReason: reason } });
         await recordAudit({
           actorId: SYSTEM_CRON_ACTOR,
@@ -630,9 +637,8 @@ export const renewalsService = {
         // it doesn't count against MAX_PAYMENT_ATTEMPTS.
         return prisma.renewal.findUnique({ where: { id: renewalId } });
       }
-      deliveryZoneId = zone.id;
-      const totalWeightGrams = renewal.items.reduce((sum, i) => sum + (i.product.weightGrams ?? 0) * i.quantity, 0);
-      deliveryFeeAmount = zone.baseFeeAmount + Math.ceil(totalWeightGrams / 1000) * zone.feePerKgAmount;
+      deliveryZoneId = delivery.zone.id;
+      deliveryFeeAmount = delivery.feeMinor;
     }
     const totalToCharge = subtotal + deliveryFeeAmount;
 

@@ -49,6 +49,7 @@ beforeEach(() => {
   settings.on = true;
   vi.spyOn(publicStoresService, "getStoreBySlug").mockResolvedValue(store);
   vi.spyOn(publicStoresService, "listStoreProducts").mockResolvedValue({ items: [product], nextCursor: null } as never);
+  vi.spyOn(publicStoresService, "deliveryCountryNames").mockResolvedValue(["France", "United Kingdom"]);
   vi.spyOn(publicStoresService, "getStoreProductById").mockResolvedValue(product);
   vi.spyOn(publicStoresService, "getMenu").mockResolvedValue(null);
   vi.spyOn(publicStoresService, "getStalls").mockResolvedValue([]);

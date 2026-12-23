@@ -18,6 +18,8 @@ const COUNTRY_CURRENCY_MAP: Record<string, SupportedCurrency> = {
   england: "GBP",
   scotland: "GBP",
   wales: "GBP",
+  "northern ireland": "GBP",
+  "great britain": "GBP",
   // EU / Italy
   italy: "EUR",
   it: "EUR",
@@ -34,6 +36,7 @@ const COUNTRY_CURRENCY_MAP: Record<string, SupportedCurrency> = {
   us: "USD",
   usa: "USD",
   "united states": "USD",
+  "united states of america": "USD",
   // Canada
   canada: "CAD",
   ca: "CAD",
@@ -101,7 +104,7 @@ export function isSupportedCurrency(currency: string): currency is SupportedCurr
  * required.
  */
 const MARKET_CODE_COUNTRY_NAMES: Record<string, string[]> = {
-  gb: ["United Kingdom", "UK", "England", "Scotland", "Wales"],
+  gb: ["United Kingdom", "UK", "England", "Scotland", "Wales", "Northern Ireland", "Great Britain"],
   us: ["United States", "USA", "United States of America"],
   ca: ["Canada"],
   fr: ["France"],

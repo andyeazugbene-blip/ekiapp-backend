@@ -18,12 +18,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../lib/prisma", () => ({
   prisma: {
-    payoutRequest: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), updateMany: vi.fn(), update: vi.fn(), create: vi.fn() },
+    payoutRequest: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), updateMany: vi.fn(), update: vi.fn(), create: vi.fn(), aggregate: vi.fn().mockResolvedValue({ _sum: { amount: null } }) },
     payoutMethod: { findUnique: vi.fn() },
     vendor: { findUnique: vi.fn() },
     wallet: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
     walletTransaction: { create: vi.fn() },
     $transaction: vi.fn(),
+    $queryRaw: vi.fn().mockResolvedValue([]),
   },
 }));
 
@@ -386,6 +387,16 @@ describe("payoutsService — NAV-04: every payout lifecycle notification carries
     );
   });
 
+  it("createRequest() counts what was already asked for, so the same money can't be asked for twice", async () => {
+    m.vendor.findUnique.mockResolvedValue({ id: "vendor-1", verificationStatus: "VERIFIED" } as never);
+    m.payoutMethod.findUnique.mockResolvedValue({ id: "method-1", vendorId: "vendor-1" } as never);
+    m.wallet.findUnique.mockResolvedValue({ id: "wallet-1", vendorId: "vendor-1", availableBalance: 15000, currency: "GBP" } as never);
+    m.payoutRequest.aggregate.mockResolvedValueOnce({ _sum: { amount: 10000 } } as never);
+
+    await expect(payoutsService.createRequest("user-1", { amount: 10000, payoutMethodId: "method-1" } as never)).rejects.toMatchObject({ statusCode: 409, code: "PAYOUT_ALREADY_ASKED", details: { askedInCents: 10000, leftInCents: 5000 } });
+    expect(m.payoutRequest.create).not.toHaveBeenCalled();
+  });
+
   it("adminApprove() sends PAYOUT_APPROVED with data.type = 'payout_approved'", async () => {
     m.payoutRequest.updateMany.mockResolvedValue({ count: 1 } as never);
     m.payoutRequest.findUniqueOrThrow.mockResolvedValue(approvedPayout({ status: "APPROVED" }) as never);
@@ -459,6 +470,18 @@ describe("payoutsService.adminReject — ON_HOLD recovery (21 Oct 2026 fix)", ()
 
     expect(m.wallet.update).not.toHaveBeenCalled();
     expect(m.walletTransaction.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects an APPROVED payout whose balance is gone, moving no money", async () => {
+    const approved = approvedPayout({ status: "APPROVED" });
+    m.payoutRequest.findUnique.mockResolvedValueOnce(approved as never);
+    m.payoutRequest.updateMany.mockResolvedValue({ count: 1 } as never);
+    m.payoutRequest.findUniqueOrThrow.mockResolvedValueOnce({ ...approved, status: "REJECTED" } as never);
+
+    await payoutsService.adminReject("admin-1", "payout-1", { reason: "Refunded since" });
+
+    expect(m.payoutRequest.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ status: "APPROVED" }) }));
+    expect(m.wallet.update).not.toHaveBeenCalled();
   });
 
   it("refuses to reject a PROCESSING payout — retry adminMarkPaid instead, never double-handle an in-flight transfer", async () => {

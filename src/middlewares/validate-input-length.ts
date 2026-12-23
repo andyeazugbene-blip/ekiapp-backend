@@ -5,6 +5,13 @@ import { AppError } from "../shared/errors/app-error";
 const MAX_STRING_LENGTH = 5000;
 const MAX_ARRAY_LENGTH = 100;
 const MAX_DEPTH = 10;
+/** A null character, or half of an emoji: the database refuses both. */
+const UNSAVABLE = /\u0000|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+
+function checkText(text: string): void {
+  if (text.length > MAX_STRING_LENGTH) throw new AppError(`String value exceeds maximum length of ${MAX_STRING_LENGTH}`, 400);
+  if (UNSAVABLE.test(text)) throw new AppError("Some of that text has characters we can't save. Please remove them and try again.", 400);
+}
 
 /**
  * Middleware that validates request body doesn't contain excessively long
@@ -16,6 +23,11 @@ export function validateInputLength(
   _response: Response,
   next: NextFunction,
 ): void {
+  if (/%(25)*00/.test(request.originalUrl ?? "") || Object.values(request.query ?? {}).some((value) => typeof value === "string" && UNSAVABLE.test(value))) {
+    next(new AppError("That address has characters we can't read.", 400));
+    return;
+  }
+
   // Skip raw Buffer bodies (e.g. Stripe webhook raw payload)
   if (!request.body || typeof request.body !== "object" || Buffer.isBuffer(request.body)) {
     next();
@@ -42,8 +54,8 @@ function validateObject(obj: unknown, depth: number): void {
     for (const item of obj) {
       if (typeof item === "object" && item !== null) {
         validateObject(item, depth + 1);
-      } else if (typeof item === "string" && item.length > MAX_STRING_LENGTH) {
-        throw new AppError(`String value exceeds maximum length of ${MAX_STRING_LENGTH}`, 400);
+      } else if (typeof item === "string") {
+        checkText(item);
       }
     }
     return;
@@ -55,9 +67,7 @@ function validateObject(obj: unknown, depth: number): void {
       throw new AppError("Request body has too many fields", 400);
     }
     for (const [, value] of entries) {
-      if (typeof value === "string" && value.length > MAX_STRING_LENGTH) {
-        throw new AppError(`String value exceeds maximum length of ${MAX_STRING_LENGTH}`, 400);
-      }
+      if (typeof value === "string") checkText(value);
       if (typeof value === "object" && value !== null) {
         validateObject(value, depth + 1);
       }

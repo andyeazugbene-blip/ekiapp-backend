@@ -2,8 +2,22 @@ import type { NextFunction, Request, Response } from "express";
 import { Prisma } from "@prisma/client";
 
 import { logger, serializeError } from "../lib/logger";
+import { lostRace } from "../lib/lost-race";
 import { captureException } from "../lib/sentry";
 import { AppError } from "../shared/errors/app-error";
+
+/** Prisma: too long, wrong type, or out of range for its column. */
+const DOES_NOT_FIT = new Set(["P2000", "P2005", "P2006", "P2007", "P2009", "P2019", "P2020", "P2033"]);
+
+/** What was sent could not be read at all: broken JSON, too big, or an address with a stray "%". The sender's mistake, not a crash. */
+function unreadableRequest(error: unknown): { status: number; message: string } | null {
+  if (!(error instanceof Error)) return null;
+  const status = Number((error as { status?: unknown }).status ?? (error as { statusCode?: unknown }).statusCode);
+  const fromReader = typeof (error as { type?: unknown }).type === "string" || error instanceof URIError;
+  if (!fromReader || !(status >= 400 && status < 500)) return null;
+  if (status === 413) return { status, message: "That is too big to send. Try a smaller file or less text." };
+  return { status, message: "We couldn't read that request. Please try again." };
+}
 
 export function errorHandler(
   error: unknown,
@@ -49,6 +63,28 @@ export function errorHandler(
       message: missing ? "We couldn't find that. It may have been removed." : "That was already saved. Refresh and check before trying again.",
       details: null,
     });
+    return;
+  }
+
+  if (lostRace(error)) {
+    logger.error("Two requests wanted the same rows", { ...requestContext, ...serializeError(error) });
+    response.status(409).json({ message: "Lots of people are using Eki right now. Refresh to see if this went through, then try again.", code: "TRY_AGAIN", details: null });
+    return;
+  }
+
+  const refused = unreadableRequest(error);
+  if (refused) {
+    logger.warn("Request could not be read", { ...requestContext, statusCode: refused.status, ...serializeError(error) });
+    response.status(refused.status).json({ message: refused.message, details: null });
+    return;
+  }
+
+  const wrongKind = error instanceof Prisma.PrismaClientValidationError;
+  if (wrongKind || (error instanceof Prisma.PrismaClientKnownRequestError && DOES_NOT_FIT.has(error.code))) {
+    // A word where a number belongs, or a number too big to keep. The first kind can also be our own mistake, so it still raises an alarm.
+    logger.error("Value did not fit the database", { ...requestContext, ...serializeError(error) });
+    if (wrongKind) captureException(error, requestContext);
+    response.status(400).json({ message: "Some of those details aren't in the right format. Please check them and try again.", details: null });
     return;
   }
 

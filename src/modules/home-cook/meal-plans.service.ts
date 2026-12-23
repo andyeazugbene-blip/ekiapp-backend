@@ -1,4 +1,5 @@
 /** A buyer's regular meal box: starting it, changing it, and charging one box at a time. */
+import { lostRace, waitAfterLostRace } from "../../lib/lost-race";
 import type { MealBox, MealBoxMenu, MealPlan, MealPlanBox, OrderFulfilment, Prisma } from "@prisma/client";
 import { Prisma as PrismaErrors } from "@prisma/client";
 
@@ -456,9 +457,10 @@ export const mealPlansService = {
       try {
         plan = await make();
       } catch (error) {
-        const lostRace = error instanceof PrismaErrors.PrismaClientKnownRequestError && (error.code === "P2002" || error.code === "P2034");
-        if (!lostRace) throw error;
-        if (tries >= 3) throw new AppError("Lots of people are ordering right now. Please try again.", 409, undefined, "TRY_AGAIN");
+        const beaten = lostRace(error) || (error instanceof PrismaErrors.PrismaClientKnownRequestError && error.code === "P2002");
+        if (!beaten) throw error;
+        if (tries >= 6) throw new AppError("Lots of people are ordering right now. Please try again.", 409, undefined, "TRY_AGAIN");
+        await waitAfterLostRace(tries);
       }
     }
     if (plan.status !== "PENDING" || plan.buyerId !== buyer.id) throw new AppError("This meal box has already started. Check your email for its page.", 409, undefined, "ALREADY_STARTED");

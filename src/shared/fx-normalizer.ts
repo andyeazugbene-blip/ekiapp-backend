@@ -33,6 +33,8 @@ const GBP_BASE_RATES: Record<string, number> = {
   NGN: 1950,
   GHS: 16.45,
   KES: 166,
+  CAD: 1.74, // already used for display
+  AUD: 1.97, // European Central Bank reference, 22 December 2026
 };
 
 export interface FxRate {

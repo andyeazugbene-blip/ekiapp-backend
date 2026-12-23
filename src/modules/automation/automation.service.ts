@@ -7,7 +7,7 @@ import { commsPauseService } from "../communications/comms-pause.service";
 import { eventsService, EVENT_NAMES } from "../events/events.service";
 import { AppError } from "../../shared/errors/app-error";
 import { getRuleGate, noteRuleRan, noteRuleSkipped } from "./automation-rule-gate";
-import { MARKETING_AUTOMATION_TYPES, VENDOR_TOGGLEABLE_AUTOMATION_TYPES, EKI_MANAGED_AUTOMATION_TYPES, type ScheduleAutomationInput } from "./automation.types";
+import { MARKETING_AUTOMATION_TYPES, OFF_BY_DEFAULT, VENDOR_TOGGLEABLE_AUTOMATION_TYPES, EKI_MANAGED_AUTOMATION_TYPES, type ScheduleAutomationInput } from "./automation.types";
 import { claimRecipientForNonUrgentSend, TRANSACTIONAL_AUTOMATION_TYPES } from "./automation-coalesce-scope";
 import { localQuietHoursToUtc } from "../../shared/currency";
 import { createHash } from "crypto";
@@ -119,6 +119,12 @@ export const DEFAULT_TEMPLATES: Record<AutomationType, { title: string; body: st
     channels: ["push", "in_app"],
     recipientType: "BUYER",
   },
+  NEW_FOLLOWER_WELCOME: {
+    title: "Thanks for following {{store_name}}",
+    body: "Hi {{name}}, you'll hear when {{store_name}} has something new. Take a look at what's on now.",
+    channels: ["push", "in_app"],
+    recipientType: "BUYER",
+  },
   BUYER_WIN_BACK: {
     title: "We miss you at Eki",
     body: "Hi {{name}}, it's been a while — take a look at what's new from your favourite vendors.",
@@ -221,7 +227,7 @@ export const DEFAULT_TEMPLATES: Record<AutomationType, { title: string; body: st
 // Kept intentionally narrow — only types the doc specifies concrete tunable
 // fields for (CART_RECOVERY: reminder delay, BUYER_WIN_BACK: inactivity
 // window). Every other type stays a plain on/off toggle.
-export const CONFIGURABLE_TYPES = new Set<AutomationType>(["CART_RECOVERY", "BUYER_WIN_BACK", "REORDER_REMINDER"]);
+export const CONFIGURABLE_TYPES = new Set<AutomationType>(["CART_RECOVERY", "BUYER_WIN_BACK", "REORDER_REMINDER", "NEW_FOLLOWER_WELCOME"]);
 export const DEFAULT_CONFIG: Record<string, Record<string, number>> = {
   // secondReminderHours added 2026-10-22 (Eki requirements review, Priority
   // 3): CART_RECOVERY previously had no upper bound — it kept re-sending
@@ -230,6 +236,8 @@ export const DEFAULT_CONFIG: Record<string, Record<string, number>> = {
   // at reminderHours, a second (final) at secondReminderHours, then none.
   CART_RECOVERY: { reminderHours: 2, secondReminderHours: 24 },
   BUYER_WIN_BACK: { inactivityDays: 45 },
+  // Nothing to tune, only the seller's own words.
+  NEW_FOLLOWER_WELCOME: {},
   // reorderWindowDays added 2026-10-22 (Eki requirements review, Priority
   // 1): the data model has no reliable per-product repeat-purchase
   // interval to predict from, so (per the actual requirement — "use a
@@ -326,7 +334,7 @@ async function isEligible(
       select: { enabled: true },
     });
     // No row = default enabled (opt-out model for vendor-level toggles).
-    if (setting && !setting.enabled) return { eligible: false, reason: "vendor_disabled_automation" };
+    if (setting ? !setting.enabled : OFF_BY_DEFAULT.has(input.type)) return { eligible: false, reason: "vendor_disabled_automation" };
   }
 
   const capDays = timing?.frequencyCapDays ?? input.frequencyCapDays;
@@ -805,8 +813,10 @@ export const automationService = {
     });
     const sentByType = new Map((counts ?? []).map((row) => [row.type, row._count._all]));
 
-    // Vendor-controlled automations (8): vendor sees toggle + config
-    const vendorControlled = VENDOR_TOGGLEABLE_AUTOMATION_TYPES.map((type) => {
+    // Older app versions can't open an automation they don't know, so new ones wait for Home Cook.
+    const homeCook = await launchSettingsService.isOn("HOME_COOK");
+    // Vendor-controlled automations: vendor sees toggle + config
+    const vendorControlled = VENDOR_TOGGLEABLE_AUTOMATION_TYPES.filter((type) => homeCook || !OFF_BY_DEFAULT.has(type)).map((type) => {
       const setting = settingByType.get(type);
       const { message, ...numbers } = (setting?.config ?? {}) as Record<string, unknown>;
       return {
@@ -815,7 +825,7 @@ export const automationService = {
         ...(CONFIGURABLE_TYPES.has(type) ? { message: typeof message === "string" ? message : null } : {}),
         type,
         managedByEki: false,
-        enabled: setting?.enabled ?? true,
+        enabled: setting?.enabled ?? !OFF_BY_DEFAULT.has(type),
         description: DEFAULT_TEMPLATES[type].body,
         config: CONFIGURABLE_TYPES.has(type) ? { ...DEFAULT_CONFIG[type], ...numbers } : null,
       };

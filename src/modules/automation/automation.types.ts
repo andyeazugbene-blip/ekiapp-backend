@@ -34,6 +34,7 @@ export interface AutomationEligibilityResult {
 export const MARKETING_AUTOMATION_TYPES: AutomationType[] = [
   "CART_RECOVERY",
   "BUYER_WIN_BACK",
+  "NEW_FOLLOWER_WELCOME",
   "REVIEW_REQUEST",
   "BUYER_REFERRAL",
   "REORDER_REMINDER",
@@ -96,7 +97,11 @@ export const VENDOR_TOGGLEABLE_AUTOMATION_TYPES: AutomationType[] = [
   "BUYER_REFERRAL",
   "REVIEW_REQUEST",
   "LOW_STOCK_ALERT",
+  "NEW_FOLLOWER_WELCOME",
 ];
+
+/** Off until the seller turns it on. Every other reminder is on until they turn it off. */
+export const OFF_BY_DEFAULT: ReadonlySet<AutomationType> = new Set<AutomationType>(["NEW_FOLLOWER_WELCOME"]);
 
 // These run on Eki's behalf — vendor can see activity but cannot toggle.
 export const EKI_MANAGED_AUTOMATION_TYPES: AutomationType[] = [

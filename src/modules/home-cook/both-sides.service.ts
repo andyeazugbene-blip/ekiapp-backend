@@ -14,6 +14,8 @@ import { localDay } from "./home-cook-eligibility";
 import { homeCookSetupService, requireKitchen, sellsFoodstuffs } from "./home-cook-setup.service";
 import { dateToDay, dayToDate } from "./kitchen-calendar";
 import { ordersFor } from "./kitchen-prep.service";
+import { shortStockText } from "./kitchen-reminders";
+import { shortIngredients } from "./shopping-lists.service";
 
 /** Cooked food, chef visits and events are the Home Cook side. Everything else is foodstuffs. */
 const COOKED = { OR: [{ mealMethod: { not: null } }, { bookingId: { not: null } }, { sessionId: { not: null } }] } satisfies Prisma.OrderWhereInput;
@@ -64,7 +66,7 @@ export async function todayList(userId: string, now = new Date()) {
   const date = localDay(now, profile.timeZone);
   const clock = new Intl.DateTimeFormat("en-GB", { timeZone: profile.timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const localTime = (at: Date) => `${localDay(at, profile.timeZone)} ${clock.format(at)}`;
-  const [packs, cooked, visits, events, ahead] = await Promise.all([
+  const [packs, cooked, visits, events, ahead, short] = await Promise.all([
     sellsFoodstuffs(vendor.sellingCategories)
       ? prisma.order.findMany({ where: { vendorId: vendor.id, ...PACKED, status: { in: [...TO_PACK] } }, select: { id: true, orderNumber: true, createdAt: true, buyer: { select: { name: true } }, checkout: { select: { gift: true } }, items: { select: { quantity: true, productTitle: true, kitParts: true } } }, orderBy: { createdAt: "asc" }, take: 200 })
       : [],
@@ -72,6 +74,7 @@ export async function todayList(userId: string, now = new Date()) {
     prisma.serviceBooking.findMany({ where: { vendorId: vendor.id, kind: "PRIVATE_CHEF", status: "BOOKED", date: dayToDate(date) }, select: { id: true, occasion: true, fromTime: true, guests: true, area: true, buyer: { select: { name: true } } } }),
     prisma.experienceSession.findMany({ where: { vendorId: vendor.id, status: "OPEN", date: dayToDate(date) }, select: { id: true, fromTime: true, toTime: true, experience: { select: { product: { select: { title: true } } } }, _count: { select: { tickets: { where: { order: { status: { in: BUYER_COUNTED_ORDER_STATUSES } } } } } } } }),
     aheadOf(vendor.id, date),
+    shortIngredients(vendor, profile.timeZone, now),
   ]);
   const first = (name: string) => name.split(" ")[0] || "Buyer";
   const items: TodayItem[] = [
@@ -89,7 +92,7 @@ export async function todayList(userId: string, now = new Date()) {
   ];
   items.sort((a, b) => a.at.localeCompare(b.at) || a.key.localeCompare(b.key));
   const portions = cooked.sure.filter((order) => order.status !== "DONE" && order.status !== "READY").reduce((sum, order) => sum + order.lines.reduce((count, line) => count + line.portions, 0), 0);
-  return { date, toPack: packs.length, toCook: items.length - packs.length, portions, items, ...ahead };
+  return { date, toPack: packs.length, toCook: items.length - packs.length, portions, items, ...ahead, shortStock: short ? shortStockText(short) : null };
 }
 
 const PERIODS = { "30d": 30, "90d": 90, all: null } as const;

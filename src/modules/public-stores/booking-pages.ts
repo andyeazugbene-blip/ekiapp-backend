@@ -183,14 +183,14 @@ export function renderServicesSection(storeSlug: string, storeName: string, serv
       <p>${esc(chef.headline)}</p>
       <p>Cooks in: ${esc(chef.serviceArea)}${chef.languages.length ? ` · Speaks ${esc(chef.languages.join(", "))}` : ""}</p>
       ${chef.bio ? `<details><summary style="font-size:14px;cursor:pointer">About the chef</summary><p style="white-space:pre-wrap;margin-top:6px">${esc(chef.bio)}</p></details>` : ""}
-      <button class="bk-btn ghost" type="button" data-book="PRIVATE_CHEF" data-title="Private chef">Ask for something else</button>
+      <button class="bk-btn ghost" type="button" data-book="PRIVATE_CHEF" data-title="Request a quote from ${esc(storeName)}">Ask for something else</button>
     </li>`);
   }
   if (services.party) {
     cards.push(`<li class="svc-card">
       <h3>Party food</h3>
       <p>Feeding a crowd? Tell ${esc(storeName)} about your birthday, wedding or office lunch and get a quote.</p>
-      <button class="bk-btn" type="button" data-book="PARTY_ORDER" data-title="Party food">Ask for a quote</button>
+      <button class="bk-btn" type="button" data-book="PARTY_ORDER" data-title="Order for your event">Request a quote</button>
     </li>`);
   }
   for (const entry of services.experiences) {
@@ -363,7 +363,7 @@ function renderBooking(view: BuyerBooking, token: string, buyer: { firstName: st
       ${view.status === "BOOKED" && !view.started ? `<a class="bk-btn ghost" style="margin-top:12px" href="/api/public/bookings/${esc(token)}/calendar.ics">Add to calendar</a>` : ""}
     </div>`);
   if (view.revision) parts.push(`${quoteBox(view.revision, "The seller suggests a change")}<div class="bk-box"><p class="bk-muted" style="margin:0 0 12px">Nothing changes unless you accept.${view.revision.totalInCents > view.totalInCents ? " Your balance goes up to match." : ""}</p><button class="bk-btn" type="button" data-act="accept-change">Accept the change</button></div>`);
-  if (view.quote && !view.revision) parts.push(quoteBox(view.quote, view.status === "QUOTED" ? "Your quote" : "What you agreed"));
+  if (view.quote && !view.revision) parts.push(quoteBox(view.quote, view.status === "QUOTED" ? `${view.kind === "PARTY_ORDER" ? "Your party order" : "Your quote"} from ${view.storeName}` : "What you agreed"));
   if (view.paidInCents > 0) parts.push(`<div class="bk-box"><h2>Paid</h2>${view.payments.map((payment) => `<div class="bk-line"><span>${payment.part === "DEPOSIT" ? "Deposit" : payment.part === "BALANCE" ? "Balance" : "Payment"}<small>${esc(payment.orderNumber)}</small></span><strong>${money(payment.amountInCents, view.currency)}</strong></div>`).join("")}</div>`);
   if (due) {
     const label = due.part === "DEPOSIT" ? "Pay the deposit" : due.part === "BALANCE" ? "Pay the balance" : "Pay and book";
@@ -389,10 +389,11 @@ function renderBooking(view: BuyerBooking, token: string, buyer: { firstName: st
   parts.push(`<div class="bk-box"><h2>Messages</h2><div id="msgs">${view.messages.length === 0 ? `<p class="bk-muted" style="margin:0 0 10px">No messages yet.</p>` : view.messages.map((message) => `<div class="bk-msg ${message.from === "BUYER" ? "me" : message.from === "EKI" ? "eki" : "them"}">${esc(message.body)}<small>${message.from === "BUYER" ? "You" : message.from === "EKI" ? "Eki" : esc(view.storeName)}</small></div>`).join("")}</div>
     ${view.status !== "CLOSED" ? `<form id="msg-form" novalidate><label>Write a message<textarea name="body" maxlength="1000"></textarea></label><button class="bk-btn ghost" type="submit">Send</button></form>` : ""}</div>`);
   const actions: string[] = [];
+  if (view.canEdit || view.canClose || view.canCancel || view.canReport) actions.push(`<h2>Need help with a booking?</h2>`);
   if (view.canEdit) actions.push(`<a class="bk-btn ghost" href="/store/${encodeURIComponent(view.storeSlug)}#book">Change the details and ask again</a>`);
   if (view.canClose) actions.push(`<button class="bk-btn danger" type="button" data-act="close">Close my request</button>`);
   if (view.canCancel) actions.push(`<button class="bk-btn danger" type="button" data-act="cancel">Cancel my booking</button>`);
-  if (view.canReport) actions.push(`<details class="bk-box" id="report"><summary style="cursor:pointer;font-weight:700">Report a problem</summary><form id="report-form" novalidate style="margin-top:12px"><label>What's wrong?<select name="about"><option value="NOT_AS_AGREED">It wasn't what we agreed</option><option value="FOOD_SAFETY">Someone got ill or had a reaction</option><option value="PERSONAL_SAFETY">I felt unsafe</option></select></label><label>What happened<textarea name="description" maxlength="2000" required></textarea></label><button class="bk-btn danger" type="submit">Send to Eki</button></form></details>`);
+  if (view.canReport) actions.push(`<details class="bk-box" id="report"><summary style="cursor:pointer;font-weight:700">Report a problem</summary><form id="report-form" novalidate style="margin-top:12px"><p class="bk-muted">If anyone is in danger, call the emergency services first.</p><label>What's wrong?<select name="about"><option value="NOT_AS_AGREED">It wasn't what we agreed</option><option value="FOOD_SAFETY">Someone got ill or had a reaction</option><option value="PERSONAL_SAFETY">I felt unsafe</option></select></label><label>What happened<textarea name="description" maxlength="2000" required></textarea></label><button class="bk-btn danger" type="submit">Send to Eki</button></form></details>`);
   parts.push(`<div>${actions.join("")}</div><p class="bk-note" id="note" role="alert"></p><p class="bk-ok" id="ok" role="status"></p>
     <p class="bk-small">This page is private. Anyone with the link can see it, so don't share it.</p>`);
 
@@ -666,7 +667,7 @@ export function renderTicketPage(view: TicketView, token: string, storeName: str
     ${over || cancelled ? renderMoreEvents(extra.storeSlug, "See next dates", extra.more) : ""}
     ${view.tickets.length > 0 && !cancelled && !over ? `<div class="bk-box"><h2>Your tickets</h2><p class="bk-muted" style="margin:0 0 8px">Show a code at the door, or give your name.</p>${view.tickets.map((ticket, index) => `<div style="margin-bottom:12px"><strong>${esc(ticket.guestName ?? `Guest ${index + 1}`)}</strong>${ticket.checkedIn ? ' <span class="bk-chip">Checked in</span>' : ""}<div class="bk-code">${esc(ticket.code)}</div></div>`).join("")}</div>` : ""}
     ${view.refundPercentNow !== null && !cancelled ? `<div class="bk-box"><h2>Can't come?</h2><p class="bk-muted" style="margin:0 0 12px">${view.movedFrom ? "The date changed, so you can get all your money back." : esc(view.termsInWords)}</p><button class="bk-btn danger" type="button" id="cancel" data-percent="${view.refundPercentNow}">Cancel my seats${view.refundPercentNow > 0 ? ` (${view.refundPercentNow}% back)` : ""}</button></div>` : ""}
-    ${view.canReport ? `<details class="bk-box"><summary style="cursor:pointer;font-weight:700">Report a problem</summary><form id="report-form" novalidate style="margin-top:12px"><label>What's wrong?<select name="about"><option value="NOT_AS_AGREED">It wasn't as described</option><option value="FOOD_SAFETY">Someone got ill or had a reaction</option><option value="PERSONAL_SAFETY">I felt unsafe</option></select></label><label>What happened<textarea name="description" maxlength="2000" required></textarea></label><button class="bk-btn danger" type="submit">Send to Eki</button></form></details>` : ""}
+    ${view.canReport ? `<details class="bk-box"><summary style="cursor:pointer;font-weight:700">Report a problem</summary><form id="report-form" novalidate style="margin-top:12px"><p class="bk-muted">If anyone is in danger, call the emergency services first.</p><label>What's wrong?<select name="about"><option value="NOT_AS_AGREED">It wasn't as described</option><option value="FOOD_SAFETY">Someone got ill or had a reaction</option><option value="PERSONAL_SAFETY">I felt unsafe</option></select></label><label>What happened<textarea name="description" maxlength="2000" required></textarea></label><button class="bk-btn danger" type="submit">Send to Eki</button></form></details>` : ""}
     <p class="bk-note" id="note" role="alert"></p><p class="bk-ok" id="ok" role="status"></p>
     <p class="bk-small">This page is private. Anyone with the link can see your tickets.</p>`;
   const script = `<script>

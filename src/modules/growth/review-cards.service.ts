@@ -36,7 +36,7 @@ export async function reviewForOrder(userId: string, orderId: string) {
     prisma.orderItem.findMany({ where: { orderId }, select: { productId: true, productTitle: true, mealSnapshot: true }, orderBy: { createdAt: "asc" } }),
   ]);
   const photos = review ? (await photosOf([review])).get(review.id) ?? [] : [];
-  return { vendorId: order.vendorId, review: review && { ...review, photoIds: undefined, photos }, dishes: dishesOf(items), sharing, wording: shareWording(vendor?.storeName ?? "The seller") };
+  return { vendorId: order.vendorId, review: review && { ...review, photoIds: undefined, photos }, dishes: dishesOf(items), meal: items.some((item) => item.mealSnapshot !== null), sharing, wording: shareWording(vendor?.storeName ?? "The seller") };
 }
 
 export async function setReviewShare(userId: string, reviewId: string, on: boolean) {

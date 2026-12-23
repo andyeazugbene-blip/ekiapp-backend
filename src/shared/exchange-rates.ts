@@ -4,11 +4,11 @@
  * Falls back to approximate rates if the API is unreachable.
  */
 
-const API_URL = "https://api.frankfurter.dev/latest?base=GBP";
+const API_URL = "https://api.frankfurter.dev/v1/latest?base=GBP";
 const CACHE_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
 
 const FALLBACK_RATES: Record<string, number> = {
-  GBP: 1, USD: 1.28, EUR: 1.17, NGN: 1950, GHS: 16.45, KES: 166, CAD: 1.74,
+  GBP: 1, USD: 1.28, EUR: 1.17, NGN: 1950, GHS: 16.45, KES: 166, CAD: 1.74, AUD: 1.97, ZAR: 22.84,
 };
 
 let cache: { rates: Record<string, number>; fetchedAt: number } | null = null;
@@ -19,7 +19,8 @@ async function fetchLiveRates(): Promise<Record<string, number> | null> {
     if (!response.ok) return null;
     const data = await response.json();
     if (data?.rates && typeof data.rates === "object") {
-      return { GBP: 1, ...data.rates };
+      // The live list has no Naira, Cedi or Shilling, so those keep the fixed figures.
+      return { ...FALLBACK_RATES, ...data.rates, GBP: 1 };
     }
     return null;
   } catch {

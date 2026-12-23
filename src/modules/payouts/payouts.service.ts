@@ -155,10 +155,27 @@ export const payoutsService = {
 
     // Atomic: check balance and create request in one transaction
     const created = await prisma.$transaction(async (tx) => {
+      // One request at a time per wallet, so a double tap can't ask for the same money twice.
+      await tx.$queryRaw`SELECT "id" FROM "Wallet" WHERE "vendorId" = ${vendor.id} FOR UPDATE`;
       const wallet = await tx.wallet.findUnique({ where: { vendorId: vendor.id } });
       if (!wallet) throw new AppError("Vendor wallet not found", 404);
       if (input.amount > wallet.availableBalance) {
         throw new AppError("Insufficient available balance", 400);
+      }
+      // Money leaves the wallet only when a payout is sent, so what is already asked for still counts here.
+      const waiting = await tx.payoutRequest.aggregate({
+        where: { vendorId: vendor.id, status: { in: [PayoutRequestStatus.PENDING, PayoutRequestStatus.APPROVED] } },
+        _sum: { amount: true },
+      });
+      const asked = waiting._sum.amount ?? 0;
+      if (input.amount + asked > wallet.availableBalance) {
+        const left = Math.max(0, wallet.availableBalance - asked);
+        throw new AppError(
+          `You already asked to withdraw ${moneyText(asked, wallet.currency)}. ${left > 0 ? `You can ask for up to ${moneyText(left, wallet.currency)} more.` : "Wait for that payout before asking again."}`,
+          409,
+          { askedInCents: asked, leftInCents: left },
+          "PAYOUT_ALREADY_ASKED",
+        );
       }
       const withdrawalFeeBps = await resolveVendorWithdrawalFeeBps(vendor.id, tx);
       const withdrawalFeeAmount = calculateWithdrawalFee(input.amount, withdrawalFeeBps);
@@ -202,10 +219,15 @@ export const payoutsService = {
   async adminList(query: ListPayoutRequestsQuery): Promise<any[]> {
     const items = await prisma.payoutRequest.findMany({
       where: query.status ? { status: query.status } : {},
-      include: { vendor: { select: { id: true, storeName: true, userId: true } }, payoutMethod: { select: { id: true, type: true, label: true } } },
+      include: { vendor: { select: { id: true, storeName: true, userId: true } }, payoutMethod: { select: { id: true, type: true, label: true, details: true } } },
       orderBy: CURSOR_ORDER_BY,
     });
-    return items;
+    // The list says how each payout is sent (Stripe sends itself). Account numbers stay out of
+    // it: they are read one request at a time, when someone is about to pay it.
+    return items.map((item) => {
+      const details = (item.payoutMethod.details ?? {}) as Record<string, unknown>;
+      return { ...item, payoutMethod: { ...item.payoutMethod, details: { provider: details.provider ?? null } } };
+    });
   },
 
   async adminGet(id: string): Promise<any> {
@@ -301,7 +323,9 @@ export const payoutsService = {
    * get it back so the vendor could be paid a different way. Now ON_HOLD
    * can be rejected too, reversing that debit back to availableBalance so
    * the admin can switch the vendor to a manual payout method and the
-   * vendor can request again. PENDING (never debited) is unchanged.
+   * vendor can request again. PENDING and APPROVED were never debited, so
+   * rejecting them moves no money: an approved payout whose balance has since
+   * been refunded away would otherwise be stuck.
    * PROCESSING is deliberately excluded — that means a transfer attempt
    * may be genuinely in flight; retry adminMarkPaid first, it's idempotent.
    */
@@ -310,7 +334,7 @@ export const payoutsService = {
     if (!before) throw new AppError("Payout request not found", 404);
 
     const result = await prisma.payoutRequest.updateMany({
-      where: { id: payoutRequestId, status: { in: [PayoutRequestStatus.PENDING, PayoutRequestStatus.ON_HOLD] } },
+      where: { id: payoutRequestId, status: before.status, AND: { status: { in: [PayoutRequestStatus.PENDING, PayoutRequestStatus.APPROVED, PayoutRequestStatus.ON_HOLD] } } },
       data: { status: PayoutRequestStatus.REJECTED, approvedById: adminId, approvedAt: new Date(), rejectionReason: input.reason ?? null },
     });
 
