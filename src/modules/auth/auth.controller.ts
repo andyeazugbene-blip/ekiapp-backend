@@ -43,7 +43,8 @@ export async function vendorPortalLogin(request: Request, response: Response): P
     userAgent: typeof request.headers["user-agent"] === "string" ? request.headers["user-agent"] : null,
   });
 
-  if (result.user.role !== "VENDOR") {
+  // Someone who owns a store may be in buying mode in the app; they're still a vendor here.
+  if (result.user.role !== "VENDOR" && !(await authService.ownsStore(result.user.id))) {
     throw new AppError("This sign-in is for vendor accounts only.", 403);
   }
 

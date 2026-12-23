@@ -157,14 +157,15 @@ function whereForAudience(audience: BroadcastAudience): Prisma.UserWhereInput {
   // Suspended / anonymised accounts are INCLUDED here on purpose so the
   // preview can report them as excluded (with a reason) instead of hiding them.
   if (audience === "buyers") return { role: UserRole.BUYER };
-  if (audience === "vendors") return { role: UserRole.VENDOR };
-  if (audience === "active_vendors") return { role: UserRole.VENDOR, vendor: { isSuspended: false } };
-  if (audience === "home_cooks") return { role: UserRole.VENDOR, vendor: { sellingCategories: { some: { category: "HOME_COOK", status: "APPROVED" } } } };
-  if (audience === "private_chefs") return { role: UserRole.VENDOR, vendor: { homeCookProfile: { methods: { has: "PRIVATE_CHEF" } }, sellingCategories: { some: { category: "HOME_COOK", status: "APPROVED" } } } };
-  if (audience === "event_hosts") return { role: UserRole.VENDOR, vendor: { homeCookProfile: { methods: { has: "DINING_EXPERIENCE" } }, sellingCategories: { some: { category: "HOME_COOK", status: "APPROVED" } } } };
+  // A seller can be in buying mode at any moment, so sellers are found by their store, not by the mode.
+  if (audience === "vendors") return { OR: [{ role: UserRole.VENDOR }, { vendor: { isNot: null } }] };
+  if (audience === "active_vendors") return { vendor: { isSuspended: false } };
+  if (audience === "home_cooks") return { vendor: { sellingCategories: { some: { category: "HOME_COOK", status: "APPROVED" } } } };
+  if (audience === "private_chefs") return { vendor: { homeCookProfile: { methods: { has: "PRIVATE_CHEF" } }, sellingCategories: { some: { category: "HOME_COOK", status: "APPROVED" } } } };
+  if (audience === "event_hosts") return { vendor: { homeCookProfile: { methods: { has: "DINING_EXPERIENCE" } }, sellingCategories: { some: { category: "HOME_COOK", status: "APPROVED" } } } };
   if (audience === "new_vendors") {
     const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-    return { role: UserRole.VENDOR, createdAt: { gte: sevenDaysAgo } };
+    return { OR: [{ role: UserRole.VENDOR }, { vendor: { isNot: null } }], createdAt: { gte: sevenDaysAgo } };
   }
   if (
     audience === "last_30_days_buyers" || audience === "repeat_buyers" || audience === "inactive_buyers" ||
@@ -280,7 +281,7 @@ async function resolveRecipients(input: AudienceSelector): Promise<BroadcastReci
   }
   if (input.audience === "individual_vendor") {
     return prisma.user.findMany({
-      where: { vendor: { id: input.vendorId }, role: UserRole.VENDOR },
+      where: { vendor: { id: input.vendorId } },
       select: RECIPIENT_SELECT,
       take: 1,
     });

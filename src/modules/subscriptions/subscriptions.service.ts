@@ -802,7 +802,7 @@ export const subscriptionsService = {
       },
     });
 
-    if (!user || user.role !== "VENDOR" || !user.vendor) {
+    if (!user?.vendor) {
       throw new AppError("No vendor account exists for this email", 404);
     }
 
@@ -969,22 +969,9 @@ export const subscriptionsService = {
     return formatSubscriptionResponse(updated);
   },
 
-  async createBillingPortalSession(email: string): Promise<{ portalUrl: string }> {
-    const normalizedEmail = email.trim().toLowerCase();
-    if (!normalizedEmail) {
-      throw new AppError("Email is required", 400);
-    }
-
-    const user = await prisma.user.findFirst({
-      where: { email: { equals: normalizedEmail, mode: "insensitive" } },
-      select: { id: true },
-    });
-    if (!user) {
-      throw new AppError("No account found with this email", 404);
-    }
-
+  async createBillingPortalSession(userId: string): Promise<{ portalUrl: string }> {
     const vendor = await prisma.vendor.findUnique({
-      where: { userId: user.id },
+      where: { userId },
       select: { id: true },
     });
     if (!vendor) {

@@ -281,7 +281,7 @@ describe("trial_will_end", () => {
     }));
   });
 
-  it("rechecks current trial state, vendor ownership, and recipient role immediately before sending", async () => {
+  it("rechecks current trial state, vendor ownership, and suspension immediately before sending", async () => {
     process.env.R30_TRIAL_ENDING_ENABLED = "true";
     const trialEnd = new Date("2026-06-22T12:00:00.000Z");
     const input = {
@@ -305,7 +305,13 @@ describe("trial_will_end", () => {
     expect(await vendorTrialEndingStillEligible(input)).toBe(false);
 
     m.vendorSubscription.findUnique.mockResolvedValue({ vendorId: "v1", plan: "GROWTH", status: "ACTIVE", cancelledAt: null, trialEndsAt: trialEnd } as never);
+    // The owner may be in buying mode in the app; the trial is still theirs.
     m.user.findUnique.mockResolvedValue({ role: "BUYER", isSuspended: false } as never);
+    expect(await vendorTrialEndingStillEligible(input)).toBe(true);
+    m.user.findUnique.mockResolvedValue({ role: "VENDOR", isSuspended: true } as never);
+    expect(await vendorTrialEndingStillEligible(input)).toBe(false);
+    m.user.findUnique.mockResolvedValue({ role: "VENDOR", isSuspended: false } as never);
+    m.vendor.findUnique.mockResolvedValue({ userId: "someone-else", isSuspended: false } as never);
     expect(await vendorTrialEndingStillEligible(input)).toBe(false);
   });
 });

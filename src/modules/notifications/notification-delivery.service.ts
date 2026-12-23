@@ -55,8 +55,7 @@ async function productStockAlertStillEligible(delivery: NotificationDelivery & {
     where: { id: delivery.notification.userId },
     select: { id: true, role: true, isSuspended: true },
   });
-  return Boolean(product && recipient && !recipient.isSuspended && recipient.role === "VENDOR"
-    && product.vendor.userId === recipient.id && product.isActive && product.status === "PUBLISHED"
+  return Boolean(product && recipient && !recipient.isSuspended && product.vendor.userId === recipient.id && product.isActive && product.status === "PUBLISHED"
     && product.stock === 0 && product.stockVersion === data.stockVersion);
 }
 
@@ -77,7 +76,7 @@ async function verificationStatusStillEligible(delivery: NotificationDelivery & 
     && vendor.stripeVerificationSessionId === data.sessionId
     && vendor.verificationStatus === (isApproved ? "VERIFIED" : "REJECTED")
     && vendor.stripeIdentityStatus === (isApproved ? "verified" : "requires_input")
-    && recipient?.id === delivery.notification.userId && recipient.role === "VENDOR" && !recipient.isSuspended);
+    && recipient?.id === delivery.notification.userId && !recipient.isSuspended);
 }
 
 async function productPublicationStillEligible(delivery: NotificationDelivery & { notification: { userId: string; readAt: Date | null; data: unknown } }): Promise<boolean> {
@@ -92,7 +91,7 @@ async function productPublicationStillEligible(delivery: NotificationDelivery & 
   return Boolean(product && product.vendorId === data.vendorId && product.vendor.id === data.vendorId
     && product.isActive && product.status === "PUBLISHED" && product.publishedAt?.toISOString() === data.publishedAt
     && product.vendor.userId === delivery.notification.userId && recipient?.id === delivery.notification.userId
-    && recipient.role === "VENDOR" && !recipient.isSuspended);
+    && !recipient.isSuspended);
 }
 
 async function productInventoryConflictStillEligible(delivery: NotificationDelivery & { notification: { userId: string; readAt: Date | null; data: unknown } }): Promise<boolean> {
@@ -109,7 +108,7 @@ async function productInventoryConflictStillEligible(delivery: NotificationDeliv
   return Boolean(conflict && conflict.count.productId === data.productId && conflict.shortfall > 0
     && latestCount?.id === data.inventoryCountId && product && product.isActive && product.status === "PUBLISHED"
     && product.stockVersion === conflict.count.stockVersion && product.vendor.userId === delivery.notification.userId
-    && recipient?.role === "VENDOR" && !recipient.isSuspended);
+    && recipient && !recipient.isSuspended);
 }
 
 async function paidOrderStillEligible(delivery: NotificationDelivery & { notification: { userId: string; readAt: Date | null; data: unknown } }): Promise<boolean> {
@@ -125,7 +124,7 @@ async function paidOrderStillEligible(delivery: NotificationDelivery & { notific
   const vendorId = order?.vendorId ?? order?.items[0]?.vendorId;
   const vendor = vendorId ? await prisma.vendor.findUnique({ where: { id: vendorId }, select: { userId: true } }) : null;
   return Boolean(order?.status === "PAID" && !order.vendorConfirmedAt && vendor?.userId === delivery.notification.userId
-    && recipient?.id === delivery.notification.userId && recipient.role === "VENDOR" && !recipient.isSuspended);
+    && recipient?.id === delivery.notification.userId && !recipient.isSuspended);
 }
 
 async function buyerOrderConfirmationStillEligible(delivery: NotificationDelivery & { notification: { userId: string; readAt: Date | null; data: unknown } }): Promise<boolean> {
@@ -256,8 +255,7 @@ async function payoutActionStillEligible(delivery: NotificationDelivery & { noti
     prisma.payoutRequest.findUnique({ where: { id: data.payoutRequestId }, select: { status: true, vendor: { select: { userId: true } } } }),
     prisma.user.findUnique({ where: { id: delivery.notification.userId }, select: { id: true, role: true, isSuspended: true } }),
   ]);
-  return Boolean(payout && payout.status === "ON_HOLD" && recipient && recipient.role === "VENDOR"
-    && !recipient.isSuspended && payout.vendor.userId === recipient.id);
+  return Boolean(payout && payout.status === "ON_HOLD" && recipient && !recipient.isSuspended && payout.vendor.userId === recipient.id);
 }
 
 async function vendorMembershipPaymentStillEligible(delivery: NotificationDelivery & { notification: { userId: string; readAt: Date | null; data: unknown } }): Promise<boolean> {
@@ -272,7 +270,7 @@ async function vendorMembershipPaymentStillEligible(delivery: NotificationDelive
     }),
     prisma.user.findUnique({ where: { id: delivery.notification.userId }, select: { id: true, role: true, isSuspended: true } }),
   ]);
-  if (!subscription || subscription.status !== "PAST_DUE" || !recipient || recipient.role !== "VENDOR" || recipient.isSuspended) return false;
+  if (!subscription || subscription.status !== "PAST_DUE" || !recipient || recipient.isSuspended) return false;
   const vendor = await prisma.vendor.findUnique({ where: { id: subscription.vendorId }, select: { userId: true } });
   return vendor?.userId === recipient.id;
 }
@@ -311,7 +309,7 @@ async function payoutConfirmedStillEligible(delivery: NotificationDelivery & { n
     prisma.payoutRequest.findUnique({ where: { id: data.payoutRequestId }, select: { status: true, vendor: { select: { userId: true } } } }),
     prisma.user.findUnique({ where: { id: delivery.notification.userId }, select: { id: true, role: true, isSuspended: true } }),
   ]);
-  return Boolean(payout?.status === "PAID" && recipient?.role === "VENDOR" && !recipient.isSuspended
+  return Boolean(payout?.status === "PAID" && recipient && !recipient.isSuspended
     && payout.vendor.userId === recipient.id);
 }
 async function supplierReconfirmationStillEligible(delivery: NotificationDelivery & { notification: { userId: string; readAt: Date | null; data: unknown } }): Promise<boolean> {

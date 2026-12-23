@@ -596,6 +596,10 @@ export const authService = {
     return signToken(user);
   },
 
+  async ownsStore(userId: string): Promise<boolean> {
+    return (await prisma.vendor.findUnique({ where: { userId }, select: { id: true } })) !== null;
+  },
+
   /**
    * Switch the user's active role between BUYER and VENDOR.
    * Only allowed if the user has a vendor profile.

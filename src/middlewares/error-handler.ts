@@ -41,6 +41,17 @@ export function errorHandler(
     return;
   }
 
+  if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === "P2025" || error.code === "P2002")) {
+    // A record that isn't there, or the same thing saved twice at the same moment. Not a crash.
+    logger.warn("Database request rejected", { ...requestContext, ...serializeError(error) });
+    const missing = error.code === "P2025";
+    response.status(missing ? 404 : 409).json({
+      message: missing ? "We couldn't find that. It may have been removed." : "That was already saved. Refresh and check before trying again.",
+      details: null,
+    });
+    return;
+  }
+
   if (error instanceof Prisma.PrismaClientInitializationError) {
     logger.error("Database initialization error", {
       ...requestContext,

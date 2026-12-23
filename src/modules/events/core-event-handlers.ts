@@ -20,7 +20,7 @@ async function handleVerificationStatus(tx: Prisma.TransactionClient, event: Eve
   if (!vendor || vendor.verificationStatus !== input.requiredStatus || vendor.stripeVerificationSessionId !== sessionId
     || vendor.stripeIdentityStatus !== input.requiredIdentityStatus) return;
   const recipient = await tx.user.findUnique({ where: { id: vendor.userId }, select: { id: true, role: true, isSuspended: true } });
-  if (!recipient || recipient.role !== "VENDOR" || recipient.isSuspended) return;
+  if (!recipient || recipient.isSuspended) return;
   const dedupeKey = `${input.dedupePrefix}:${vendor.id}:${sessionId}`;
   const created = await notificationsService.create({
     userId: recipient.id,
@@ -68,7 +68,7 @@ export async function handleProductPublished(tx: Prisma.TransactionClient, event
   if (!product || product.vendorId !== vendorId || product.vendor.id !== vendorId || !product.isActive || product.status !== "PUBLISHED"
     || product.publishedAt?.toISOString() !== payload.publishedAt) return;
   const recipient = await tx.user.findUnique({ where: { id: product.vendor.userId }, select: { id: true, role: true, isSuspended: true } });
-  if (!recipient || recipient.role !== "VENDOR" || recipient.isSuspended) return;
+  if (!recipient || recipient.isSuspended) return;
 
   const dedupeKey = `R09_PUBLICATION_CONFIRMED:${vendorId}`;
   const created = await notificationsService.create({
@@ -148,7 +148,7 @@ export async function handleFirstPaidOrder(tx: Prisma.TransactionClient, event: 
   const vendor = await tx.vendor.findUnique({ where: { id: vendorId }, select: { userId: true } });
   if (!vendor) return;
   const recipient = await tx.user.findUnique({ where: { id: vendor.userId }, select: { id: true, role: true, isSuspended: true } });
-  if (!recipient || recipient.role !== "VENDOR" || recipient.isSuspended) return;
+  if (!recipient || recipient.isSuspended) return;
 
   const dedupeKey = `R12_FIRST_PAID_ORDER:${order.id}`;
   const created = await notificationsService.create({
@@ -366,7 +366,7 @@ export async function handleProductStockDepleted(tx: Prisma.TransactionClient, e
     where: { id: product.vendor.userId },
     select: { id: true, role: true, isSuspended: true },
   });
-  if (!recipient || recipient.role !== "VENDOR" || recipient.isSuspended) return;
+  if (!recipient || recipient.isSuspended) return;
 
   const dedupeKey = `R17_STOCK_DEPLETED:${product.id}:v${stockVersion}`;
   const created = await notificationsService.create({
@@ -412,7 +412,7 @@ export async function handleProductInventoryConflictDetected(tx: Prisma.Transact
   });
   if (!product || product.stockVersion !== payload.stockVersion || !product.isActive || product.status !== "PUBLISHED") return;
   const recipient = await tx.user.findUnique({ where: { id: product.vendor.userId }, select: { id: true, role: true, isSuspended: true } });
-  if (!recipient || recipient.role !== "VENDOR" || recipient.isSuspended) return;
+  if (!recipient || recipient.isSuspended) return;
 
   const dedupeKey = `R18_STOCK_CONFLICT:${inventoryCountId}`;
   const created = await notificationsService.create({
@@ -617,7 +617,7 @@ export async function handlePayoutActionRequired(tx: Prisma.TransactionClient, e
     where: { id: payout.vendor.userId },
     select: { id: true, role: true, isSuspended: true },
   });
-  if (!recipient || recipient.role !== "VENDOR" || recipient.isSuspended) return;
+  if (!recipient || recipient.isSuspended) return;
 
   const dedupeKey = `R25_PAYOUT_ACTION_REQUIRED:${payout.id}`;
   const created = await notificationsService.create({
@@ -666,7 +666,7 @@ export async function handleVendorMembershipPaymentFailed(tx: Prisma.Transaction
     where: { id: vendor.userId },
     select: { id: true, role: true, isSuspended: true },
   });
-  if (!recipient || recipient.role !== "VENDOR" || recipient.isSuspended) return;
+  if (!recipient || recipient.isSuspended) return;
 
   const dedupeKey = `R29_MEMBERSHIP_PAYMENT_FAILED:${stripeEventId}`;
   const created = await notificationsService.create({
@@ -709,7 +709,7 @@ export async function handlePayoutConfirmed(tx: Prisma.TransactionClient, event:
   });
   if (!payout || payout.status !== "PAID") return;
   const recipient = await tx.user.findUnique({ where: { id: payout.vendor.userId }, select: { id: true, role: true, isSuspended: true } });
-  if (!recipient || recipient.role !== "VENDOR" || recipient.isSuspended) return;
+  if (!recipient || recipient.isSuspended) return;
   const dedupeKey = `R26_PAYOUT_CONFIRMED:${payout.id}`;
   const created = await notificationsService.create({
     userId: recipient.id,

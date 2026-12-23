@@ -21,7 +21,7 @@ export const subscriptionsRouter = Router();
 // Public: list available plans
 subscriptionsRouter.get("/plans", asyncHandler(getPlans));
 subscriptionsRouter.post("/web-checkout", asyncHandler(createWebCheckoutSession));
-subscriptionsRouter.post("/billing-portal", asyncHandler(createBillingPortalSession));
+subscriptionsRouter.post("/billing-portal", authenticate, asyncHandler(createBillingPortalSession));
 
 // Authenticated (vendor)
 subscriptionsRouter.use(authenticate);

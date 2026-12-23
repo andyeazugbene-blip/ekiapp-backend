@@ -416,7 +416,7 @@ export async function vendorTrialEndingStillEligible(input: ScheduleAutomationIn
     && Number.isFinite(scheduledFor) && trialEnd - scheduledFor === 7 * 24 * 60 * 60 * 1000
     && scheduledFor <= now && dueAge <= 5 * 60 * 1000 && trialEnd > now
     && vendor && vendor.userId === input.recipientUserId && !vendor.isSuspended
-    && recipient?.role === "VENDOR" && !recipient.isSuspended);
+    && recipient && !recipient.isSuspended);
 }
 
 function dayBucket(): string {

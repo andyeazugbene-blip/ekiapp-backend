@@ -31,7 +31,7 @@ async function isVendorSession(token: string | undefined): Promise<boolean> {
     const payload = authService.verifyToken(token);
     const check = await authService.verifyTokenVersion(payload.sub, payload.tv ?? 0);
     const role = check.role ?? payload.role;
-    return check.valid && !check.suspended && role === "VENDOR";
+    return check.valid && !check.suspended && (role === "VENDOR" || await authService.ownsStore(payload.sub));
   } catch {
     return false;
   }
@@ -2543,8 +2543,15 @@ function renderVendorSubscriptionLayout(): string {
     function switchView(view){document.querySelectorAll('[id^="view-"]').forEach(function(el){el.style.display='none'});$('view-'+view).style.display='';document.querySelectorAll('.nav-item').forEach(function(el){el.classList.remove('active')});var btn=document.querySelector('[data-view="'+view+'"]');if(btn)btn.classList.add('active');currentView=view;if(vendorEmail)$('email').value=vendorEmail;closeSidebar()}
 
     /* Logout */
-    function doLogout(){T='';vendorEmail='';$('portalScreen').classList.add('hidden');$('loginScreen').style.display='';$('loginEmail').value='';$('loginPass').value=''}
+    function doLogout(){T='';vendorEmail='';try{sessionStorage.removeItem('eki_vp')}catch(e){}$('portalScreen').classList.add('hidden');$('loginScreen').style.display='';$('loginEmail').value='';$('loginPass').value=''}
 
+    function enterPortal(token,email){
+      T=token;vendorEmail=email;try{sessionStorage.setItem('eki_vp',JSON.stringify({token:token,email:email}))}catch(e){}
+      $('loginScreen').style.display='none';$('portalScreen').classList.remove('hidden');
+      $('email').value=vendorEmail;
+      loadDashboardData();loadSubscriptionData();loadLimitsData();
+      switchView('manage-service');
+    }
     /* Login */
     $('loginForm').addEventListener('submit',async function(e){e.preventDefault();
       var btn=$('loginBtn');btn.disabled=true;btn.textContent='Signing in...';
@@ -2553,11 +2560,7 @@ function renderVendorSubscriptionLayout(): string {
         var r=await fetch(API+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:$('loginEmail').value.trim(),password:$('loginPass').value})});
         var d=await r.json();
         if(!r.ok||!d.token){msgEl.textContent=d.message||'Invalid email or password';msgEl.className='login-msg err';btn.disabled=false;btn.textContent='Sign In';return}
-        T=d.token;vendorEmail=$('loginEmail').value.trim();
-        $('loginScreen').style.display='none';$('portalScreen').classList.remove('hidden');
-        $('email').value=vendorEmail;
-        loadDashboardData();loadSubscriptionData();loadLimitsData();
-        switchView('manage-service');
+        enterPortal(d.token,$('loginEmail').value.trim());
       }catch(err){msgEl.textContent='Connection error. Please try again.';msgEl.className='login-msg err'}
       btn.disabled=false;btn.textContent='Sign In';
     });
@@ -2665,7 +2668,10 @@ function renderVendorSubscriptionLayout(): string {
     checkoutButton.addEventListener('click',async function(){clear(errorNode);if(!termsCheck.checked){show(errorNode,'You must agree to the Terms & Conditions and Billing Policy to continue.','error');return}var em=vendorEmail||emailInput.value.trim().toLowerCase();if(!em){show(errorNode,'Please sign in first to select a service.','error');return}checkoutButton.disabled=true;checkoutButton.textContent='Processing...';try{var r=await fetch('/api/subscriptions/web-checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:em,plan:selected})});var d=await r.json().catch(function(){return{}});if(!r.ok)throw new Error(d.message||'Could not proceed.');if(!d.checkoutUrl)throw new Error('Billing URL was not returned.');location.assign(d.checkoutUrl)}catch(e){show(errorNode,e.message||'Could not proceed.','error');checkoutButton.disabled=false;checkoutButton.innerHTML='Continue &#8594;'}});
 
     /* Manage Billing */
-    $('billing-button').addEventListener('click',async function(){var billingError=$('billing-error'),billingBtn=$('billing-button');clear(billingError);var em=vendorEmail||emailInput.value.trim().toLowerCase();if(!em){show(billingError,'Sign in first to manage billing.','error');return}billingBtn.disabled=true;billingBtn.textContent='Opening billing...';try{var r=await fetch('/api/subscriptions/billing-portal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:em})});var d=await r.json().catch(function(){return{}});if(!r.ok)throw new Error(d.message||'Could not open billing portal.');if(!d.portalUrl)throw new Error('Billing portal URL was not returned.');location.assign(d.portalUrl)}catch(e){show(billingError,e.message||'Could not open billing portal.','error');billingBtn.disabled=false;billingBtn.textContent='Manage Billing'}});
+    $('billing-button').addEventListener('click',async function(){var billingError=$('billing-error'),billingBtn=$('billing-button');clear(billingError);if(!T){show(billingError,'Sign in first to manage billing.','error');return}billingBtn.disabled=true;billingBtn.textContent='Opening billing...';try{var r=await fetch('/api/subscriptions/billing-portal',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+T},body:'{}'});var d=await r.json().catch(function(){return{}});if(!r.ok)throw new Error(d.message||'Could not open billing portal.');if(!d.portalUrl)throw new Error('Billing portal URL was not returned.');location.assign(d.portalUrl)}catch(e){show(billingError,e.message||'Could not open billing portal.','error');billingBtn.disabled=false;billingBtn.textContent='Manage Billing'}});
+
+    /* Signed in a moment ago on the first page */
+    try{var kept=JSON.parse(sessionStorage.getItem('eki_vp')||'null');if(kept&&kept.token)enterPortal(kept.token,kept.email)}catch(e){}
   </script>
 </body>
 </html>`;
@@ -2858,6 +2864,8 @@ function renderVendorPortalGate(): string {
           btn.disabled = false; btn.textContent = 'Sign In';
           return;
         }
+        // The next page picks this up, so nobody types their password twice. Gone when the tab closes.
+        try { sessionStorage.setItem('eki_vp', JSON.stringify({ token: d.token, email: document.getElementById('gateEmail').value.trim() })); } catch (err) {}
         window.location.reload();
       } catch (err) {
         msgEl.textContent = 'Connection error. Please try again.';
