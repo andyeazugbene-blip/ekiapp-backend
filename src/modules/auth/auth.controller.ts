@@ -23,6 +23,7 @@ export async function login(request: Request, response: Response): Promise<void>
   const result = await authService.login(input, {
     ip: request.ip,
     userAgent: typeof request.headers["user-agent"] === "string" ? request.headers["user-agent"] : null,
+    code: request.get("x-2fa-code") ?? null,
   });
   response.status(200).json(result);
 }
@@ -41,6 +42,7 @@ export async function vendorPortalLogin(request: Request, response: Response): P
   const result = await authService.login(input, {
     ip: request.ip,
     userAgent: typeof request.headers["user-agent"] === "string" ? request.headers["user-agent"] : null,
+    code: request.get("x-2fa-code") ?? null,
   });
 
   // Someone who owns a store may be in buying mode in the app; they're still a vendor here.

@@ -6,6 +6,7 @@ import { prisma } from "../../../lib/prisma";
 import { AppError } from "../../../shared/errors/app-error";
 import { recordAudit } from "../../../shared/utils/audit";
 import { normalizePhoneNumber } from "../../../shared/utils/phone";
+import { refuseAdminWithoutCode } from "../admin-sign-in";
 import { authService, toAuthUser } from "../auth.service";
 import { referralsService } from "../../referrals/referrals.service";
 import { notifyAutomationAccountCreated, type SignupAttribution } from "../../../lib/automation-events";
@@ -62,11 +63,12 @@ function verifyRegistrationTicket(ticket: string): RegistrationTicketPayload {
   return payload as RegistrationTicketPayload;
 }
 
-async function assertAccountLoginable(user: { id: string; isSuspended: boolean; suspendedReason: string | null }): Promise<void> {
+async function assertAccountLoginable(user: { id: string; role: UserRole; isSuspended: boolean; suspendedReason: string | null }): Promise<void> {
   if (user.isSuspended) {
     await recordAudit({ actorId: user.id, action: "LOGIN_BLOCKED_SUSPENDED", entityType: "User", entityId: user.id, metadata: { reason: user.suspendedReason ?? null, via: "oauth" } });
     throw new AppError("Your account has been suspended. Contact support.", 423);
   }
+  await refuseAdminWithoutCode(user);
 }
 
 /**

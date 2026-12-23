@@ -25,6 +25,7 @@ import type {
   ResetPasswordInput,
   UpdateProfileInput,
 } from "./auth.types";
+import { requireAdminSignInCode } from "./admin-sign-in";
 import { EMAIL_HAS_ACCOUNT, PHONE_HAS_ACCOUNT } from "./account-taken";
 
 const BCRYPT_ROUNDS = 12;
@@ -71,6 +72,8 @@ type AuthUserRecord = {
 interface AuthRequestMeta {
   ip?: string | null;
   userAgent?: string | null;
+  /** Authenticator or backup code, from the x-2fa-code header. */
+  code?: string | null;
 }
 
 function signToken(user: { id: string; role: UserRole; email: string; tokenVersion: number }): string {
@@ -389,6 +392,22 @@ export const authService = {
       data.password = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
     }
     await prisma.user.update({ where: { id: user.id }, data });
+
+    try {
+      await requireAdminSignInCode(user, meta?.code);
+    } catch (error) {
+      // The password was right, so a wrong code here can mean the password is known to someone else.
+      if (meta?.code) {
+        await writeAuditLogSafe({
+          actorId: user.id,
+          action: "LOGIN_CODE_FAILED",
+          entityType: "User",
+          entityId: user.id,
+          metadata: { ip: meta.ip ?? null, userAgent: meta.userAgent ?? null },
+        });
+      }
+      throw error;
+    }
 
     await writeAuditLogSafe({
       actorId: user.id,

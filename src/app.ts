@@ -74,7 +74,7 @@ import { getTogetherPage } from "./modules/public-stores/together-page";
 import { getMealBoxPage, getMealPlanPage } from "./modules/public-stores/meal-box-pages";
 import { getJoinGroupPage, getOrganiserPage, getPointPage, getStartGroupPage } from "./modules/public-stores/group-pages";
 import { getBookingPage, getExperiencePage, getInvitePage } from "./modules/public-stores/booking-pages";
-import { apiRouter } from "./routes";
+import { apiRouter, docsOpen } from "./routes";
 import { realVisitor } from "./middlewares/real-visitor";
 import { getReceiptPage } from "./modules/public-site/receipts-page";
 
@@ -195,9 +195,10 @@ app.use(validateInputLength);
 app.use("/api", apiRouter);
 
 // Root-level OpenAPI spec aliases (for Postman, Insomnia, openapi-generator)
-app.get("/openapi.json", (_req, res) => res.json(swaggerSpec));
-app.get("/api-json", (_req, res) => res.json(swaggerSpec));
-app.get("/swagger.json", (_req, res) => res.json(swaggerSpec));
+// Closed on the live site, like the ones under /api.
+if (docsOpen(process.env)) {
+  app.get(["/openapi.json", "/api-json", "/swagger.json"], (_req, res) => res.json(swaggerSpec));
+}
 
 app.get("/assets/public-site/hero-phone-mockup.jpg", (_req, res) => {
   res.type("jpeg").sendFile(path.join(__dirname, "modules/public-site/hero-phone-mockup.jpg"));
