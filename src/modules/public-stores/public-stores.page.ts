@@ -11,6 +11,7 @@ import { renderMealBody } from "./meal-page";
 import { kitForDish, type DishKit } from "../home-cook/kits.service";
 import { partLine } from "../products/kit-contents";
 import { renderFillThePot } from "./share-cards";
+import { renderSameKitchen } from "./same-kitchen";
 import { MENU_STYLES, mealPath, renderMealBasketScript, renderMenuSection, renderStalls, renderTogether, renderSectionTabs, type MenuMeal } from "./menu-widgets";
 import { readOrderTrackToken } from "./order-track-link";
 import type { PublicTogether } from "../home-cook/cook-together.service";
@@ -1032,14 +1033,14 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
 }
 
 /** One meal, with its choices, dates and allergens. */
-function renderMealPage(store: PublicStore, menu: PublicMenu, meal: MenuMeal, features: WebStoreFeatures, kit: DishKit | null, lock: MealLock | null, reviews = ""): string {
+function renderMealPage(store: PublicStore, menu: PublicMenu, meal: MenuMeal, features: WebStoreFeatures, kit: DishKit | null, lock: MealLock | null, reviews = "", more = ""): string {
   const shared = { ...meal, priceInCents: meal.fromPriceInCents, currency: menu.currency, category: null, stock: meal.soldOut || menu.paused ? 0 : 1 };
   return `${baseStyles(`${meal.title} | ${store.storeName}`, meal.description || meal.title, productHead(store, shared, `${publicOrigin()}${mealPath(store.storeSlug, meal.id)}`) + WIDGET_STYLES + MENU_STYLES)}
   <div class="shell">
     ${renderAppBar(store, features)}
     ${renderTopbar(`<a class="top-btn" id="meal-cart-button" href="/store/${encodeURIComponent(store.storeSlug)}/cart">View Cart</a>`)}
     <div class="container">${renderNewBuyerBanner(features)}</div>
-    ${renderMealBody(store, menu, meal, features.appPrompts, kit, lock, features.questions ? renderAsk(store) : "", reviews)}
+    ${renderMealBody(store, menu, meal, features.appPrompts, kit, lock, features.questions ? renderAsk(store) : "", reviews, more)}
   </div>
 </body>
 </html>`;
@@ -1390,7 +1391,7 @@ function renderKitContents(kit: NonNullable<PublicProduct["kit"]>): string {
             <ul style="margin:8px 0 0;padding-left:18px">${kit.parts.map((part) => `<li style="margin:6px 0">${escape(partLine(part))}${part.about ? `<br><small>${escape(part.about)}</small>` : ""}</li>`).join("")}</ul></div>`;
 }
 
-function renderProductPage(store: PublicStore, product: PublicProduct, features: WebStoreFeatures): string {
+function renderProductPage(store: PublicStore, product: PublicProduct, features: WebStoreFeatures, more = ""): string {
   const cartHref = `/store/${encodeURIComponent(store.storeSlug)}/cart`;
   return `${baseStyles(`${product.title} | ${store.storeName}`, product.description || product.title, productHead(store, product) + WIDGET_STYLES)}
   <div class="shell">
@@ -1431,6 +1432,7 @@ function renderProductPage(store: PublicStore, product: PublicProduct, features:
           ${renderBreak(store)}
           <button class="primary-action" type="button" id="add-product-button"${store.awayText ? " disabled" : ""}>Add to Cart — <span id="detail-button-price">${escape(formatPrice(product.priceInCents, product.currency))}</span></button>
           ${renderFollow(store, features)}
+          ${more}
         </div>
       </div>
     </div>
@@ -1934,6 +1936,7 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
         fitForm(cart.length > 0);
         if(giftBox) giftBox.hidden = !mealLines().length;
         document.getElementById('mixed-note').hidden = !(cart.length && mealLines().length);
+        if(document.getElementById('gift-label')) document.getElementById('gift-label').textContent = mealLines().length && !cart.length ? 'Send this meal as a gift' : 'Send this as a gift';
         if(document.getElementById('allergen-row')) document.getElementById('allergen-row').hidden = !mealLines().length;
         // The welcome offer goes on the first meal order; the server checks it again.
         var mealOff = quote && quote.groups.length ? (welcome ? welcomeOff(quote.groups[0].subtotalInCents) : newBuyerOff()) : 0;
@@ -2452,10 +2455,14 @@ export async function getPublicStoreMealPage(request: Request, response: Respons
       response.status(404).send(renderNotFound(slug));
       return;
     }
-    const [features, kit] = await Promise.all([loadWebStoreFeatures(store), kitForDish(store.vendorId, meal.id).catch(() => null)]);
+    const [features, kit, foodstuffs] = await Promise.all([
+      loadWebStoreFeatures(store),
+      kitForDish(store.vendorId, meal.id).catch(() => null),
+      publicStoresService.listStoreProducts(slug, { limit: 4 }).then((found) => found.items).catch(() => []),
+    ]);
     const lock = await mealLock(request, store, menu);
     if (lock) response.setHeader("Cache-Control", "private, no-store");
-    const page = renderMealPage(store, menu, meal, features, kit, lock, await renderReviewList({ productId: meal.id }, menu.kitchen.dateLocale));
+    const page = renderMealPage(store, menu, meal, features, kit, lock, await renderReviewList({ productId: meal.id }, menu.kitchen.dateLocale), renderSameKitchen(store, { menu, foodstuffs, except: meal.id }));
     response.status(200).send(page.replace("</body>", renderRatesInit(rates, menu.currency) + (await renderMadeWithEki(store)) + "</body>"));
   } catch (error) {
     const status = pageFailure(request, response, error);
@@ -2483,12 +2490,14 @@ export async function getPublicStoreProductPage(request: Request, response: Resp
   response.setHeader("Cache-Control", "public, max-age=60, s-maxage=300");
 
   try {
-    const [store, product, rates] = await Promise.all([
+    const [store, product, rates, menu] = await Promise.all([
       publicStoresService.getStoreBySlug(slug),
       publicStoresService.getStoreProductById(slug, productId),
       getExchangeRates(),
+      // This page is cached for everyone, so it never asks as a follower with early access.
+      publicStoresService.getMenu(slug).catch(() => null),
     ]);
-    const page = renderProductPage(store, product, await loadWebStoreFeatures(store));
+    const page = renderProductPage(store, product, await loadWebStoreFeatures(store), renderSameKitchen(store, { menu, foodstuffs: [], except: product.id }));
     response.status(200).send(page.replace("</body>", renderRatesInit(rates, product.currency) + "</body>"));
   } catch (error) {
     const status = pageFailure(request, response, error);

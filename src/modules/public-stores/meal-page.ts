@@ -81,7 +81,7 @@ function renderKitOffer(store: PublicStore, menu: PublicMenu, kit: DishKit): str
 }
 
 /** B03: size, choices, date, time and how to get it, then one button. */
-export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuMeal, appPrompts = false, kit: DishKit | null = null, lock: MealLock | null = null, ask = "", reviews = ""): string {
+export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuMeal, appPrompts = false, kit: DishKit | null = null, lock: MealLock | null = null, ask = "", reviews = "", more = ""): string {
   const data = orderData(menu, meal, lock);
   const locale = menu.kitchen.dateLocale;
   const price = (cents: number) => esc(menuMoney(cents, menu.currency, locale));
@@ -131,6 +131,7 @@ export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuM
         <p class="hint" style="margin-top:20px">Cooked by ${esc(menu.kitchen.name)}${menu.kitchen.businessAddress ? `, ${esc(menu.kitchen.businessAddress)}` : ""}. ${TERMS_LINKS}</p>
       </form>`}
       ${kit ? renderKitOffer(store, menu, kit) : ""}
+      ${lock ? "" : more}
       ${reviews}
     </div>
     ${closed ? "" : `<div class="meal-bar"><div class="meal-bar-inner">

@@ -57,6 +57,7 @@ export const vendorStorePreviewService = {
         city: true,
         country: true,
         verificationStatus: true,
+        sellingCategories: { where: { category: "HOME_COOK" }, select: { status: true } },
       },
     });
     if (!vendor) {
@@ -76,8 +77,13 @@ export const vendorStorePreviewService = {
         category: true,
         stock: true,
         status: true,
+        meal: { select: { productId: true } },
+        chefPackage: { select: { productId: true } },
+        experience: { select: { productId: true } },
       },
     });
+    // Food from a kitchen stays hidden until Eki approves that kitchen, even once it is published.
+    const kitchenOpen = vendor.sellingCategories?.[0]?.status === "APPROVED";
 
     return {
       vendorId: vendor.id,
@@ -100,7 +106,7 @@ export const vendorStorePreviewService = {
         category: p.category,
         stock: p.stock,
         status: p.status as "PUBLISHED" | "PENDING_ACTIVATION",
-        visibleToBuyers: p.status === "PUBLISHED",
+        visibleToBuyers: p.status === "PUBLISHED" && (kitchenOpen || !(p.meal || p.chefPackage || p.experience)),
       })),
     };
   },

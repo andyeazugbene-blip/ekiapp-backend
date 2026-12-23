@@ -62,6 +62,15 @@ describe("vendorStorePreviewService.getPreview", () => {
     expect(statusFilter).not.toContain("REJECTED");
   });
 
+  it("says a meal is hidden until Eki approves the kitchen, and shown after", async () => {
+    const meal = { id: "m1", title: "Egusi soup", description: null, priceInCents: 1200, currency: "GBP", images: [], category: null, stock: 0, status: "PUBLISHED", meal: { productId: "m1" } };
+    m.productFindMany.mockResolvedValue([meal]);
+    m.vendorFindUnique.mockResolvedValue({ ...VENDOR, sellingCategories: [{ status: "IN_REVIEW" }] });
+    expect((await vendorStorePreviewService.getPreview("user-1")).products[0].visibleToBuyers).toBe(false);
+    m.vendorFindUnique.mockResolvedValue({ ...VENDOR, sellingCategories: [{ status: "APPROVED" }] });
+    expect((await vendorStorePreviewService.getPreview("user-1")).products[0].visibleToBuyers).toBe(true);
+  });
+
   it("refuses a caller with no vendor profile", async () => {
     m.vendorFindUnique.mockResolvedValue(null);
     await expect(vendorStorePreviewService.getPreview("user-ghost")).rejects.toMatchObject({ statusCode: 403 });

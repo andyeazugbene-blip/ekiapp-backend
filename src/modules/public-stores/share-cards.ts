@@ -206,7 +206,7 @@ export function renderCardPage(card: CookingDayCard, format: CardFormat, base: s
   return renderSvgSharePage({
     storeName: card.storeName,
     storeSlug: card.storeSlug,
-    heading: "Share this cooking day",
+    heading: "Share your cooking day",
     label: `${card.storeName}: ${card.headline}. ${card.title}, ${card.dayLabel}.`,
     note: `This picture shows the cooking day ${card.asAt}. Once posted it can't change, so post a fresh one when things change. The link always opens the live page.`,
     message: `${card.headline}. ${card.title}, ${card.dayLabel}. Order here: ${card.url}`,

@@ -102,9 +102,9 @@ export const WIDGET_STYLES = `<style>
     .app-bar a:focus-visible,.app-bar button:focus-visible,.follow button:focus-visible,.follow input:focus-visible,.permission input:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
   </style>`;
 
-const APP_BAR_QUIET_DAYS = 14;
+/** Handbook AD01: closing the bar keeps it away for a week on that browser. */
+const APP_BAR_QUIET_DAYS = 7;
 
-/** Closing it keeps it away for two weeks on that browser. */
 /**
  * Reads the pass the Eki app adds after "#app=" when it opens a store page,
  * keeps it for this tab only, and takes it out of the address bar. An empty
@@ -157,7 +157,7 @@ export function renderFollow(store: PublicStore, features: WebStoreFeatures): st
   return `<div class="follow" id="eki-follow" data-slug="${esc(store.storeSlug)}">
       <button type="button" class="follow-btn" aria-expanded="false" aria-controls="eki-follow-form">Follow</button>
       <form class="follow-form" id="eki-follow-form" hidden novalidate>
-        <p>Save ${esc(store.storeName)} to your Eki account. We'll email you a code to check it's you.</p>
+        <p><strong>Follow ${esc(store.storeName)} on Eki for new menus and offers.</strong> We'll email you a code to check it's you.</p>
         <label>Email<input type="email" name="email" autocomplete="email" required /></label>
         <label class="follow-code" hidden>6-digit code<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" /></label>
         <button type="submit">Send code</button>
