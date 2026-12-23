@@ -34,6 +34,10 @@ describe("a buyer's wallet opens in their own money", () => {
     m.wallet.findUnique.mockResolvedValue(null); m.user.findUnique.mockResolvedValue({ country }); m.wallet.create.mockResolvedValue({});
     await buyerWalletService.getWallet("b"); expect(m.wallet.create).toHaveBeenCalledWith({ data: { buyerId: "b", currency } });
   });
+  it("leaves an empty wallet alone when the buyer's country is unknown", async () => {
+    m.user.findUnique.mockResolvedValue({ country: null }); m.wallet.findUnique.mockResolvedValue({ id: "w", currency: "cad", balance: 0 });
+    expect((await buyerWalletService.getWallet("b")).currency).toBe("cad"); expect(m.wallet.updateMany).not.toHaveBeenCalled();
+  });
   it("moves an old empty wallet, and leaves one with money alone", async () => {
     m.user.findUnique.mockResolvedValue({ country: "United Kingdom" }); m.wallet.updateMany.mockResolvedValue({ count: 1 });
     m.wallet.findUnique.mockResolvedValue({ id: "w", currency: "usd", balance: 0 }); expect((await buyerWalletService.getWallet("b")).currency).toBe("gbp");

@@ -1,16 +1,15 @@
 import type { BuyerWallet, BuyerWalletTxType, Prisma } from "@prisma/client";
 
-import { env } from "../../config/env";
 import { currencyFromCountry } from "../../shared/currency";
 import { getFxRate, isFxRateSupported, normalizeMoneyMinor } from "../../shared/fx-normalizer";
 
 type Credit = { buyerId: string; amount: number; currency: string; type: BuyerWalletTxType; description: string; paymentIntentId?: string };
 
-/** The currency a new wallet opens in: the buyer's own country's, when Eki has a reviewed rate for it. */
-export function walletCurrencyFor(country: string | null | undefined): string {
-  if (!country?.trim()) return env.defaultCurrency;
+/** The money of the buyer's own country, when it is known and Eki has a reviewed rate for it. */
+export function walletCurrencyFor(country: string | null | undefined): string | null {
+  if (!country?.trim()) return null;
   const currency = currencyFromCountry(country);
-  return isFxRateSupported(currency) ? currency.toLowerCase() : env.defaultCurrency;
+  return isFxRateSupported(currency) ? currency.toLowerCase() : null;
 }
 
 /**

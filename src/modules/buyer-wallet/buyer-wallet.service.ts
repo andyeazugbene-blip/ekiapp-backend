@@ -1,5 +1,6 @@
 import { Prisma, type BuyerWallet, type BuyerWalletTransaction } from "@prisma/client";
 
+import { env } from "../../config/env";
 import { logger } from "../../lib/logger";
 import { prisma } from "../../lib/prisma";
 import { CURSOR_ORDER_BY } from "../../shared/constants";
@@ -21,14 +22,14 @@ async function getOrCreateWallet(buyerId: string): Promise<BuyerWallet> {
   const currency = walletCurrencyFor((await prisma.user.findUnique({ where: { id: buyerId }, select: { country: true } }))?.country);
   if (existing) {
     // Wallets used to open in the server's default currency. One that never held money moves to the buyer's own.
-    if (existing.currency.toLowerCase() === currency) return existing;
+    if (!currency || existing.currency.toLowerCase() === currency) return existing;
     const moved = await prisma.buyerWallet.updateMany({ where: { id: existing.id, balance: 0, transactions: { none: {} } }, data: { currency } });
     return moved.count === 1 ? { ...existing, currency } : existing;
   }
 
   try {
     return await prisma.buyerWallet.create({
-      data: { buyerId, currency },
+      data: { buyerId, currency: currency ?? env.defaultCurrency },
     });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
