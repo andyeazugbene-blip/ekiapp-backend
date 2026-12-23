@@ -75,12 +75,14 @@ import { getMealBoxPage, getMealPlanPage } from "./modules/public-stores/meal-bo
 import { getJoinGroupPage, getOrganiserPage, getPointPage, getStartGroupPage } from "./modules/public-stores/group-pages";
 import { getBookingPage, getExperiencePage, getInvitePage } from "./modules/public-stores/booking-pages";
 import { apiRouter } from "./routes";
+import { realVisitor } from "./middlewares/real-visitor";
 import { getReceiptPage } from "./modules/public-site/receipts-page";
 
 export const app = express();
 
-// Trust first proxy (Vercel, Cloudflare, nginx) for correct req.ip in rate limiting
+// Trust the first proxy (Vercel) for correct req.ip in rate limiting, and see past Cloudflare when it is in front.
 app.set("trust proxy", 1);
+app.use(realVisitor);
 
 // Hide the default `X-Powered-By: Express` header on every response.
 // Set once here, so it doesn't depend on which security header rules a page gets below.
