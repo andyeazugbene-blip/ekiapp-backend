@@ -94,7 +94,7 @@ export async function getReceiptPage(request: Request, response: Response): Prom
   const expired = () => response.status(410).send(renderReceipt("This link has expired", [["What to do", "Open the receipt again from the Eki app"]]));
   let claims: jwt.JwtPayload;
   try {
-    claims = jwt.verify(String(request.params.token ?? ""), env.jwtSecret) as jwt.JwtPayload;
+    claims = jwt.verify(String(request.params.token ?? ""), env.jwtSecret, { algorithms: ["HS256"] }) as jwt.JwtPayload;
   } catch {
     expired();
     return;
