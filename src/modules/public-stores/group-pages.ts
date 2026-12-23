@@ -210,14 +210,14 @@ export async function getStartGroupPage(request: Request, response: Response): P
       <h1>Start a group order</h1>
       <p class="meal-lead">You choose the day and place, then share a link. Everyone picks and pays for their own food. You never pay for anyone else.</p>
       <form id="grp-form" novalidate>
-        <fieldset><legend>Which day?</legend><div id="grp-days"></div></fieldset>
-        <fieldset id="grp-way-box" hidden><legend>How will you all get the food?</legend><div id="grp-ways"></div></fieldset>
+        <fieldset><legend>Cooking day or date</legend><div id="grp-days"></div></fieldset>
+        <fieldset id="grp-way-box" hidden><legend>Collection point or delivery address</legend><div id="grp-ways"></div></fieldset>
         <fieldset id="grp-time-box" hidden><legend>What time?</legend><div class="slots" id="grp-times"></div></fieldset>
         <fieldset id="grp-address" hidden><legend>Where should it go?</legend><p class="hint">People see this address only after they pay.</p>
           <label class="line">Street address<input type="text" name="streetAddress" autocomplete="address-line1" maxlength="160" /></label>
           <div class="grid-2"><label class="line">Town or city<input type="text" name="city" autocomplete="address-level2" maxlength="80" /></label><label class="line">${esc(postcodeWord)}<input type="text" name="postcode" autocomplete="postal-code" maxlength="12" /></label></div>
         </fieldset>
-        <fieldset id="grp-by-box" hidden><legend>When should people order by?</legend><p class="hint" id="grp-by-hint"></p>
+        <fieldset id="grp-by-box" hidden><legend>Join by</legend><p class="hint" id="grp-by-hint"></p>
           <div class="grid-2"><label class="line">Day<input type="date" name="joinByDate" min="${addDays(localDay(new Date(), timeZone), 0)}" /></label><label class="line">Time<input type="time" name="joinByTime" /></label></div>
         </fieldset>
         <fieldset><legend>Your first name</legend><p class="hint">People see it on the link.</p><input type="text" name="name" autocomplete="given-name" maxlength="40" aria-label="Your first name" /></fieldset>
@@ -344,7 +344,7 @@ export async function getOrganiserPage(request: Request, response: Response): Pr
   const link = joinUrl(group.id);
   const words = `Join my group order from ${store.storeName} for ${longDay(dateToDay(group.date), menu.kitchen.dateLocale)}. Choose and pay for your own food by ${deadline(group.joinBy, menu)}: ${link}`;
   response.status(200).send(page("Your group order", `<header class="grp-head"><h1>Your group order from ${esc(store.storeName)}</h1><p>${open ? `People can join until ${esc(deadline(group.joinBy, menu))}.` : "No one new can join now."}</p></header>
-      ${open ? `<section class="oa"><h2>${request.query.new === "1" ? "Your link is ready. Share it now" : "Share your link"}</h2>
+      ${open ? `<section class="oa"><h2>${request.query.new === "1" ? "Your link is ready. Share it now" : "Share link again"}</h2>
         <div class="oa-row"><a class="grp-btn" id="grp-whatsapp" href="https://wa.me/?text=${encodeURIComponent(words)}" target="_blank" rel="noopener noreferrer">Send on WhatsApp</a><button type="button" class="second" data-copy="${esc(link)}">Copy link</button></div>
         <p class="oa-note" role="status"></p>
         <p style="margin:12px 0 0"><a href="/group/${esc(joinToken(group.id))}" style="font-weight:700;text-decoration:underline">Choose your own food</a></p></section>` : ""}
@@ -352,7 +352,7 @@ export async function getOrganiserPage(request: Request, response: Response): Pr
         ${people.length > 0 ? `<ul class="grp-people">${people.map((person) => `<li><span>${esc(person.name)}</span>${person.paid ? "<b>Paid</b>" : "<i>Paying now</i>"}</li>`).join("")}</ul>` : `<p style="margin:0">Names show here when people pay.</p>`}</section>
       ${groupFacts(group, menu, delivery, false)}
       <section class="oa"><h2>Keep this page</h2><p>It's private to you. Save the link to see who has joined later.</p>
-        <div class="oa-row"><button type="button" class="second" data-copy="${esc(organiserUrl(group.id))}">Copy my private link</button>${open ? `<button type="button" class="second" id="grp-close">Stop new people joining</button>` : ""}</div>
+        <div class="oa-row"><button type="button" class="second" data-copy="${esc(organiserUrl(group.id))}">Copy my private link</button>${open ? `<button type="button" class="second" id="grp-close">Close group early</button>` : ""}</div>
         <p class="oa-note" role="status"></p></section>
       <p class="grp-small">You're only charged for your own food. Everyone gets their own order page and code by email.</p>
       <script>(function(){

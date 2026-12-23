@@ -113,7 +113,7 @@ export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuM
       ${meal.ingredients ? `<details><summary>Ingredients</summary><p>${esc(meal.ingredients)}</p></details>` : ""}
       ${meal.storage ? `<p class="hint">${STORAGE_WORDS[meal.storage]}.${meal.useBy ? ` Use by ${esc(new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${meal.useBy}T00:00:00Z`)))}.` : ""}</p>` : ""}
       ${closed ? `<p class="menu-note is-closed">${menu.paused ? "This kitchen isn't taking new orders right now." : meal.soldOut ? "This meal is sold out." : lock?.open ? "This meal isn't available for this day." : "This group order has closed."}</p>
-      ${menu.paused || store.isTest || !meal.soldOut ? "" : renderAlertWidget({ slug: store.storeSlug, kind: "WAITLIST", id: meal.id, heading: "Missed out this time?", wording: waitlistWording(store.storeName, meal.title), button: "Email me once", done: "You're on the list." })}
+      ${menu.paused || store.isTest || !meal.soldOut ? "" : renderAlertWidget({ slug: store.storeSlug, kind: "WAITLIST", id: meal.id, heading: "Missed out this time?", wording: waitlistWording(store.storeName, meal.title), button: "Notify me next time", done: "You're on the list." })}
       ${appPrompts && !store.isTest ? `<p class="hint">App followers hear first when ${esc(store.storeName)} opens the next cooking day. <a href="/get-app">Follow in the app</a></p>` : ""}
       <p><a class="meal-back" href="${storeHref}#meals">See the rest of the menu →</a></p>` : `<form id="meal-form" novalidate>
         ${sizes}${groups}

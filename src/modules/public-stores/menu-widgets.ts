@@ -324,8 +324,8 @@ export function renderMenuSection(store: PublicStore, menu: PublicMenu): string 
 /** Tabs appear only when both sides have something to buy. */
 export function renderSectionTabs(store: PublicStore, newestFirst: "meals" | "foodstuffs"): string {
   return `<div class="tabs" role="tablist" aria-label="What this seller offers">
-        <button type="button" role="tab" id="tab-meals" aria-controls="meals">Meals</button>
-        <button type="button" role="tab" id="tab-foodstuffs" aria-controls="foodstuffs">Foodstuffs</button>
+        <button type="button" role="tab" id="tab-meals" aria-controls="meals">Meals &amp; experiences</button>
+        <button type="button" role="tab" id="tab-foodstuffs" aria-controls="foodstuffs">Shop Foodstuffs</button>
       </div>
       <script>
         document.addEventListener('DOMContentLoaded', function(){

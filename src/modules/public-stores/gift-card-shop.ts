@@ -121,7 +121,7 @@ async function renderAfter(sessionId: string): Promise<string | null> {
       <div class="gs-box"><h2>What happens next</h2><ul><li>They get an email with the code and your note.</li><li>Your receipt is in your email.</li><li>If it doesn't arrive, ask them to look in spam, then <a href="/support">contact us</a>.</li></ul><p class="gs-small"><a href="/gift-cards">Buy another gift card</a></p></div>`, NO_INDEX);
   }
   if (session.payment_status !== "paid") return page("Not paid yet", `<div class="gs-box"><h2>This gift card isn't paid for</h2><p class="gs-small">Nothing was sent. <a href="/gift-cards">Go back and try again</a>.</p></div>`, NO_INDEX);
-  return page("Confirming your payment", `<div class="gs-box"><h2>We're confirming your payment</h2><p class="gs-small">This usually takes a few seconds. This page updates on its own. You don't need to pay again.</p></div>`, `${NO_INDEX}<meta http-equiv="refresh" content="5" />`);
+  return page("Checking your payment", `<div class="gs-box"><h2>We're checking your payment</h2><p class="gs-small">Please don't pay again. This usually takes a few seconds. This page updates on its own.</p></div>`, `${NO_INDEX}<meta http-equiv="refresh" content="5" />`);
 }
 
 export async function getGiftCardShop(request: Request, response: Response): Promise<void> {
