@@ -434,11 +434,13 @@ function renderHomeLayout(page: PageDefinition): string {
     .fcard-icon{width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0}
     .fcard-text h4{margin:0;font-size:11px;font-weight:800;color:#111}
     .fcard-text p{margin:1px 0 0;font-size:9px;color:#6b7280}
-    .fcard-badge{position:absolute;background:#fff;border-radius:12px;padding:8px 14px;box-shadow:0 6px 20px rgba(0,0,0,.1);z-index:1;display:flex;align-items:center;gap:6px;font-size:10px;font-weight:700}
+    .fcard-badge{position:absolute;background:#fff;border-radius:12px;padding:8px 14px;box-shadow:0 6px 20px rgba(0,0,0,.1);z-index:1;display:flex;align-items:center;gap:8px;font-size:11px;font-weight:700;line-height:1.35;color:#111;white-space:nowrap}
+    .fcard-badge small{display:block;font-size:9px;font-weight:400;color:#6b7280}
     .fcard-badge .bdot{width:8px;height:8px;border-radius:99px;display:inline-block}
-    .fc-tl{top:20px;left:-30px}.fc-ml{top:160px;left:-50px}.fc-bl{bottom:100px;left:-20px}
-    .fc-tr{top:20px;right:-30px}.fc-mr{top:180px;right:-50px}.fc-br{bottom:100px;right:-20px}
-    .fb-tl{top:70px;left:-70px}.fb-tr{top:50px;right:-80px}.fb-b{bottom:30px;left:50%;transform:translateX(-50%)}
+    .fc-tl{top:20px;left:20px}.fc-ml{top:170px;left:0}.fc-bl{bottom:90px;left:16px}
+    .fc-tr{top:20px;right:10px}.fc-mr{top:170px;right:0}.fc-br{bottom:90px;right:6px}
+    .fb-tl{top:106px;left:0}.fb-tr{top:106px;right:0}.fb-b{bottom:22px;left:0}
+    @media(max-width:1240px){.fcard,.fcard-badge{display:none}}
 
     /* ── Features ── */
     .features-band{padding:80px 0 72px;background:#f9fafb}
@@ -565,7 +567,7 @@ function renderHomeLayout(page: PageDefinition): string {
         <p class="hero-intro">All in one place for Africans, Caribbeans, and people who love authentic foodstuff. Buy, sell, and receive your favourites in one app.</p>
         <div class="hero-actions">
           <a class="btn-app" href="https://apps.apple.com/app/id6776307497" aria-label="Download on App Store">
-            <span class="btn-app-icon">&#xF8FF;</span>
+            <svg class="btn-app-icon" viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M17.05 12.54c-.03-2.6 2.12-3.85 2.22-3.91-1.21-1.77-3.09-2.01-3.76-2.04-1.6-.16-3.12.94-3.93.94-.81 0-2.06-.92-3.39-.89-1.74.03-3.35 1.01-4.25 2.57-1.81 3.14-.46 7.8 1.3 10.35.86 1.25 1.89 2.65 3.24 2.6 1.3-.05 1.79-.84 3.36-.84 1.57 0 2.01.84 3.39.81 1.4-.02 2.28-1.27 3.14-2.53.99-1.45 1.4-2.85 1.42-2.92-.03-.01-2.72-1.04-2.74-4.14zM14.47 4.9c.72-.87 1.2-2.08 1.07-3.28-1.03.04-2.28.69-3.02 1.56-.66.77-1.24 2-1.09 3.17 1.15.09 2.32-.58 3.04-1.45z"/></svg>
             <span class="btn-app-text">
               <span class="btn-small">Download on the</span>
               <span class="btn-main">App Store</span>
@@ -583,9 +585,9 @@ function renderHomeLayout(page: PageDefinition): string {
       </div>
       <div class="hero-showcase" aria-label="Eki app preview">
         <!-- Floating badge cards -->
-        <div class="fcard-badge fb-tl"><span class="bdot" style="background:#4ade80"></span> Verified vendor<br><span style="font-weight:400;font-size:8px;color:#6b7280">Safe to buy from</span></div>
-        <div class="fcard-badge fb-tr"><span class="bdot" style="background:#f87171"></span> Live tracking<br><span style="font-weight:400;font-size:8px;color:#6b7280">Know your order status</span></div>
-        <div class="fcard-badge fb-b"><span class="bdot" style="background:#fbbf24"></span> Secure checkout<br><span style="font-weight:400;font-size:8px;color:#6b7280">No random transfers</span></div>
+        <div class="fcard-badge fb-tl"><span class="bdot" style="background:#4ade80"></span><span>Verified vendor<small>Safe to buy from</small></span></div>
+        <div class="fcard-badge fb-tr"><span class="bdot" style="background:#f87171"></span><span>Live tracking<small>Know your order status</small></span></div>
+        <div class="fcard-badge fb-b"><span class="bdot" style="background:#fbbf24"></span><span>Secure checkout<small>No random transfers</small></span></div>
 
         <!-- Floating product cards - left -->
         <div class="fcard fc-tl">
