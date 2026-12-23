@@ -83,6 +83,7 @@ export async function ordersFor(vendorId: string, date: string): Promise<{ sure:
   }));
   const unpaid: PrepOrder[] = [];
   for (const row of manual) {
+    if (row.payment === "TAP") continue;
     if (row.payment === "LINK" && ((row.orderId && linked.has(row.orderId)) || !row.linkExpiresAt || row.linkExpiresAt < new Date())) continue;
     (row.payment === "PAID_OUTSIDE" ? sure : unpaid).push({
       id: row.id, kind: "MANUAL", number: row.reference, buyer: row.buyerName, from: row.fromTime, to: row.toTime, fulfilment: row.fulfilment === "LOCAL_DELIVERY" ? "LOCAL_DELIVERY" : "COLLECTION", address: row.deliveryAddress, place: null,
@@ -250,7 +251,7 @@ export const kitchenPrepService = {
     const to = dayToDate(addDays(today, 60));
     const [orderDays, manualDays] = await Promise.all([
       prisma.order.groupBy({ by: ["fulfilOn"], where: { vendorId: vendor.id, fulfilOn: { gte: dayToDate(today), lte: to }, status: { in: [...AWAITING_HANDOVER, "DELIVERED", "COMPLETED"] } }, _count: { _all: true } }),
-      prisma.kitchenManualOrder.groupBy({ by: ["date"], where: { vendorId: vendor.id, date: { gte: dayToDate(today), lte: to }, cancelledAt: null, payment: { not: "LINK" } }, _count: { _all: true } }),
+      prisma.kitchenManualOrder.groupBy({ by: ["date"], where: { vendorId: vendor.id, date: { gte: dayToDate(today), lte: to }, cancelledAt: null, payment: { notIn: ["LINK", "TAP"] } }, _count: { _all: true } }),
     ]);
     const counts = new Map<string, number>();
     for (const row of orderDays) if (row.fulfilOn) counts.set(dateToDay(row.fulfilOn), row._count._all);

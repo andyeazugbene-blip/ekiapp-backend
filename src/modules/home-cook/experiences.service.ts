@@ -31,6 +31,7 @@ import { marketFoodRulesService } from "./market-food-rules.service";
 import { monthlyDate } from "./meal-box-dates";
 import { AWAITING_HANDOVER } from "./meal-handover";
 import { timeClash } from "./service-calendar";
+import { ticketCodeOf } from "./ticket-code";
 
 const HOUR = 3_600_000;
 const INVITE = "session-invite";
@@ -473,7 +474,7 @@ export const experiencesService = {
     const session = await ownSession(vendor.id, id);
     if (session.status !== "OPEN") throw new AppError("This date isn't on.", 409);
     if (dateToDay(session.date) !== localDay(new Date(), profile.timeZone)) throw new AppError("Check-in opens on the day of the event.", 409, undefined, "NOT_TODAY");
-    const code = typeof input.code === "string" ? input.code.trim().toUpperCase().replace(/[^A-Z0-9]/g, "") : "";
+    const code = typeof input.code === "string" ? ticketCodeOf(input.code) : "";
     const ticket = await prisma.ticket.findFirst({
       where: { sessionId: id, ...(code ? { code } : { id: requiredText(input.ticketId, "Guest", 60) }), order: { status: { in: AWAITING_HANDOVER }, payment: { status: "SUCCEEDED" } } },
     });
@@ -482,10 +483,17 @@ export const experiencesService = {
       throw new AppError("This ticket is for another date.", 404, undefined, "TICKET_OTHER_DATE");
     }
     if (!ticket) throw new AppError(code ? "No ticket with this code for this date." : "Guest not found", 404, undefined, "TICKET_NOT_FOUND");
-    if (input.undo === true) await prisma.ticket.update({ where: { id: ticket.id }, data: { checkedInAt: null } });
-    else if (!ticket.checkedInAt) await prisma.ticket.update({ where: { id: ticket.id }, data: { checkedInAt: new Date() } });
-    else return { ...(await this.guests(userId, id)), already: true };
-    return this.guests(userId, id);
+    if (input.undo === true) {
+      await prisma.ticket.update({ where: { id: ticket.id }, data: { checkedInAt: null } });
+      return this.guests(userId, id);
+    }
+    // Only one of two phones at the door can let the same ticket in.
+    const letIn = (await prisma.ticket.updateMany({ where: { id: ticket.id, checkedInAt: null }, data: { checkedInAt: new Date() } })).count === 1;
+    const list = await this.guests(userId, id);
+    const guest = list.guests.find((entry) => entry.id === ticket.id);
+    const { checkedInAt } = await prisma.ticket.findUniqueOrThrow({ where: { id: ticket.id }, select: { checkedInAt: true } });
+    const at = new Intl.DateTimeFormat("en-GB", { timeZone: profile.timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(checkedInAt ?? new Date());
+    return { ...list, ...(letIn ? {} : { already: true }), scanned: { id: ticket.id, name: guest?.name ?? "Guest", dietary: guest?.dietary ?? null, at } };
   },
 
   // ---------- Buying seats (E05) ----------

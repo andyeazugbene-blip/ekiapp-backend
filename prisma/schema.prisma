@@ -5120,6 +5120,7 @@ model SellerPermission {
   wordingVersion String
   source         String // web_checkout
   orderId        String? // counts only once this order is paid
+  destination    String? // the phone number agreed to, for WHATSAPP
   grantedAt      DateTime
   withdrawnAt    DateTime?
   vendor         Vendor    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
@@ -5129,6 +5130,7 @@ model SellerPermission {
 
   @@unique([vendorId, userId, channel])
   @@index([userId])
+  @@index([destination])
 }
 
 // Home Cook handbook, 19 Dec 2026, stage 2: seller categories, country food rules and food checks.
@@ -5232,6 +5234,8 @@ model HomeCookProfile {
   cookingStyle        String?
   serviceArea         String?
   sellerLanguage      String           @default("en")
+  // The kitchen's location at Stripe, for tapped cards.
+  tapLocationId       String?
   registrationAnswer  String? // YES | WAITING | NOT_YET | NOT_SURE
   methods             HomeCookMethod[] @default([])
   buyerChannels       String[]         @default([])
@@ -5589,6 +5593,8 @@ enum ManualPayment {
   PAID_OUTSIDE
   UNPAID
   LINK
+  // Tapped on the cook's phone at a stall. Always has its Eki order.
+  TAP
 }
 
 /// An order the cook took outside Eki. It uses the kitchen's places and shows
@@ -6232,7 +6238,7 @@ model SellerCampaign {
   status      String                    @default("DRAFT")
   audience    String
   productId   String?
-  /// BEST (one channel per buyer), APP or EMAIL
+  /// BEST (one channel per buyer, never WhatsApp), APP, EMAIL or WHATSAPP
   channel     String                    @default("BEST")
   title       String
   message     String
@@ -6264,7 +6270,7 @@ model SellerCampaignRecipient {
   campaignId String
   vendorId   String
   userId     String
-  /// APP or EMAIL
+  /// APP, EMAIL or WHATSAPP
   channel    String
   /// WAITING, SENT, FAILED or SKIPPED
   status     String         @default("WAITING")

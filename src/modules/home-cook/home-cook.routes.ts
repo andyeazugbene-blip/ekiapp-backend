@@ -440,6 +440,12 @@ homeCookRouter.post("/me/stalls/:id/status", asyncHandler(async (request, respon
 homeCookRouter.post("/me/stalls/:id/cancel", asyncHandler(async (request, response) => {
   response.json(await stallsService.cancel(userId(request), id(request), body(request)));
 }));
+homeCookRouter.get("/me/stalls/:id/tap", asyncHandler(async (request, response) => {
+  response.json(await stallsService.tapState(userId(request), id(request)));
+}));
+homeCookRouter.post("/me/stalls/:id/tap/key", asyncHandler(async (request, response) => {
+  response.set("Cache-Control", "no-store").json(await stallsService.tapKey(userId(request), id(request)));
+}));
 homeCookRouter.post("/me/stalls/:id/sales", asyncHandler(async (request, response) => {
   response.status(201).json(await stallsService.addSale(userId(request), id(request), body(request)));
 }));

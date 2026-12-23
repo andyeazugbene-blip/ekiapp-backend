@@ -2052,6 +2052,7 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
           country: String(formData.get('country') || '').trim(),
           promoCode: promoCode && promoHelps ? promoCode : undefined,
           sellerEmailOptIn: formData.get('sellerEmailOptIn') === 'yes',
+          sellerWhatsAppOptIn: formData.get('sellerWhatsAppOptIn') === 'yes',
           items: cart
         };
         // Meals only, and only sent when a code was typed.

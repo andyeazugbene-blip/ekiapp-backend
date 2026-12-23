@@ -31,6 +31,8 @@ import { escrowHealthService } from "../paystack/escrow-health.service";
 import { reconciliationService } from "../ledger/reconciliation.service";
 import { paymentAnomalyService } from "../ledger/payment-anomaly.service";
 import { failPendingOrderAndReleaseStock } from "../orders/pending-order-stock.service";
+import { isTap } from "../public-stores/tap-kind";
+import { cancelUnpaidCheckout } from "../public-stores/unpaid-checkout";
 import { fulfilmentDelayService } from "../community-buy/fulfilment-delay.service";
 import { enqueueEmail } from "../../lib/email-queue";
 import { checkPushReceipts } from "../../lib/expo-push";
@@ -297,12 +299,17 @@ async function runCartCleanup() {
   const cutoff = new Date(Date.now() - 30 * 60 * 1000);
   const staleOrders = await prisma.order.findMany({
     where: { status: "PENDING", createdAt: { lt: cutoff }, payment: { status: "PENDING" } },
-    include: { items: { select: { productId: true, quantity: true, kitParts: true } }, payment: { select: { id: true } } },
+    include: { items: { select: { productId: true, quantity: true, kitParts: true } }, payment: { select: { id: true } }, checkout: { select: { metadata: true } } },
   });
   let restored = 0;
   for (const order of staleOrders) {
     try {
       if (!order.payment) continue;
+      // A tapped card must be closed at Stripe first, or it could still be charged with no order behind it.
+      if (order.checkoutId && isTap(order.checkout?.metadata)) {
+        if (await cancelUnpaidCheckout(order.checkoutId)) restored++;
+        continue;
+      }
       const released = await prisma.$transaction((tx) =>
         failPendingOrderAndReleaseStock(tx, {
           orderId: order.id,

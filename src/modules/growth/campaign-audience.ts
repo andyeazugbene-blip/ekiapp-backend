@@ -9,20 +9,21 @@ import { AppError } from "../../shared/errors/app-error";
 import { launchSettingsService } from "../admin/launch-settings.service";
 import { MARKETING_AUTOMATION_TYPES } from "../automation/automation.types";
 import { BUYER_COUNTED_ORDER_STATUSES, loadVendorBuyerStats, splitByPermission, type OfferExclusionReason } from "../vendors/vendor-offer-audience.service";
+import { whatsAppOn } from "./whatsapp-allowance";
 
 export const CAMPAIGN_AUDIENCES = [
   "all_buyers", "recent_buyers", "repeat_buyers", "first_time_buyers",
   "lapsed_30", "lapsed_60", "lapsed_90", "bought_item", "followers", "waiting", "event_guests",
 ] as const;
 export type CampaignAudience = (typeof CAMPAIGN_AUDIENCES)[number];
-export const CAMPAIGN_CHANNELS = ["BEST", "APP", "EMAIL"] as const;
+export const CAMPAIGN_CHANNELS = ["BEST", "APP", "EMAIL", "WHATSAPP"] as const;
 export type CampaignChannel = (typeof CAMPAIGN_CHANNELS)[number];
 
 export type LeftOutReason = OfferExclusionReason | "recently_messaged" | "not_on_this_channel";
 export interface CampaignReach {
   /** People in the group, before anyone is left out. */
   matched: number;
-  people: { userId: string; channel: "APP" | "EMAIL" }[];
+  people: { userId: string; channel: "APP" | "EMAIL" | "WHATSAPP" }[];
   leftOut: Partial<Record<LeftOutReason, number>>;
 }
 
@@ -88,21 +89,24 @@ export async function reachOf(
   const now = options.now ?? new Date();
   const people = [...new Set(userIds)].filter((id) => id !== vendor.userId).map((buyerId) => ({ buyerId }));
   const gapDays = await launchSettingsService.get("CAMPAIGN_GAP_DAYS");
+  const whatsApp = channel === "WHATSAPP" && !vendor.isTest && (await whatsAppOn());
   const [allowed, recent, phones] = await Promise.all([
-    splitByPermission(vendor.id, vendor.isTest, people),
+    splitByPermission(vendor.id, vendor.isTest, people, { whatsApp }),
     gapDays > 0 ? recentlyMessaged(vendor.id, people.map((row) => row.buyerId), new Date(now.getTime() - gapDays * DAY), options.campaignId) : new Set<string>(),
     prisma.pushToken.findMany({ where: { userId: { in: people.map((row) => row.buyerId) } }, select: { userId: true }, distinct: ["userId"] }),
   ]);
   const byApp = new Set(allowed.recipients.map((row) => row.buyerId));
   const byEmail = new Set(allowed.emailRecipients.map((row) => row.buyerId));
+  const byWhatsApp = new Set(allowed.whatsAppRecipients.map((row) => row.buyerId));
   const hasPhone = new Set(phones.map((row) => row.userId));
   const leftOut: CampaignReach["leftOut"] = { ...allowed.excluded };
   const skip = (reason: LeftOutReason) => { leftOut[reason] = (leftOut[reason] ?? 0) + 1; };
   const reached: CampaignReach["people"] = [];
   for (const { buyerId } of people) {
-    if (!byApp.has(buyerId) && !byEmail.has(buyerId)) continue;
-    // One channel each: a phone alert first, then email, then the notice waiting in the app.
-    const pick = channel === "APP" ? (byApp.has(buyerId) ? "APP" : null)
+    if (!byApp.has(buyerId) && !byEmail.has(buyerId) && !byWhatsApp.has(buyerId)) continue;
+    // One channel each: a phone alert first, then email, then the notice waiting in the app. WhatsApp costs money, so only when the seller chose it.
+    const pick = channel === "WHATSAPP" ? (byWhatsApp.has(buyerId) ? "WHATSAPP" : null)
+      : channel === "APP" ? (byApp.has(buyerId) ? "APP" : null)
       : channel === "EMAIL" ? (byEmail.has(buyerId) ? "EMAIL" : null)
         : byApp.has(buyerId) && (hasPhone.has(buyerId) || !byEmail.has(buyerId)) ? "APP" : "EMAIL";
     if (!pick) skip("not_on_this_channel");

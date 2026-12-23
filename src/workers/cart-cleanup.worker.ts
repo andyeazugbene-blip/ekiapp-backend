@@ -4,6 +4,8 @@ import { logger } from "../lib/logger";
 import { prisma } from "../lib/prisma";
 import { getRedisConnection } from "../lib/redis";
 import { failPendingOrderAndReleaseStock } from "../modules/orders/pending-order-stock.service";
+import { isTap } from "../modules/public-stores/tap-kind";
+import { cancelUnpaidCheckout } from "../modules/public-stores/unpaid-checkout";
 
 const QUEUE_NAME = "cart-cleanup";
 const STALE_ORDER_MINUTES = 30; // Orders pending for >30 min with no payment
@@ -27,6 +29,7 @@ async function processCartCleanup(_job: Job<CartCleanupJobData>): Promise<void> 
     include: {
       items: { select: { productId: true, quantity: true, kitParts: true } },
       payment: { select: { id: true, stripePaymentIntentId: true } },
+      checkout: { select: { metadata: true } },
     },
   });
 
@@ -40,6 +43,11 @@ async function processCartCleanup(_job: Job<CartCleanupJobData>): Promise<void> 
   for (const order of staleOrders) {
     try {
       if (!order.payment) continue;
+      // A tapped card must be closed at Stripe first, or it could still be charged with no order behind it.
+      if (order.checkoutId && isTap(order.checkout?.metadata)) {
+        if (await cancelUnpaidCheckout(order.checkoutId)) restoredCount++;
+        continue;
+      }
       const restored = await prisma.$transaction((tx) =>
         failPendingOrderAndReleaseStock(tx, {
           orderId: order.id,

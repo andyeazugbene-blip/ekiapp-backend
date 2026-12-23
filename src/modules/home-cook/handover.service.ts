@@ -11,11 +11,9 @@ import { localDay } from "./home-cook-eligibility";
 import { requireKitchen } from "./home-cook-setup.service";
 import { requiredText, type Input } from "./input";
 import { dateToDay, dayToDate, momentOf } from "./kitchen-calendar";
-import { AWAITING_HANDOVER, handoverCode, handoverOf, kitchenTimeZone } from "./meal-handover";
+import { AWAITING_HANDOVER, handoverCode, handoverOf, kitchenTimeZone, REPORT_WINDOW_HOURS } from "./meal-handover";
 
 const HOUR = 3_600_000;
-/** With no code from the buyer, they get this long to say something is wrong before the cook is paid. */
-export const REPORT_WINDOW_HOURS = 24;
 /** Food the cook marked ready but nobody closed. */
 const FORGOTTEN_DAYS = 3;
 const LATE_PARCEL_DAYS = 7;

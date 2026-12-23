@@ -13,9 +13,11 @@ import { experiencesService, readInviteToken } from "../home-cook/experiences.se
 import { blockersFor } from "../home-cook/home-cook-eligibility";
 import { loadKitchen } from "../home-cook/home-cook-setup.service";
 import { dateToDay } from "../home-cook/kitchen-calendar";
+import { ticketSquareText } from "../home-cook/ticket-code";
 import { createGuestAccount } from "./guest-account";
 import { shareOf } from "./share-results";
 import { giftCardBox, readGiftCardCode } from "./gift-card-box";
+import { qrPath } from "./qr-code";
 import { TERMS_LINKS } from "./menu-widgets";
 import { readOrderTrackToken } from "./order-track-link";
 import { calendarFile, eventUrl, renderHost, renderMoreEvents, renderShareEvent, type EventCard } from "./event-extras";
@@ -78,6 +80,7 @@ const STYLES = `<style>
   .bk-msg{padding:10px 12px;border-radius:10px;margin-bottom:8px;font-size:15px;white-space:pre-wrap;max-width:85%}
   .bk-msg.me{background:#e8f3ec;margin-left:auto}.bk-msg.them{background:#f3f4f6}.bk-msg.eki{background:#fff4e5;max-width:100%}
   .bk-msg small{display:block;font-size:12px;color:#6b7280;margin-top:4px}
+  .bk-square{display:block;width:100%;max-width:220px;height:auto;margin:12px auto;background:#fff;border-radius:10px}
   .bk-code{font-family:ui-monospace,Menlo,monospace;font-size:28px;font-weight:800;letter-spacing:.18em;padding:12px;border:2px dashed #134f3b;border-radius:10px;text-align:center;margin:8px 0}
   .bk input:focus-visible,.bk button:focus-visible,.bk a:focus-visible,.bk-dialog *:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
   .svc{margin:28px 0}.svc h2{font-size:22px;margin:0 0 6px}.svc>p{margin:0 0 16px;color:#4b5563}
@@ -653,6 +656,11 @@ export async function postSessionCheckout(request: Request, response: Response):
 
 type TicketView = NonNullable<Awaited<ReturnType<typeof experiencesService.ticketsFor>>>;
 
+/** What the host's camera reads at the door. The white edge is part of the code. */
+function ticketSquare(code: string, guest: string): string {
+  return `<svg class="bk-square" viewBox="0 0 200 200" role="img" aria-label="Ticket to scan for ${esc(guest)}"><rect width="200" height="200" fill="#fff"/><path fill="#0b1f17" d="${qrPath(ticketSquareText(code), 24, 24, 152)}"/></svg>`;
+}
+
 /** Set once the event is over: the review form, and what else this host has planned. */
 export interface AfterEvent { storeSlug: string; review: string; more: EventCard[] }
 
@@ -670,7 +678,7 @@ export function renderTicketPage(view: TicketView, token: string, storeName: str
     </div>
     ${extra.review}
     ${over || cancelled ? renderMoreEvents(extra.storeSlug, "See next dates", extra.more) : ""}
-    ${view.tickets.length > 0 && !cancelled && !over ? `<div class="bk-box"><h2>Your tickets</h2><p class="bk-muted" style="margin:0 0 8px">Show a code at the door, or give your name.</p>${view.tickets.map((ticket, index) => `<div style="margin-bottom:12px"><strong>${esc(ticket.guestName ?? `Guest ${index + 1}`)}</strong>${ticket.checkedIn ? ' <span class="bk-chip">Checked in</span>' : ""}<div class="bk-code">${esc(ticket.code)}</div></div>`).join("")}</div>` : ""}
+    ${view.tickets.length > 0 && !cancelled && !over ? `<div class="bk-box"><h2>Your tickets</h2><p class="bk-muted" style="margin:0 0 8px">Show the square or the code at the door, or give your name.</p>${view.tickets.map((ticket, index) => `<div style="margin-bottom:12px"><strong>${esc(ticket.guestName ?? `Guest ${index + 1}`)}</strong>${ticket.checkedIn ? ' <span class="bk-chip">Checked in</span>' : ""}${ticket.checkedIn ? "" : ticketSquare(ticket.code, ticket.guestName ?? `Guest ${index + 1}`)}<div class="bk-code">${esc(ticket.code)}</div></div>`).join("")}</div>` : ""}
     ${view.refundPercentNow !== null && !cancelled ? `<div class="bk-box"><h2>Can't come?</h2><p class="bk-muted" style="margin:0 0 12px">${view.movedFrom ? "The date changed, so you can get all your money back." : esc(view.termsInWords)}</p><button class="bk-btn danger" type="button" id="cancel" data-percent="${view.refundPercentNow}">Cancel my seats${view.refundPercentNow > 0 ? ` (${view.refundPercentNow}% back)` : ""}</button></div>` : ""}
     ${view.canReport ? `<details class="bk-box"><summary style="cursor:pointer;font-weight:700">Report a problem</summary><form id="report-form" novalidate style="margin-top:12px"><p class="bk-muted">If anyone is in danger, call the emergency services first.</p><label>What's wrong?<select name="about"><option value="NOT_AS_AGREED">It wasn't as described</option><option value="FOOD_SAFETY">Someone got ill or had a reaction</option><option value="PERSONAL_SAFETY">I felt unsafe</option></select></label><label>What happened<textarea name="description" maxlength="2000" required></textarea></label><button class="bk-btn danger" type="submit">Send to Eki</button></form></details>` : ""}
     <p class="bk-note" id="note" role="alert"></p><p class="bk-ok" id="ok" role="status"></p>
