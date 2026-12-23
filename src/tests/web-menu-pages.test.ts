@@ -48,6 +48,9 @@ beforeEach(() => {
   vi.spyOn(newBuyerOfferService, "publicOffer").mockResolvedValue(null);
   vi.spyOn(prisma.order, "findUnique").mockResolvedValue(null);
   vi.spyOn(prisma.kit, "findFirst").mockResolvedValue(null);
+  vi.spyOn(prisma.review, "findMany").mockResolvedValue([]);
+  vi.spyOn(prisma.review, "count").mockResolvedValue(0);
+  vi.spyOn(prisma.review, "aggregate").mockResolvedValue({ _avg: { rating: null } } as never);
   vi.spyOn(homeCookPageData, "linkedOrder").mockResolvedValue(null);
   vi.spyOn(publicStoresService, "getStoreBySlug").mockResolvedValue(store as never);
   vi.spyOn(publicStoresService, "listStoreProducts").mockResolvedValue({ items: [], nextCursor: null } as never);
@@ -141,6 +144,8 @@ describe("a meal page", () => {
 
 it("after payment every order is listed with its own link and collection details", async () => {
   vi.spyOn(publicStoresService, "getStoreOrdersByCheckoutSession").mockResolvedValue({ paid: true, orders: [placed("a", "Fri 8 Jan, 16:00 to 18:00"), placed("b", "Sat 9 Jan, 12:00 to 13:00")] } as never);
+  vi.spyOn(prisma.order, "findMany").mockResolvedValue([]);
+  vi.spyOn(prisma.orderGift, "findFirst").mockResolvedValue(null);
   const text = await page("/store/ada/confirmed?session_id=cs_1");
   for (const words of ["/track/a", "/track/b", "Fri 8 Jan, 16:00 to 18:00", "Sat 9 Jan, 12:00 to 13:00", "1 Market Row, Leeds", "Blue door"]) expect(text).toContain(words);
 });

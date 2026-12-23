@@ -61,6 +61,11 @@ const STYLES = `<style>
   .bk input,.bk select,.bk textarea,.bk-dialog input,.bk-dialog select,.bk-dialog textarea{display:block;width:100%;min-height:48px;margin-top:4px;padding:10px 12px;border:1px solid #cbd8ce;border-radius:8px;font:inherit;font-size:16px;background:#fff}
   .bk textarea,.bk-dialog textarea{min-height:88px;resize:vertical}
   .bk-two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .bk-tips{border:0;margin:0 0 12px;padding:0;display:flex;flex-wrap:wrap;gap:8px}.bk-tips legend{padding:0;margin-bottom:8px;font-weight:600}
+  .bk-tips label{margin:0;position:relative;cursor:pointer}.bk-tips input{position:absolute;opacity:0;width:100%;height:100%;min-height:0;margin:0;cursor:pointer}
+  .bk-tips span{display:flex;align-items:center;min-height:44px;padding:0 16px;border:1px solid #cbd8ce;border-radius:10px;font-weight:600}
+  .bk-tips input:checked+span{background:#134f3b;border-color:#134f3b;color:#fff}.bk-tips input:focus-visible+span{outline:3px solid #7fb89a;outline-offset:2px}
+  #tip-other[hidden]{display:none}
   .bk-btn{display:block;width:100%;min-height:52px;border:0;border-radius:10px;background:#134f3b;color:#fff;font:inherit;font-size:16px;font-weight:700;cursor:pointer;text-align:center;text-decoration:none;line-height:52px}
   .bk-btn.ghost{background:#fff;color:#134f3b;border:1px solid #134f3b}
   .bk-btn.danger{background:#fff;color:#b42318;border:1px solid #f1b8b2}
@@ -374,6 +379,11 @@ function renderBooking(view: BuyerBooking, token: string, buyer: { firstName: st
   }
   if (view.canConfirm) parts.push(`<div class="bk-box"><h2>How did it go?</h2><p class="bk-muted" style="margin:0 0 12px">If all went well, confirm it and the seller is paid now. If something was wrong, tell us within 24 hours of them marking it done.</p><button class="bk-btn" type="button" data-act="confirm">It went well</button></div>`);
   if (review) parts.push(review);
+  if (view.tip?.givenInCents) parts.push(`<div class="bk-box"><h2>Your tip</h2><p class="bk-muted" style="margin:0">You gave ${esc(view.storeName)} ${money(view.tip.givenInCents, view.currency)}. Thank you.</p></div>`);
+  else if (view.tip) parts.push(`<form class="bk-box" id="tip-form" novalidate><h2>Add a tip</h2><p class="bk-muted" style="margin:0 0 12px">Only if you'd like to thank ${esc(view.storeName)}.</p>
+      <fieldset class="bk-tips"><legend>Choose an amount</legend>${view.tip.choices.map((cents) => `<label><input type="radio" name="tip" value="${cents}" /><span>${money(cents, view.currency)}</span></label>`).join("")}<label><input type="radio" name="tip" value="other" /><span>Other</span></label></fieldset>
+      <label id="tip-other" hidden>Your amount (${esc(view.currency.toUpperCase())})<input name="other" type="text" inputmode="decimal" autocomplete="off" maxlength="7" /></label>
+      <button class="bk-btn ghost" type="submit">Add a tip</button><p class="bk-small">You pay by card on the next page.</p></form>`);
   if (view.status === "COMPLETED") parts.push(`<div class="bk-box"><h2>Book again</h2><p class="bk-muted" style="margin:0 0 12px">Choose a new date. Your past booking stays here.</p><a class="bk-btn ghost" href="/store/${encodeURIComponent(view.storeSlug)}#book">Book ${esc(view.storeName)} again</a></div>`);
   parts.push(`<div class="bk-box"><h2>Messages</h2><div id="msgs">${view.messages.length === 0 ? `<p class="bk-muted" style="margin:0 0 10px">No messages yet.</p>` : view.messages.map((message) => `<div class="bk-msg ${message.from === "BUYER" ? "me" : message.from === "EKI" ? "eki" : "them"}">${esc(message.body)}<small>${message.from === "BUYER" ? "You" : message.from === "EKI" ? "Eki" : esc(view.storeName)}</small></div>`).join("")}</div>
     ${view.status !== "CLOSED" ? `<form id="msg-form" novalidate><label>Write a message<textarea name="body" maxlength="1000"></textarea></label><button class="bk-btn ghost" type="submit">Send</button></form>` : ""}</div>`);
@@ -407,6 +417,20 @@ function renderBooking(view: BuyerBooking, token: string, buyer: { firstName: st
       if(!data.body){ note.textContent = 'Write a message first.'; return; }
       button.disabled = true; post(base + 'message', data).then(function(){ location.reload(); }).catch(function(e){ fail(e, button); });
     });
+    var tip = document.getElementById('tip-form');
+    if(tip){
+      var other = document.getElementById('tip-other');
+      tip.addEventListener('change', function(){ var on = tip.querySelector('input[name=tip]:checked'); other.hidden = !on || on.value !== 'other'; note.textContent = ''; });
+      tip.addEventListener('submit', function(event){
+        event.preventDefault();
+        var on = tip.querySelector('input[name=tip]:checked'), button = tip.querySelector('button');
+        if(!on){ note.textContent = 'Choose an amount for your tip.'; tip.querySelector('input[name=tip]').focus(); return; }
+        var typed = tip.elements.other.value.trim().replace(',', '.');
+        if(on.value === 'other' && !/^\\d{1,4}(\\.\\d{1,2})?$/.test(typed)){ note.textContent = 'Type your tip as a number, like 12 or 12.50.'; tip.elements.other.focus(); return; }
+        button.disabled = true; note.textContent = '';
+        post(base + 'tip', { amountInCents: on.value === 'other' ? Math.round(Number(typed) * 100) : Number(on.value) }).then(function(r){ location.href = r.checkoutUrl; }).catch(function(e){ fail(e, button); });
+      });
+    }
     var report = document.getElementById('report-form');
     if(report) report.addEventListener('submit', function(event){
       event.preventDefault(); var data = fields(report), button = report.querySelector('button');
@@ -471,6 +495,7 @@ export async function postBookingAction(request: Request, response: Response): P
       }));
       return;
     }
+    case "tip": response.status(201).json(await bookingsService.tip(id, input.amountInCents)); return;
     case "accept-change": response.json(await bookingsService.acceptRevision(id)); return;
     case "cancel-preview": response.json(await bookingsService.cancelPreview(id)); return;
     case "cancel": {

@@ -385,6 +385,27 @@ export const LAUNCH_SETTINGS = {
     kind: "toggle",
     source: "Home Cook handbook, 19 Dec 2026, section 8: link and QR analytics that show which shares bring orders",
   },
+  BOOKING_TIPS: {
+    group: "Growth",
+    label: "Tips after a booking",
+    help: "On: once a chef or party food booking is done, the buyer can add one tip from their booking page. It is a card payment and reaches the seller like any other. Off: nobody is asked.",
+    default: 1,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    source: "App screenbook C10: Add a tip",
+  },
+  TIP_FEE_PERCENT: {
+    group: "Growth",
+    label: "Eki's share of a tip",
+    help: "How much of each tip Eki keeps. 0 means the seller gets all of it. Stripe's own card costs are paid by Eki. Applies to new tips only.",
+    default: 0,
+    min: 0,
+    max: 30,
+    kind: "number",
+    unit: "%",
+    source: "Default until Andy decides. The screenbook doesn't mention a fee",
+  },
 } as const satisfies Record<string, SettingDefinition>;
 
 export type LaunchSettingKey = keyof typeof LAUNCH_SETTINGS;

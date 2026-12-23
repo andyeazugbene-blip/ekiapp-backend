@@ -70,7 +70,7 @@ function rowOf(order: EarnedOrder, boxes: Set<string>) {
   const type = typeOf(order, boxes);
   return {
     orderId: order.id, orderNumber: order.orderNumber, type, typeName: EARNING_TYPES[type],
-    part: order.bookingPart === "DEPOSIT" || order.bookingPart === "BALANCE" ? order.bookingPart : null,
+    part: order.bookingPart === "DEPOSIT" || order.bookingPart === "BALANCE" || order.bookingPart === "TIP" ? order.bookingPart : null,
     paidAt: order.payment?.processedAt ?? order.createdAt, totalInCents: order.totalAmount, feeInCents: state === "REFUNDED" ? 0 : order.payment?.platformFeeAmount ?? order.platformFeeAmount,
     earnedInCents, currency: order.walletTransactions[0]?.currency ?? order.currency, state,
   };

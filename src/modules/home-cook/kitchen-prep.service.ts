@@ -67,7 +67,7 @@ export async function ordersFor(vendorId: string, date: string): Promise<{ sure:
   const [orders, manual] = await Promise.all([
     prisma.order.findMany({
       // A party balance is the same food as its deposit, and chef visits and events are not cooked here.
-      where: { vendorId, fulfilOn: dayToDate(date), fulfilment: { in: ["COLLECTION", "LOCAL_DELIVERY", "COURIER"] }, OR: [{ bookingPart: null }, { bookingPart: { not: "BALANCE" } }], status: { in: [...AWAITING_HANDOVER, "DELIVERED", "COMPLETED"] } },
+      where: { vendorId, fulfilOn: dayToDate(date), fulfilment: { in: ["COLLECTION", "LOCAL_DELIVERY", "COURIER"] }, OR: [{ bookingPart: null }, { bookingPart: { notIn: ["BALANCE", "TIP"] } }], status: { in: [...AWAITING_HANDOVER, "DELIVERED", "COMPLETED"] } },
       include: { buyer: { select: { name: true } }, checkout: { select: { gift: true } }, collectionPoint: { select: { name: true } }, stall: { select: { name: true } }, groupOrder: { select: { organiserName: true, deliveryAddress: true } }, items: { include: { product: { select: { title: true } } } } }, orderBy: [{ fulfilFrom: "asc" }, { createdAt: "asc" }], take: 1000,
     }),
     // A payment link that was paid shows as its Eki order, never twice.

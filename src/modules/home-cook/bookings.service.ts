@@ -6,6 +6,7 @@ import { enqueueEmail } from "../../lib/email-queue";
 import { emailTemplates } from "../../lib/email-templates";
 import { logger } from "../../lib/logger";
 import { prisma } from "../../lib/prisma";
+import { launchSettingsService } from "../admin/launch-settings.service";
 import { assertNoBreak } from "../vendors/store-break";
 import { AppError } from "../../shared/errors/app-error";
 import { calculatePlatformFee } from "../../shared/pricing";
@@ -30,6 +31,11 @@ const LINK = "booking";
 const KINDS = ["PARTY_ORDER", "PRIVATE_CHEF"] as const;
 type Kind = (typeof KINDS)[number];
 const PAID_OUT = ["PENDING", "FAILED"];
+/** C10: a thank you after the booking. The amount is the buyer's own choice. */
+const TIP = "TIP";
+const TIP_DAYS = 60;
+const TIP_MIN = 100;
+const TIP_MAX = 50_000;
 /** After the seller says it's done, the buyer has this long to object before the seller is paid. */
 const OBJECT_HOURS = 24;
 
@@ -56,9 +62,10 @@ async function load(id: string): Promise<Booking> {
   return refresh(booking);
 }
 
+/** Every payment for the booking itself. A tip is extra: it never counts towards the price, the balance or a refund. */
 async function payments(bookingId: string) {
   return prisma.order.findMany({
-    where: { bookingId },
+    where: { bookingId, OR: [{ bookingPart: null }, { bookingPart: { not: TIP } }] },
     select: { id: true, orderNumber: true, status: true, bookingPart: true, totalAmount: true, checkoutId: true, createdAt: true, payment: { select: { status: true } } },
     orderBy: { createdAt: "asc" },
   });
@@ -219,6 +226,22 @@ async function sellerView(booking: Booking) {
   };
 }
 
+/** Round amounts near 10, 15 and 20 percent of what was paid, never less than one unit. */
+export function tipChoices(paidInCents: number): number[] {
+  const choices = [10, 15, 20].map((percent) => Math.min(TIP_MAX, Math.max(100, Math.round((paidInCents * percent) / 10_000) * 100)));
+  return choices[0] === choices[2] ? [100, 200, 500] : [...new Set(choices)];
+}
+
+async function tipFor(booking: Booking, paidInCents: number, now = new Date()) {
+  const rows = await prisma.order.findMany({ where: { bookingId: booking.id }, select: { bookingPart: true, status: true, totalAmount: true, payment: { select: { status: true } } } });
+  const given = rows.find((row) => row.bookingPart === TIP && row.payment?.status === "SUCCEEDED");
+  if (given) return { givenInCents: given.totalAmount, choices: [] as number[] };
+  const trouble = rows.some((row) => row.status === "DISPUTED" || row.status === "REFUNDED");
+  const open = booking.status === "COMPLETED" && booking.completedAt !== null && now.getTime() - booking.completedAt.getTime() < TIP_DAYS * 24 * HOUR;
+  if (!open || trouble || paidInCents <= 0 || booking.vendor.isSuspended || !(await launchSettingsService.isOn("BOOKING_TIPS"))) return null;
+  return { givenInCents: 0, choices: tipChoices(paidInCents) };
+}
+
 async function buyerView(booking: Booking) {
   const base = await common(booking);
   const quote = base.quote;
@@ -227,6 +250,7 @@ async function buyerView(booking: Booking) {
     ...base,
     messages: await messagesOf(booking.id),
     due,
+    tip: await tipFor(booking, base.paidInCents),
     askAddress: booking.handover !== "COLLECTION",
     canEdit: ["REQUESTED", "DECLINED", "EXPIRED"].includes(booking.status),
     canClose: ["REQUESTED", "QUOTED"].includes(booking.status),
@@ -473,12 +497,66 @@ export const bookingsService = {
     });
   },
 
+  /** C10: one tip per booking. It is its own payment, so it can be refunded without touching the booking. */
+  async tip(id: string, amountInCents: unknown) {
+    const booking = await load(id);
+    const view = await buyerView(booking);
+    if (!view.tip || view.tip.givenInCents > 0) throw new AppError(view.tip ? "You already added a tip. Thank you." : "You can't add a tip to this booking.", 409, undefined, "TIP_CLOSED");
+    const currency = booking.vendor.currency;
+    const amount = typeof amountInCents === "number" && Number.isInteger(amountInCents) ? amountInCents : 0;
+    if (amount < TIP_MIN || amount > TIP_MAX) throw new AppError(`Choose a tip between ${money(TIP_MIN, currency)} and ${money(TIP_MAX, currency)}.`, 400, undefined, "TIP_AMOUNT");
+    const tips = await prisma.order.findMany({ where: { bookingId: id, bookingPart: TIP }, select: { id: true, status: true, totalAmount: true, checkout: { select: { attemptKey: true } } } });
+    const open = tips.find((row) => row.status === "PENDING");
+    const reuse = open?.totalAmount === amount ? open.checkout?.attemptKey : null;
+    if (open && !reuse && (await refundBookingOrder(open.id, 0, booking.buyerId, "payment_restarted")) === "BUYER_PAYING") {
+      throw new AppError("A payment for your tip is already open. Finish it, or try again in 30 minutes.", 409, undefined, "BUYER_PAYING");
+    }
+    const [buyer, productId, commission, percent] = await Promise.all([
+      prisma.user.findUniqueOrThrow({ where: { id: booking.buyerId }, select: { name: true, email: true } }),
+      serviceProduct(booking.vendorId, currency, booking.packageId),
+      resolveVendorCommission(booking.vendorId, amount),
+      launchSettingsService.get("TIP_FEE_PERCENT"),
+    ]);
+    const feeBps = percent * 100;
+    const fee = calculatePlatformFee(amount, feeBps);
+    const [firstName, ...rest] = (buyer.name ?? "").split(" ");
+    const name = `${booking.occasion}: tip`;
+    return startAgreedPayment({
+      vendor: booking.vendor, buyer: { email: buyer.email, phone: booking.phone ?? "", firstName: firstName || "Guest", lastName: rest.join(" "), country: "" },
+      currency, source: "booking", returnPath: bookingPath(id),
+      // Two tabs with different amounts share one key, so only one tip can be open at a time.
+      attemptKey: reuse ?? agreedAttemptKey("booking-tip", id, String(tips.length)),
+      lines: [{ name: `Tip for ${booking.vendor.storeName}`, description: booking.occasion, amountInCents: amount }],
+      place: async (tx, context) => {
+        const terms = { sellerPlanId: commission.sellerPlanId, sellerPlanSlug: commission.sellerPlanSlug, commissionTierId: null, commissionBps: feeBps, withdrawalFeeBps: commission.withdrawalFeeBps };
+        const order = await tx.order.create({
+          data: {
+            ...terms, checkoutId: context.checkoutId, buyerId: context.buyer.id, vendorId: booking.vendorId,
+            orderNumber: `Eki-${crypto.randomBytes(4).toString("hex").slice(0, 7).toUpperCase()}`, status: "PENDING",
+            subtotalAmount: amount, platformFeeAmount: fee, vendorEarnings: amount - fee, totalAmount: amount, currency,
+            guestLinkPending: context.buyer.guestLinkPending, mealMethod: booking.kind, bookingId: id, bookingPart: TIP,
+            items: { create: [{ productId, vendorId: booking.vendorId, quantity: 1, unitAmount: amount, totalAmount: amount, currency, productTitle: name, portions: 0 }] },
+            payment: { create: { ...terms, amount, platformFeeAmount: fee, vendorEarningsAmount: amount - fee, currency, status: "PENDING", provider: "stripe" } },
+          },
+          select: { id: true, orderNumber: true },
+        });
+        return [order];
+      },
+    });
+  },
+
   /** Called when Stripe confirms a booking payment, and again by the daily job in case that was missed. */
   async onPaid(orderId: string) {
     const order = await prisma.order.findUnique({ where: { id: orderId }, select: { bookingId: true, bookingPart: true, totalAmount: true, payment: { select: { status: true } } } });
     if (!order?.bookingId || order.payment?.status !== "SUCCEEDED") return;
     const booking = await prisma.serviceBooking.findUniqueOrThrow({ where: { id: order.bookingId }, include: INCLUDE });
     const money_ = (cents: number) => money(cents, booking.vendor.currency);
+    if (order.bookingPart === TIP) {
+      const now = new Date();
+      const settled = await prisma.order.updateMany({ where: { id: orderId, status: { in: ["PAID", "PAYMENT_SECURED"] } }, data: { status: "DELIVERED", deliveredAt: now, earningsDueAt: new Date(now.getTime() + OBJECT_HOURS * HOUR) } });
+      if (settled.count === 1) await tellSeller(booking, "You got a tip", `${money_(order.totalAmount)} from ${booking.reference}: ${booking.occasion}.`, `booking-tip:${orderId}`);
+      return;
+    }
     if (order.bookingPart === "BALANCE") {
       await tellSeller(booking, "Booking paid in full", `${booking.reference}: the buyer paid the balance of ${money_(order.totalAmount)}.`, `booking-balance:${orderId}`);
       return;
@@ -765,7 +843,7 @@ export const bookingsService = {
     const open = await prisma.serviceBooking.findMany({ where: { status: { in: ["REQUESTED", "QUOTED"] } }, include: INCLUDE, take: 500 });
     for (const booking of open) await refresh(booking, now).catch((error) => logger.error("Booking refresh failed", { bookingId: booking.id, errorMessage: String(error) }));
     // A payment the webhook missed still confirms the booking.
-    const missed = await prisma.order.findMany({ where: { bookingId: { not: null }, payment: { status: "SUCCEEDED" }, booking: { status: { in: ["QUOTED", "EXPIRED"] } } }, select: { id: true }, take: 200 });
+    const missed = await prisma.order.findMany({ where: { bookingId: { not: null }, payment: { status: "SUCCEEDED" }, OR: [{ booking: { status: { in: ["QUOTED", "EXPIRED"] } } }, { bookingPart: TIP, status: { in: ["PAID", "PAYMENT_SECURED"] } }] }, select: { id: true }, take: 200 });
     for (const order of missed) await this.onPaid(order.id);
 
     const booked = await prisma.serviceBooking.findMany({ where: { status: "BOOKED" }, include: INCLUDE, take: 1000 });
