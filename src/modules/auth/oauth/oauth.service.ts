@@ -13,6 +13,7 @@ import { enqueueEmail } from "../../../lib/email-queue";
 import { emailTemplates } from "../../../lib/email-templates";
 import { communicationService } from "../../communications/communication.service";
 import type { VerifiedProviderIdentity } from "./oauth.provider-verify";
+import { EMAIL_HAS_ACCOUNT, PHONE_HAS_ACCOUNT } from "../account-taken";
 
 const REGISTRATION_TICKET_EXPIRY = "15m";
 const TICKET_TYP = "oauth_pending";
@@ -184,14 +185,14 @@ export const oauthService = {
     const phone = input.phone?.trim() ? normalizePhoneNumber(input.phone, "phone") : undefined;
     if (phone) {
       const phoneTaken = await prisma.user.findFirst({ where: { phone }, select: { id: true } });
-      if (phoneTaken) throw new AppError("Phone already registered", 409);
+      if (phoneTaken) throw new AppError(PHONE_HAS_ACCOUNT, 409, undefined, "PHONE_HAS_ACCOUNT");
     }
 
     // Re-check both uniqueness constraints right before creating — the
     // ticket can be up to 15 minutes old, so another registration could
     // have landed on this email/provider-identity in the meantime.
     const emailTaken = await prisma.user.findUnique({ where: { email }, select: { id: true } });
-    if (emailTaken) throw new AppError("Email already registered", 409, undefined, "OAUTH_EMAIL_NOW_TAKEN");
+    if (emailTaken) throw new AppError(EMAIL_HAS_ACCOUNT, 409, undefined, "OAUTH_EMAIL_NOW_TAKEN");
     const identityTaken = await prisma.oAuthIdentity.findUnique({
       where: { provider_providerUserId: { provider: payload.provider, providerUserId: payload.providerUserId } },
     });

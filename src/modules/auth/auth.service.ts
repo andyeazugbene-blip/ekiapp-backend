@@ -25,6 +25,7 @@ import type {
   ResetPasswordInput,
   UpdateProfileInput,
 } from "./auth.types";
+import { EMAIL_HAS_ACCOUNT, PHONE_HAS_ACCOUNT } from "./account-taken";
 
 const BCRYPT_ROUNDS = 12;
 const RESET_TOKEN_EXPIRY_HOURS = 1;
@@ -98,7 +99,7 @@ async function ensurePhoneIsAvailable(phone: string | null | undefined, excludeU
   });
 
   if (existing) {
-    throw new AppError("Phone already registered", 409);
+    throw new AppError(PHONE_HAS_ACCOUNT, 409, undefined, "PHONE_HAS_ACCOUNT");
   }
 }
 
@@ -181,7 +182,7 @@ export const authService = {
   async register(input: RegisterInput): Promise<{ user: AuthUser; token: string }> {
     const existing = await prisma.user.findUnique({ where: { email: input.email } });
     if (existing) {
-      throw new AppError("Email already registered", 409);
+      throw new AppError(EMAIL_HAS_ACCOUNT, 409, undefined, "EMAIL_HAS_ACCOUNT");
     }
 
     await ensurePhoneIsAvailable(input.phone);
@@ -224,10 +225,10 @@ export const authService = {
       });
     } catch (error) {
       if (isUniqueViolation(error, "email")) {
-        throw new AppError("Email already registered", 409);
+        throw new AppError(EMAIL_HAS_ACCOUNT, 409, undefined, "EMAIL_HAS_ACCOUNT");
       }
       if (isUniqueViolation(error, "phone")) {
-        throw new AppError("Phone already registered", 409);
+        throw new AppError(PHONE_HAS_ACCOUNT, 409, undefined, "PHONE_HAS_ACCOUNT");
       }
       throw error;
     }
@@ -448,7 +449,7 @@ export const authService = {
       });
     } catch (error) {
       if (isUniqueViolation(error, "phone")) {
-        throw new AppError("Phone already registered", 409);
+        throw new AppError(PHONE_HAS_ACCOUNT, 409, undefined, "PHONE_HAS_ACCOUNT");
       }
       throw error;
     }

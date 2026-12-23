@@ -142,6 +142,24 @@ async function workOut(cook: Cook, dates: string[], extra: Extra, kept: Recipes,
 }
 type Cook = { id: string; userId: string; currency: string };
 
+/** The next day within three with paid orders that need more than the cook last noted on the shelf. Nothing noted means nothing is guessed. */
+export async function shortIngredients(cook: Cook, timeZone: string, now = new Date()): Promise<{ date: string; meal: string; names: string[] } | null> {
+  const stock = await prisma.kitchenStock.findMany({ where: { vendorId: cook.id } });
+  if (stock.length === 0) return null;
+  const today = localDay(now, timeZone);
+  const dates = [1, 2, 3].map((days) => addDays(today, days));
+  // Once the cook has checked the shelf for a day, their shopping list says what to buy.
+  const checked = await prisma.shoppingList.findMany({ where: { vendorId: cook.id, checkedAt: { not: null }, dates: { hasSome: dates.map(dayToDate) } }, select: { dates: true } });
+  const done = new Set(checked.flatMap((list) => list.dates.map(dateToDay)));
+  for (const date of dates) {
+    if (done.has(date)) continue;
+    const { lines } = await workOut(cook, [date], {}, {}, []);
+    const short = lines.filter((line) => line.kind === "INGREDIENT" && stock.some((entry) => entry.key === line.key && entry.amount < line.need));
+    if (short.length > 0) return { date, meal: short[0].meals[0], names: short.filter((line) => line.meals.includes(short[0].meals[0])).map((line) => line.name) };
+  }
+  return null;
+}
+
 /** What the cook already ordered for this list, once it is paid. */
 async function orderedFor(listId: string): Promise<{ products: Map<string, { quantity: number; paidMinor: number }>; deliveryMinor: number }> {
   const orders = await prisma.order.findMany({ where: { shoppingLists: { some: { listId } }, status: { notIn: ["PENDING", "FAILED", "CANCELLED", "REFUNDED"] } }, select: { deliveryFeeAmount: true, items: { select: { productId: true, quantity: true, totalAmount: true } } } });

@@ -600,11 +600,12 @@ export const communicationService = {
     actor?: { id: string; reason?: string; request?: Request },
   ): Promise<CommunicationTemplate> {
     if (data.channels !== undefined) {
+      if (!Array.isArray(data.channels)) throw new AppError("channels must be a non-empty subset of email, push, in_app", 400);
       const bad = data.channels.filter((c) => !["email", "push", "in_app"].includes(c));
       if (bad.length > 0 || data.channels.length === 0) throw new AppError("channels must be a non-empty subset of email, push, in_app", 400);
     }
-    if (data.title !== undefined && !data.title.trim()) throw new AppError("title cannot be empty", 400);
-    if (data.body !== undefined && !data.body.trim()) throw new AppError("body cannot be empty", 400);
+    if (data.title !== undefined && (typeof data.title !== "string" || !data.title.trim())) throw new AppError("title cannot be empty", 400);
+    if (data.body !== undefined && (typeof data.body !== "string" || !data.body.trim())) throw new AppError("body cannot be empty", 400);
 
     const before = await prisma.communicationTemplate.findUnique({ where: { key } });
     if (!before) throw new AppError("Template not found", 404);

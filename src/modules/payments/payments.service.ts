@@ -4,7 +4,7 @@ import crypto from "crypto";
 import type { Prisma } from "@prisma/client";
 
 import { logger } from "../../lib/logger";
-import { lostRace, retryLostRace } from "../../lib/lost-race";
+import { inTurn, lostRace, retryLostRace } from "../../lib/lost-race";
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
 import { AppError } from "../../shared/errors/app-error";
@@ -14,6 +14,7 @@ import { referralsService } from "../referrals/referrals.service";
 import { rewardsService } from "../rewards/rewards.service";
 import { resolveVendorCommission } from "../subscriptions/subscription-plan-utils";
 import { promosService } from "../promos/promos.service";
+import { paidFor } from "../orders/order-paid";
 import { campaignsService } from "../campaigns/campaigns.service";
 import { validateCreatePaymentIntentFromCartInput } from "./payments.validation";
 import type { CreatePaymentIntentResponse, PricedOrderItem } from "./payments.types";
@@ -21,7 +22,8 @@ import type { CreatePaymentIntentResponse, PricedOrderItem } from "./payments.ty
 import { MAX_VENDOR_WEIGHT_GRAMS } from "../../shared/constants";
 import { resolveStripeCurrency } from "../../shared/currency";
 import { getFxRate, normalizeMoneyMinor } from "../../shared/fx-normalizer";
-import { findGlobalDeliveryZone, resolveVendorDeliveryZone } from "../../shared/delivery-eligibility";
+import { findGlobalDeliveryZone } from "../../shared/delivery-eligibility";
+import { deliveryCharge } from "../delivery/delivery-charge";
 import { enqueueEmail } from "../../lib/email-queue";
 import { emailTemplates } from "../../lib/email-templates";
 import { notificationsService } from "../notifications/notifications.service";
@@ -219,8 +221,10 @@ class PaymentsService {
         );
       }
 
-      const resolution = await resolveVendorDeliveryZone(vendorId, deliveryCountry, globalZone);
-      if (!resolution.eligible || !resolution.zone) {
+      // In this store's own currency, so the order's subtotal, delivery and total
+      // stay in one currency. The total is converted to the checkout currency below.
+      const delivery = await deliveryCharge({ vendorId, country: deliveryCountry, weightGrams: totalWeight, currency: vendorCurrency, globalZone });
+      if (!delivery.ok) {
         // Backend-authoritative gate: refuse to silently fall back to the
         // global zone for a vendor who cannot actually deliver here. Every
         // eligible vendor group still gets computed normally below — this
@@ -229,23 +233,14 @@ class PaymentsService {
         // a blanket checkout failure.
         ineligibleVendors.push({
           vendorId,
-          reason: resolution.reason ?? "NO_COVERAGE",
+          reason: delivery.reason,
           productIds: items.map((i) => i.productId),
           productTitles: items.map((i) => i.productTitle),
         });
         continue;
       }
-      const effectiveZone = resolution.zone;
-
-      const deliveryFeeInZoneCurrency = effectiveZone.baseFeeAmount + Math.ceil(totalWeight / 1000) * effectiveZone.feePerKgAmount;
-      // Normalize the zone's native fee into THIS vendor's currency so the
-      // order's own subtotal/delivery/total stay in one consistent
-      // currency throughout — exactly as they always have been. The
-      // separate normalization into the checkout currency happens once,
-      // below, on the order's already-native total.
-      const deliveryFee = effectiveZone.currency.toLowerCase() === vendorCurrency
-        ? deliveryFeeInZoneCurrency
-        : normalizeMoneyMinor(deliveryFeeInZoneCurrency, effectiveZone.currency, vendorCurrency, getFxRate(effectiveZone.currency, vendorCurrency));
+      const effectiveZone = delivery.zone;
+      const deliveryFee = delivery.feeMinor;
 
       const commission = await resolveVendorCommission(vendorId, subtotal);
       if (!commission.canReceiveOrders) {
@@ -456,7 +451,7 @@ class PaymentsService {
 
     // ─── Step 3: Atomic DB transaction (stock + checkout + orders) ─────────
 
-    const { checkoutId, orderIds } = await retryLostRace(() => prisma.$transaction(async (tx) => {
+    const { checkoutId, orderIds } = await retryLostRace(() => inTurn("order", () => prisma.$transaction(async (tx) => {
       // Atomic guarded stock decrement for ALL items
       for (const item of pricedItems) {
         const taken = await takeStock(tx, item, { id: buyerId, type: "user" });
@@ -690,7 +685,7 @@ class PaymentsService {
       }
 
       return { checkoutId: checkout.id, orderIds };
-    }, { isolationLevel: "Serializable" })).catch((error: unknown) => {
+    }, { isolationLevel: "Serializable" })), 12).catch((error: unknown) => {
       if (lostRace(error)) throw new AppError("Lots of people are ordering right now. Please try again.", 409, undefined, "TRY_AGAIN");
       throw error;
     });
@@ -926,7 +921,7 @@ class PaymentsService {
 
         const order = await prisma.order.findUnique({
           where: { id: orderId },
-          select: { orderNumber: true, _count: { select: { items: true } } },
+          select: { orderNumber: true, vendorId: true, totalAmount: true, currency: true, checkout: { select: { metadata: true } }, _count: { select: { items: true } } },
         });
         if (!order) continue;
 
@@ -939,8 +934,8 @@ class PaymentsService {
           name: buyer.name ?? "Valued Customer",
           email: buyer.email,
           orderNumber: order.orderNumber,
-          totalAmount: group.totalAmount,
-          currency,
+          totalAmount: paidFor(order.checkout?.metadata, order).paidMinor,
+          currency: order.currency,
           itemCount: order._count.items,
           storeName: vendor?.storeName ?? "Eki Store",
           storeSupportEmail: vendor?.contactEmail ?? undefined,

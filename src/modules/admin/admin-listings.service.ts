@@ -1,3 +1,4 @@
+import { paidFor } from "../orders/order-paid";
 import { deriveVendorSubscriptionState } from "../subscriptions/vendor-subscription-state";
 import { assertManualVerificationAllowed, deriveVendorProviderReadiness, isProviderControlledVendor } from "../vendors/vendor-provider-readiness";
 import {
@@ -394,6 +395,7 @@ export const adminListingsService = {
     const scrubbed = scrubOrderSplit(order as never as { platformFeeAmount?: number | null; vendorEarnings?: number | null; payment?: { status?: string } | null }) as typeof order;
     return {
       ...scrubbed,
+      paid: paidFor(order.checkout?.metadata, order),
       payment: scrubUnpaidSplit(order.payment),
       vendorName: vInfo?.storeName ?? null,
       vendorInfo: vInfo,

@@ -19,6 +19,9 @@ const IDENTITY_SELECT = {
   stripeIdentityStatus: true,
 } as const;
 
+// 424, not 5xx: the app replaces every 5xx message with a generic one.
+const couldNotStart = () => new AppError("We couldn't start the identity check with Stripe. Please try again, or contact Eki support.", 424, undefined, "STRIPE_IDENTITY_UNAVAILABLE");
+
 /** What the vendor app shows for the identity step. */
 export type VendorIdentityStep = "not_started" | "in_progress" | "processing" | "needs_input" | "verified";
 
@@ -156,12 +159,11 @@ export const stripeIdentityService = {
         vendorId: vendor.id,
         errorMessage: error instanceof Error ? error.message : String(error),
       });
-      // 424, not 5xx: the app replaces every 5xx message with a generic one.
-      throw new AppError("We couldn't start the identity check with Stripe. Please try again, or contact Eki support.", 424, undefined, "STRIPE_IDENTITY_UNAVAILABLE");
+      throw couldNotStart();
     });
 
     if (!session.url) {
-      throw new AppError("Failed to create verification session", 500);
+      throw couldNotStart();
     }
 
     await prisma.vendor.update({

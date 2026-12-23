@@ -1,10 +1,9 @@
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
-import { calculateDeliveryFee } from "../../shared/pricing";
 import { getFxRate, normalizeMoneyMinor } from "../../shared/fx-normalizer";
-import { findGlobalDeliveryZone, resolveVendorDeliveryZone } from "../../shared/delivery-eligibility";
+import { findGlobalDeliveryZone } from "../../shared/delivery-eligibility";
+import { deliveryCharge } from "./delivery-charge";
 import type { CalculateDeliveryInput, CalculateDeliveryResult, VendorDeliveryEligibility } from "./delivery.types";
-import { launchSettingsService } from "../admin/launch-settings.service";
 import { priceBasket } from "../supply/trade-prices";
 
 export const deliveryService = {
@@ -87,43 +86,23 @@ export const deliveryService = {
       const productIds = items.map((i) => i.productId);
       const productTitles = items.map((i) => i.product.title);
 
-      const resolution = await resolveVendorDeliveryZone(vendorId, country, globalZone);
-      if (!resolution.eligible || !resolution.zone) {
+      const delivery = await deliveryCharge({ vendorId, country, weightGrams: vendorWeight, currency: vendorCurrency, globalZone });
+      if (!delivery.ok) {
         vendorEligibility.push({
           vendorId,
           vendorName: vendorNameById.get(vendorId) ?? "Vendor",
           eligible: false,
-          reason: resolution.reason,
+          reason: delivery.reason,
           productIds,
           productTitles,
         });
         continue;
       }
 
-      const effectiveZone = resolution.zone;
-      if (effectiveZone.maxWeightGrams && vendorWeight > effectiveZone.maxWeightGrams) {
-        vendorEligibility.push({
-          vendorId,
-          vendorName: vendorNameById.get(vendorId) ?? "Vendor",
-          eligible: false,
-          reason: "OVER_MAX_WEIGHT",
-          productIds,
-          productTitles,
-        });
-        continue;
-      }
-      const deliveryFeeNative = calculateDeliveryFee({
-        baseFeeAmount: effectiveZone.baseFeeAmount,
-        feePerKgAmount: effectiveZone.feePerKgAmount,
-        totalWeightGrams: vendorWeight,
-        minimumFeeFormula: await launchSettingsService.isOn("SHIPPING_MINIMUM_FEE_FORMULA"),
-      });
-
-      const subtotalFx = getFxRate(vendorCurrency, checkoutCurrency);
-      const deliveryFx = getFxRate(effectiveZone.currency, checkoutCurrency);
-
-      const normalizedSubtotal = normalizeMoneyMinor(vendorSubtotalNative, vendorCurrency, checkoutCurrency, subtotalFx);
-      const normalizedDelivery = normalizeMoneyMinor(deliveryFeeNative, effectiveZone.currency, checkoutCurrency, deliveryFx);
+      // The payment converts each store's whole total once, so do the same here: the parts then add up to the exact charge.
+      const fx = getFxRate(vendorCurrency, checkoutCurrency);
+      const normalizedSubtotal = normalizeMoneyMinor(vendorSubtotalNative, vendorCurrency, checkoutCurrency, fx);
+      const normalizedDelivery = normalizeMoneyMinor(vendorSubtotalNative + delivery.feeMinor, vendorCurrency, checkoutCurrency, fx) - normalizedSubtotal;
 
       subtotalAmount += normalizedSubtotal;
       deliveryAmount += normalizedDelivery;

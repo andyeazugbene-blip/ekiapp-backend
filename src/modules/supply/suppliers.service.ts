@@ -1,3 +1,4 @@
+import { ekiDiscountOn } from "../orders/order-paid";
 import crypto from "crypto";
 
 import type { CookSupplier } from "@prisma/client";
@@ -73,20 +74,6 @@ const statusFor = (link: Pick<CookSupplier, "status" | "decidedAt">, name: strin
 
 const tell = (userId: string, title: string, body: string, dedupeKey: string, side: "supplier" | "cook", supplierId: string) =>
   notificationsService.enqueue({ userId, type: "AUTOMATION_MESSAGE", title, body, dedupeKey, data: { type: "trade_prices", side, supplierId } });
-
-/**
- * What an Eki offer took off this order. The offer comes off the whole payment, so a payment to several
- * suppliers shares it by size, and the shares always add up to it. Returned in the order's own currency.
- */
-export function ekiDiscountOn(metadata: unknown, vendorId: string | null, orderTotalMinor: number): number {
-  const saved = (metadata ?? {}) as { campaignDiscount?: number; vendorGroups?: { vendorId: string; normalizedTotalAmount: number }[] };
-  const off = Number(saved.campaignDiscount) || 0, groups = saved.vendorGroups ?? [];
-  const at = groups.findIndex((group) => group.vendorId === vendorId), all = groups.reduce((sum, group) => sum + group.normalizedTotalAmount, 0);
-  if (off <= 0 || at < 0 || all <= 0) return 0;
-  const before = groups.slice(0, at).reduce((sum, group) => sum + group.normalizedTotalAmount, 0), own = groups[at].normalizedTotalAmount;
-  const share = Math.round((off * (before + own)) / all) - Math.round((off * before) / all);
-  return own > 0 ? Math.min(orderTotalMinor, Math.round((share * orderTotalMinor) / own)) : 0;
-}
 
 export const suppliersService = {
   // ── The supplier's side ──

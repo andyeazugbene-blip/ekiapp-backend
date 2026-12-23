@@ -20,6 +20,7 @@ import {
   postQuestion,
   trackPublicStoreEvent,
   listPublicStoreProducts,
+  quotePublicDelivery,
   quotePublicMeals,
   verifyPublicStoreOrderLookup,
   verifyGlobalPublicStoreOrderLookup,
@@ -102,6 +103,7 @@ publicStoresRouter.get("/:slug/products", asyncHandler(listPublicStoreProducts))
 publicStoresRouter.get("/:slug/promo/:code", asyncHandler(getPublicStorePromo));
 publicStoresRouter.post("/:slug/events", optionalAuthenticate, asyncHandler(trackPublicStoreEvent));
 publicStoresRouter.get("/:slug/menu", optionalAuthenticate, asyncHandler(getPublicMenu));
+publicStoresRouter.post("/:slug/delivery/quote", asyncHandler(quotePublicDelivery));
 publicStoresRouter.post("/:slug/menu/quote", optionalAuthenticate, asyncHandler(quotePublicMeals));
 publicStoresRouter.post("/:slug/early-pass", appPassRateLimiter, asyncHandler(postEarlyPass));
 publicStoresRouter.post("/:slug/checkout", optionalAuthenticate, asyncHandler(createPublicStoreCheckoutSession));

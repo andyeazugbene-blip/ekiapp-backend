@@ -1,4 +1,4 @@
-import { retryLostRace } from "../../lib/lost-race";
+import { settleOnce } from "../../lib/lost-race";
 import { LedgerAccountType, LedgerDirection, LedgerOwnerType } from "@prisma/client";
 
 import { logger } from "../../lib/logger";
@@ -18,7 +18,7 @@ const refundKey = (orderId: string) => `booking-refund:${orderId}`;
  * the seller's earnings and Eki's fee in the same proportion. Runs once.
  */
 async function shrinkEarnings(orderId: string, refundInCents: number): Promise<void> {
-  await retryLostRace(() => prisma.$transaction(async (tx) => {
+  await settleOnce(() => prisma.$transaction(async (tx) => {
     const key = `booking-part-refund:${orderId}`;
     if (await tx.webhookEvent.findUnique({ where: { stripeEventId: key } })) return;
     await tx.webhookEvent.create({ data: { stripeEventId: key, eventType: "booking.part_refund", orderId, status: "PROCESSED", processedAt: new Date() } });

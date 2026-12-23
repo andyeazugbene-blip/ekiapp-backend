@@ -70,8 +70,9 @@ export async function adminRejectPayoutRequest(
   const input = validateRejectPayoutRequestInput(request.body);
   const adminId = requireUserId(request);
   const id = requireIdParam(request);
+  const before = await payoutsService.adminGet(id);
   const payoutRequest = await payoutsService.adminReject(adminId, id, input);
-  await recordAudit({ actorId: adminId, action: "payout_request.reject", entityType: "PayoutRequest", entityId: id, reason: input.reason, beforeState: { status: "PENDING" }, afterState: { status: payoutRequest.status }, request });
+  await recordAudit({ actorId: adminId, action: "payout_request.reject", entityType: "PayoutRequest", entityId: id, reason: input.reason, beforeState: { status: before.status }, afterState: { status: payoutRequest.status }, request });
   response.status(200).json({ payoutRequest });
 }
 
@@ -97,7 +98,10 @@ export async function adminGetPayoutRequest(
   request: Request,
   response: Response,
 ): Promise<void> {
-  const payoutRequest = await payoutsService.adminGet(requireIdParam(request));
+  const id = requireIdParam(request);
+  const payoutRequest = await payoutsService.adminGet(id);
+  // This answer holds the seller's bank details, so who opened it is on record.
+  await recordAudit({ actorId: requireUserId(request), action: "payout_request.view_details", entityType: "PayoutRequest", entityId: id, request });
   response.status(200).json({ payoutRequest });
 }
 

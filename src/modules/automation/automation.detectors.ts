@@ -4,6 +4,7 @@ import type { OrderStatus } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
 import { logger } from "../../lib/logger";
+import { launchSettingsService } from "../admin/launch-settings.service";
 import { automationService } from "./automation.service";
 import { getRuleGate, noteRuleSkipped } from "./automation-rule-gate";
 import { eventsService, EVENT_NAMES } from "../events/events.service";
@@ -723,6 +724,36 @@ export async function detectCartRecovery(scope: DetectorScope = {}): Promise<num
   return scheduled;
 }
 
+/** M14: thanks a buyer once for following a store, when that seller turned the welcome on. */
+async function detectNewFollowers(): Promise<number> {
+  if (!(await launchSettingsService.isOn("HOME_COOK")) || !(await launchSettingsService.isOn("STORE_FOLLOW"))) return 0;
+  const settings = await prisma.vendorAutomationSetting.findMany({
+    where: { type: "NEW_FOLLOWER_WELCOME", enabled: true, vendor: { isSuspended: false, isTest: false } },
+    select: { vendorId: true, createdAt: true, vendor: { select: { storeName: true, storeSlug: true } } },
+    take: 500,
+  });
+  let scheduled = 0;
+  for (const setting of settings) {
+    // People who followed long before the seller turned this on aren't new.
+    const since = new Date(Math.max(Date.now() - 3 * DAY_MS, setting.createdAt.getTime()));
+    const follows = await prisma.vendorFollow.findMany({ where: { vendorId: setting.vendorId, createdAt: { gte: since }, user: { isSuspended: false } }, select: { userId: true }, orderBy: { createdAt: "asc" }, take: 200 });
+    for (const { userId } of follows) {
+      await automationService.scheduleAutomation({
+        type: "NEW_FOLLOWER_WELCOME",
+        recipientUserId: userId,
+        vendorId: setting.vendorId,
+        subjectKey: `${userId}:${setting.vendorId}`,
+        requiresMarketingConsent: true,
+        title: `Thanks for following ${setting.vendor.storeName}`,
+        body: "You'll hear when there is something new.",
+        data: { store_name: setting.vendor.storeName, storeSlug: setting.vendor.storeSlug },
+      });
+      scheduled++;
+    }
+  }
+  return scheduled;
+}
+
 /**
  * BUYER_WIN_BACK: for each vendor, a buyer who has bought from THAT vendor
  * before but not again within the vendor's own inactivity window (default
@@ -1189,6 +1220,7 @@ export const automationDetectors = {
       ["CART_RECOVERY", detectCartRecovery],
       ["REORDER_REMINDER", detectReorderReminder],
       ["REVIEW_REQUEST", detectReviewRequest],
+      ["NEW_FOLLOWER_WELCOME", detectNewFollowers],
       ["BUYER_WIN_BACK", detectBuyerWinBack],
       ["BUYER_REFERRAL", detectBuyerReferral],
       ["PAYMENT_RECOVERY", detectPaymentRecovery],

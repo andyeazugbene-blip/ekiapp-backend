@@ -60,7 +60,7 @@ describe("Auth and vendor uniqueness guards", () => {
         name: "Fresh Buyer",
         phone: "+233565544556",
       }),
-    ).rejects.toThrow("Phone already registered");
+    ).rejects.toThrow("This phone number is already on another Eki account");
   });
 
   it("blocks profile phone changes when another account already uses the phone", async () => {
@@ -69,7 +69,7 @@ describe("Auth and vendor uniqueness guards", () => {
 
     await expect(
       authService.updateProfile("user-1", { phone: "+233565544556" }),
-    ).rejects.toThrow("Phone already registered");
+    ).rejects.toThrow("This phone number is already on another Eki account");
   });
 
   it("blocks vendor creation when store name already exists", async () => {

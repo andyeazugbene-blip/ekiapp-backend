@@ -7,11 +7,12 @@ import { PROMO_HOLD_MINUTES, releaseUnusedRedemption } from "../promos/promos.se
 import { eventsService, EVENT_NAMES } from "../events/events.service";
 import { Prisma } from "@prisma/client";
 
-import { lostRace, waitAfterLostRace } from "../../lib/lost-race";
+import { inTurn, lostRace, waitAfterLostRace } from "../../lib/lost-race";
 import { prisma } from "../../lib/prisma";
 import { assertNoBreak, awayNotice, BREAK_SELECT } from "../vendors/store-break";
 import { logger } from "../../lib/logger";
 import { stripe } from "../../lib/stripe";
+import { deliveryCharge, deliveryCountryNames } from "../delivery/delivery-charge";
 import { CURSOR_ORDER_BY, MAX_VENDOR_WEIGHT_GRAMS } from "../../shared/constants";
 import { AppError } from "../../shared/errors/app-error";
 import { CARD_DECLINED_MESSAGE } from "../../shared/errors/messages";
@@ -31,7 +32,8 @@ import { appWelcomeService } from "../growth/app-welcome.service";
 import { earlyAccessService } from "../growth/early-access.service";
 import { newBuyerOfferService, placeOffer, type BasketPart, type NewBuyerPick } from "../growth/new-buyer-offer.service";
 import { contactKeyOf } from "../growth/new-buyer-claims";
-import { discountOn, holdSellerDiscount } from "../growth/seller-discounts";
+import { discountOn, holdSellerDiscount, moneyText } from "../growth/seller-discounts";
+import { PROMO_RULE_INCLUDE, coveredProducts, promoDiscount, promoRule, type PromoRule } from "../promos/promo-discount";
 import { sellerPermissionService } from "../communications/seller-permission.service";
 import { launchSettingsService } from "../admin/launch-settings.service";
 import { createGuestAccount } from "./guest-account";
@@ -581,46 +583,47 @@ async function listPublicStoreOrdersForEmail(email: string): Promise<PublicStore
   return tracked.flat();
 }
 
-async function getPublicPromoForVendor(vendorId: string, code: string): Promise<PublicStorePromo & { id: string; minOrderAmount: number | null; maxUses: number | null; usedCount: number; validFrom: Date; validUntil: Date | null }> {
+/** Coupons made before this day kept their product list only in the log written when they were made. */
+const PRODUCT_LIST_SINCE = new Date("2026-10-20T00:00:00Z");
+
+async function getPublicPromoForVendor(vendorId: string, code: string): Promise<{ promo: PublicStorePromo; rule: PromoRule; id: string; minOrderAmount: number | null; maxUses: number | null }> {
   const promo = await prisma.promoCode.findFirst({
     where: { vendorId, code: code.trim().toUpperCase(), isActive: true },
+    include: PROMO_RULE_INCLUDE,
   });
   if (!promo) throw new AppError("Invalid promo code for this store", 400);
+  const rule = promoRule(promo);
 
   const now = new Date();
   if (promo.validFrom > now) throw new AppError("Promo code is not yet active", 400);
   if (promo.validUntil && promo.validUntil < now) throw new AppError("Promo code has expired", 400);
   if (promo.maxUses && promo.usedCount >= promo.maxUses) throw new AppError("Promo code usage limit reached", 400);
 
-  const log = await prisma.auditLog.findFirst({
-    where: {
-      actorId: vendorId,
-      action: "vendor.promo.created",
-      entityType: "PROMO_CODE",
-      entityId: promo.id,
-    },
-    orderBy: CURSOR_ORDER_BY,
-    select: { metadata: true },
-  });
-  const metadata = log?.metadata && typeof log.metadata === "object" && !Array.isArray(log.metadata)
-    ? log.metadata as Record<string, unknown>
-    : {};
-  const productIds = Array.isArray(metadata.productIds)
-    ? metadata.productIds.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-    : [];
+  if (coveredProducts(rule) === null && promo.createdAt < PRODUCT_LIST_SINCE) {
+    const log = await prisma.auditLog.findFirst({
+      where: { actorId: vendorId, action: "vendor.promo.created", entityType: "PROMO_CODE", entityId: promo.id },
+      orderBy: CURSOR_ORDER_BY,
+      select: { metadata: true },
+    });
+    const listed = (log?.metadata as { productIds?: unknown } | null)?.productIds;
+    if (Array.isArray(listed)) rule.productIds = listed.filter((value): value is string => typeof value === "string" && value.trim().length > 0);
+  }
 
+  const covered = coveredProducts(rule);
   return {
+    promo: {
+      code: promo.code,
+      type: promo.type,
+      value: promo.value,
+      productIds: covered ? [...covered] : [],
+      appliesToAllProducts: covered === null,
+      minOrderAmount: promo.minOrderAmount,
+      deal: rule.bundle ? { kind: "BUNDLE", name: rule.bundle.name } : rule.flashProductId ? { kind: "FLASH" } : null,
+    },
+    rule,
     id: promo.id,
-    code: promo.code,
-    type: promo.type,
-    value: promo.value,
-    productIds,
-    appliesToAllProducts: productIds.length === 0,
     minOrderAmount: promo.minOrderAmount,
     maxUses: promo.maxUses,
-    usedCount: promo.usedCount,
-    validFrom: promo.validFrom,
-    validUntil: promo.validUntil,
   };
 }
 
@@ -827,6 +830,17 @@ async function newBuyerFor(vendorId: string, currency: string, input: PublicStor
   return found.pick;
 }
 
+async function foodstuffDelivery(vendorId: string, country: string, weightGrams: number, currency: string) {
+  const delivery = await deliveryCharge({ vendorId, country, weightGrams, currency });
+  if (delivery.ok) return delivery;
+  throw new AppError(
+    delivery.reason === "OVER_MAX_WEIGHT"
+      ? `This basket is too heavy to deliver to ${country}. Remove some items and try again.`
+      : `This store doesn't deliver to ${country}. Choose another country.`,
+    400, undefined, "DELIVERY_NOT_AVAILABLE",
+  );
+}
+
 export const publicStoresService = {
   async listPublicStores(limit = 48): Promise<PublicStore[]> {
     // Demo stores stay off the public directory.
@@ -997,14 +1011,7 @@ export const publicStoresService = {
 
   async getPublicPromo(slug: string, code: string): Promise<PublicStorePromo> {
     const vendor = await findVendorBySlug(slug);
-    const promo = await getPublicPromoForVendor(vendor.id, code);
-    return {
-      code: promo.code,
-      type: promo.type,
-      value: promo.value,
-      productIds: promo.productIds,
-      appliesToAllProducts: promo.appliesToAllProducts,
-    };
+    return (await getPublicPromoForVendor(vendor.id, code)).promo;
   },
 
   /** Home Cook menu, or null when this store has none. */
@@ -1023,6 +1030,26 @@ export const publicStoresService = {
   async getTogether(slug: string): Promise<PublicTogether[]> {
     return publicTogether((await findVendorBySlug(slug)).id);
   },
+
+  /** The delivery price for foodstuffs, shown before paying. Checkout works it out again the same way. */
+  async quoteDelivery(slug: string, input: { country?: unknown; items?: unknown }) {
+    const vendor = await findVendorBySlug(slug);
+    const country = typeof input.country === "string" ? input.country.trim().slice(0, 80) : "";
+    const wanted = new Map<string, number>();
+    for (const row of Array.isArray(input.items) ? input.items.slice(0, 200) : []) {
+      const quantity = Number(row?.quantity);
+      if (typeof row?.productId === "string" && Number.isInteger(quantity) && quantity > 0 && quantity <= 10_000) wanted.set(row.productId, quantity);
+    }
+    if (!country) throw new AppError("Delivery country is required", 400);
+    if (wanted.size === 0) throw new AppError("Your cart is empty", 400);
+    const products = await prisma.product.findMany({ where: { vendorId: vendor.id, isActive: true, id: { in: [...wanted.keys()] } }, select: { id: true, weightGrams: true, currency: true } });
+    if (products.length !== wanted.size) throw new AppError("Some products are no longer available", 400);
+    const weight = products.reduce((sum, product) => sum + (product.weightGrams ?? 0) * wanted.get(product.id)!, 0);
+    const { feeMinor } = await foodstuffDelivery(vendor.id, country, weight, products[0].currency);
+    return { feeInCents: feeMinor, currency: products[0].currency.toUpperCase() };
+  },
+
+  deliveryCountryNames,
 
   /** Prices a basket for the screen. Checkout works everything out again. */
   async quoteMeals(slug: string, lines: MealLineInput[], postcode: string | null, who: MenuWho = {}) {
@@ -1079,6 +1106,7 @@ export const publicStoresService = {
       if (input.previousAttemptKey) await closeCheckoutAttempt(input.previousAttemptKey, vendor.id);
     }
     await assertNoBreak([vendor.id]);
+    if (input.items.some((item) => Number(item.quantity) > 0 && !Number.isInteger(Number(item.quantity)))) throw new AppError("Choose a whole number of each item.", 400);
     const itemsInput = input.items
       .map((item) => ({
         productId: normalizeText(item.productId),
@@ -1136,41 +1164,6 @@ export const publicStoresService = {
       throw new AppError("Delivery country is required", 400);
     }
 
-    // Find a delivery zone — prefer vendor-specific, fall back to global,
-    // and pick the one whose currency matches the products. Meals use the
-    // kitchen's own delivery areas instead.
-    const vendorZone = !hasFoodstuff ? null : await prisma.deliveryZone.findFirst({
-      where: {
-        vendorId: vendor.id,
-        country: { equals: normalizedCountry, mode: "insensitive" },
-        isActive: true,
-      },
-    });
-
-    let baseZone = vendorZone;
-    if (hasFoodstuff && (!baseZone || baseZone.currency.toLowerCase() !== currency)) {
-      // Fall back to a global zone (no vendorId) whose currency matches
-      const globalZone = await prisma.deliveryZone.findFirst({
-        where: {
-          vendorId: null,
-          country: { equals: normalizedCountry, mode: "insensitive" },
-          currency: { equals: currency, mode: "insensitive" },
-          isActive: true,
-        },
-      });
-
-      if (globalZone) {
-        baseZone = globalZone;
-      } else if (baseZone) {
-        // Vendor zone exists but currency mismatches, and no global zone with correct currency
-        throw new AppError("Delivery zone currency mismatch", 400);
-      }
-    }
-
-    if (hasFoodstuff && !baseZone) {
-      throw new AppError(`Delivery to "${normalizedCountry}" is not available`, 400);
-    }
-
     const pricedItems = itemsInput.map((item) => {
       const product = productMap.get(item.productId);
       if (!product) {
@@ -1204,21 +1197,16 @@ export const publicStoresService = {
       );
     }
 
-    const deliveryFeeAmount = baseZone ? baseZone.baseFeeAmount + Math.ceil(totalWeight / 1000) * baseZone.feePerKgAmount : 0;
+    // Meals use the kitchen's own delivery areas instead.
+    const delivery = hasFoodstuff ? await foodstuffDelivery(vendor.id, normalizedCountry, totalWeight, currency) : null;
+    const deliveryFeeAmount = delivery?.feeMinor ?? 0;
     const buyer = await ensureGuestBuyer(input);
     const promo = input.promoCode ? await getPublicPromoForVendor(vendor.id, input.promoCode) : null;
-    const eligibleProductIds = new Set(promo?.productIds ?? []);
-    const eligibleSubtotalAmount = promo
-      ? pricedItems
-          .filter((item) => promo.appliesToAllProducts || eligibleProductIds.has(item.productId))
-          .reduce((sum, item) => sum + item.totalAmount, 0)
-      : 0;
-
-    if (promo && eligibleSubtotalAmount <= 0) {
-      throw new AppError("This coupon does not apply to the products in your cart", 400);
-    }
-    if (promo?.minOrderAmount && eligibleSubtotalAmount < promo.minOrderAmount) {
-      throw new AppError(`Minimum eligible order amount is ${promo.minOrderAmount} cents`, 400);
+    const promoCovers = promo ? coveredProducts(promo.rule) : null;
+    const priced = promo ? promoDiscount(promo.rule, pricedItems.map((item) => ({ productId: item.productId, amount: item.totalAmount, quantity: item.quantity }))) : null;
+    // The minimum is on the whole order, as in the app.
+    if (promo?.minOrderAmount && originalSubtotalAmount < promo.minOrderAmount) {
+      throw new AppError(`Spend at least ${moneyText(promo.minOrderAmount, currency)} to use this code`, 400, null, "PROMO_MIN_ORDER");
     }
     if (promo) {
       // Same rule as the app's checkout: an order that never went through gives the code back.
@@ -1261,11 +1249,7 @@ export const publicStoresService = {
     const sellerCovers = (productId: string) => !newBuyer || newBuyer.productIds.length === 0 || newBuyer.productIds.includes(productId);
     const sellerCoveredSubtotal = pricedItems.filter((item) => sellerCovers(item.productId)).reduce((sum, item) => sum + item.totalAmount, 0);
 
-    const discountAmount = promo
-      ? promo.type === "PERCENTAGE"
-        ? Math.round((eligibleSubtotalAmount * promo.value) / 100)
-        : Math.min(promo.value, eligibleSubtotalAmount)
-      : welcomeFoodDiscount;
+    const discountAmount = priced ? priced.off : welcomeFoodDiscount;
     const subtotalAmount = Math.max(0, originalSubtotalAmount - discountAmount);
     const commission = await resolveVendorCommission(vendor.id, subtotalAmount);
     const platformFeeAmount = calcPlatformFee(subtotalAmount, commission.platformFeeBps);
@@ -1281,14 +1265,14 @@ export const publicStoresService = {
 
     let remainingDiscount = discountAmount;
     const discountedLineItems = pricedItems.map((item, index) => {
-      const eligibleItem = (productId: string) => (promo ? promo.appliesToAllProducts || eligibleProductIds.has(productId) : welcomeFoodDiscount > 0 && sellerCovers(productId));
+      const eligibleItem = (productId: string) => (promo ? !promoCovers || promoCovers.has(productId) : welcomeFoodDiscount > 0 && sellerCovers(productId));
       const eligible = eligibleItem(item.productId);
       const laterEligible = pricedItems.slice(index + 1).some((entry) => eligibleItem(entry.productId));
       const itemDiscount = eligible
         ? Math.min(
             item.totalAmount,
             laterEligible
-              ? Math.round((discountAmount * item.totalAmount) / Math.max(1, promo ? eligibleSubtotalAmount : sellerCoveredSubtotal))
+              ? Math.round((discountAmount * item.totalAmount) / Math.max(1, priced?.coveredAmount ?? sellerCoveredSubtotal))
               : remainingDiscount,
           )
         : 0;
@@ -1325,7 +1309,7 @@ export const publicStoresService = {
             deliveryCountry: normalizedCountry,
             originalSubtotalAmount,
             discountAmount,
-            promoCode: promo?.code ?? null,
+            promoCode: promo?.promo.code ?? null,
             appWelcomeDiscount: welcomeMealDiscount + welcomeFoodDiscount,
             sellerDiscountSource: welcomeMealDiscount + welcomeFoodDiscount > 0 ? sellerDiscount?.source ?? null : null,
             placedInApp: Boolean(appUserId && appUserId === buyer.id),
@@ -1375,7 +1359,7 @@ export const publicStoresService = {
           sellerDiscountAmount: welcomeFoodDiscount,
           sellerDiscountLabel: welcomeFoodDiscount > 0 ? sellerDiscount?.label ?? null : null,
           currency,
-          deliveryZoneId: baseZone?.id,
+          deliveryZoneId: delivery?.zone.id,
           deliveryAddress,
           guestLinkPending: buyer.guestLinkPending,
         },
@@ -1447,14 +1431,14 @@ export const publicStoresService = {
     }, { isolationLevel: "Serializable" });
     const placeOnce = async (attempt: number): Promise<Awaited<ReturnType<typeof place>> | CheckoutSessionResult> => {
       try {
-        return await place();
+        return await inTurn(`order:${vendor.id}`, place);
       } catch (error) {
         // Two taps at once: the database let one through. The other gets its payment page.
         const beaten = lostRace(error) || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002");
         const earlier = beaten && input.attemptKey ? await resumeCheckoutAttempt(input.attemptKey, vendor.id, publicBaseUrl, vendor.storeSlug) : null;
         if (earlier) return earlier;
         // Two different buyers for the same day or stock: look again at what is left.
-        if (beaten && attempt < 6) {
+        if (beaten && attempt < 12) {
           await waitAfterLostRace(attempt);
           return placeOnce(attempt + 1);
         }
@@ -1490,7 +1474,7 @@ export const publicStoresService = {
           orderNumber,
           storeSlug: vendor.storeSlug,
           walletDeduction: "0",
-          promoCode: promo?.code ?? "",
+          promoCode: promo?.promo.code ?? "",
           discountAmount: String(discountAmount),
         },
         payment_intent_data: {
@@ -1503,7 +1487,7 @@ export const publicStoresService = {
             orderNumber,
             storeSlug: vendor.storeSlug,
             walletDeduction: "0",
-            promoCode: promo?.code ?? "",
+            promoCode: promo?.promo.code ?? "",
             discountAmount: String(discountAmount),
           },
         },

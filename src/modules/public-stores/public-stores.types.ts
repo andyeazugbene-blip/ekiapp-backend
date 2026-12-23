@@ -53,8 +53,12 @@ export interface PublicStorePromo {
   code: string;
   type: "PERCENTAGE" | "FIXED_AMOUNT";
   value: number;
+  /** Every product the code covers; empty when it covers the whole store. */
   productIds: string[];
   appliesToAllProducts: boolean;
+  minOrderAmount?: number | null;
+  /** A bundle needs all its items in the basket; a flash sale cuts the price of each unit. */
+  deal?: { kind: "BUNDLE"; name: string } | { kind: "FLASH" } | null;
 }
 
 export interface ListPublicProductsQuery {

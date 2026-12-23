@@ -19,6 +19,7 @@ import type {
   ValidatePromoInput,
   VendorPromoCodeView,
 } from "./promos.types";
+import { PROMO_RULE_INCLUDE, coveredProducts, promoDiscount, promoRule } from "./promo-discount";
 
 type PromoVendor = {
   id: string;
@@ -517,18 +518,13 @@ export const promosService = {
     const vendor = await requirePromoVendor(input);
     const promo = await prisma.promoCode.findFirst({
       where: { vendorId: vendor.id, code: input.code },
-      include: {
-        bundle: { select: { name: true, isActive: true, items: { select: { productId: true } } } },
-        flashSale: { select: { productId: true, isActive: true } },
-      },
+      include: PROMO_RULE_INCLUDE,
     });
 
     if (!promo || !promo.isActive) {
       throw new AppError("Invalid promo code for this store", 400);
     }
-    if ((promo.bundle && !promo.bundle.isActive) || (promo.flashSale && !promo.flashSale.isActive)) {
-      throw new AppError("This deal has ended", 400, null, "DEAL_INACTIVE");
-    }
+    const rule = promoRule(promo);
 
     const now = new Date();
     if (promo.validFrom > now) {
@@ -567,57 +563,11 @@ export const promosService = {
     // real item data there's no way to verify the scope, so refuse rather
     // than silently granting the full-order discount a scoped coupon was
     // never meant to give.
-    let discountBase = input.orderAmount;
-    // A bundle's code is the bundle price, so it only applies when every item
-    // in the bundle is in the cart, and only to those items. Before
-    // 2026-12-08 bundle codes were store-wide: the code took the bundle's
-    // saving off any order from that store, bundle items or not.
-    if (promo.bundle) {
-      if (!input.items) {
-        throw new AppError("This bundle price applies to its items only.", 400, null, "PROMO_SCOPE_UNKNOWN");
-      }
-      const inCart = new Set(input.items.map((item) => item.productId));
-      const bundleProductIds = promo.bundle.items.map((item) => item.productId);
-      if (bundleProductIds.length === 0 || !bundleProductIds.every((id) => inCart.has(id))) {
-        throw new AppError(`Add every item in "${promo.bundle.name}" to your cart to get the bundle price.`, 400, null, "BUNDLE_INCOMPLETE");
-      }
-      const bundleSet = new Set(bundleProductIds);
-      discountBase = input.items.filter((item) => bundleSet.has(item.productId)).reduce((sum, item) => sum + item.amount, 0);
-      return this.promoResult(promo, vendor, Math.min(promo.value, discountBase));
+    const scoped = coveredProducts(rule) !== null;
+    if (scoped && !input.items) {
+      throw new AppError(rule.bundle ? "This bundle price applies to its items only." : rule.flashProductId ? "This sale price applies to its product only." : "This promo code applies to specific items only.", 400, null, "PROMO_SCOPE_UNKNOWN");
     }
-    // A flash sale's code is a per-unit price cut on one product: each unit
-    // of that product in the cart gets it, nothing else does.
-    if (promo.flashSale) {
-      if (!input.items) {
-        throw new AppError("This sale price applies to its product only.", 400, null, "PROMO_SCOPE_UNKNOWN");
-      }
-      const lines = input.items.filter((item) => item.productId === promo.flashSale!.productId);
-      const units = lines.reduce((sum, item) => sum + Math.max(1, item.quantity ?? 1), 0);
-      discountBase = lines.reduce((sum, item) => sum + item.amount, 0);
-      if (discountBase <= 0) {
-        throw new AppError("This sale price doesn't apply to any items in your cart", 400, null, "PROMO_NOT_APPLICABLE");
-      }
-      return this.promoResult(promo, vendor, Math.min(promo.value * units, discountBase));
-    }
-    if (promo.productIds && promo.productIds.length > 0) {
-      if (!input.items) {
-        throw new AppError("This promo code applies to specific items only.", 400, null, "PROMO_SCOPE_UNKNOWN");
-      }
-      const scopedProductIds = new Set(promo.productIds);
-      discountBase = input.items
-        .filter((item) => scopedProductIds.has(item.productId))
-        .reduce((sum, item) => sum + item.amount, 0);
-      if (discountBase <= 0) {
-        throw new AppError("This promo code doesn't apply to any items in your cart", 400, null, "PROMO_NOT_APPLICABLE");
-      }
-    }
-
-    let discountAmount: number;
-    if (promo.type === "PERCENTAGE") {
-      discountAmount = Math.round((discountBase * promo.value) / 100);
-    } else {
-      discountAmount = Math.min(promo.value, discountBase);
-    }
+    const { off: discountAmount } = promoDiscount(rule, scoped ? input.items! : [{ productId: "", amount: input.orderAmount }]);
 
     return this.promoResult(promo, vendor, discountAmount);
   },

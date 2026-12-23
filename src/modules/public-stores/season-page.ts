@@ -59,7 +59,7 @@ export function renderSeasonPage(page: Page): string {
     ? `<div class="sn-card"><h3>Orders have closed</h3><p>This page closed on ${esc(page.orderByText)}. See what ${esc(page.storeName)} is selling now.</p><a class="sn-btn" href="${store}">Visit the store</a></div>`
     : `${days.length ? `<h2>Cooked for you</h2>${dayCards}` : ""}
       ${products.length ? `<h2>Foodstuffs</h2><div class="sn-card"><ul class="sn-list sn-plain">${products.map((product) => `<li><a href="${store}/product/${encodeURIComponent(product.id)}">${photo(product.image)}<span class="sn-name">${esc(product.title)}</span><small${product.inStock ? "" : ` class="is-gone"`}>${product.inStock ? esc(price(product.priceInCents, product.currency)) : "Sold out"}</small></a></li>`).join("")}</ul></div>` : ""}
-      ${party ? `<h2>Feeding a crowd?</h2><div class="sn-card"><p>Tell ${esc(page.storeName)} about your party and get a quote before you pay.</p><a class="sn-btn" href="${store}#book">Ask for a quote</a></div>` : ""}
+      ${party ? `<h2>Feeding a crowd?</h2><div class="sn-card"><p>Tell ${esc(page.storeName)} about your party and get a quote before you pay.</p><a class="sn-btn" href="${store}#book">Request a quote</a></div>` : ""}
       ${!days.length && !products.length && !party ? `<div class="sn-card"><h3>Nothing left to order here</h3><p>See what else ${esc(page.storeName)} is selling.</p><a class="sn-btn" href="${store}">Visit the store</a></div>` : ""}`;
   return `${baseStyles(`${page.title} | ${page.storeName}`, description, head + STYLES)}
   <div class="shell">

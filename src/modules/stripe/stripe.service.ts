@@ -17,6 +17,7 @@ import { notificationsService } from "../notifications/notifications.service";
 import { adminPlatformSettingsService } from "../admin/admin-platform-settings.service";
 import { referralsService } from "../referrals/referrals.service";
 import { rewardsService } from "../rewards/rewards.service";
+import { paidFor } from "../orders/order-paid";
 import { giftCardShareOf, releaseHeldGiftCard, spendHeldGiftCard } from "../gift-cards/gift-card-payment";
 import { giftCardPurchaseDisputeClosed, giftCardPurchaseDisputed, giftCardPurchaseRefunded } from "../gift-cards/gift-card-purchase-money";
 import { giftCardsService } from "../gift-cards/gift-cards.service";
@@ -391,7 +392,7 @@ class StripeWebhookService {
         return null;
       }, { isolationLevel: "Serializable" }));
     } catch (error) {
-      if (this.isUniqueConstraintError(error)) {
+      if (this.isUniqueConstraintError(error) && (await this.isRecorded(event.id))) {
         return { received: true, duplicate: true, eventId: event.id, type: event.type };
       }
       logger.error("Webhook failed: payment processing", { eventId: event.id, ...serializeError(error) });
@@ -486,7 +487,7 @@ class StripeWebhookService {
         return { received: true, eventId: event.id, type: event.type };
       }, { isolationLevel: "Serializable" }));
     } catch (error) {
-      if (this.isUniqueConstraintError(error)) {
+      if (this.isUniqueConstraintError(error) && (await this.isRecorded(event.id))) {
         return { received: true, duplicate: true, eventId: event.id, type: event.type };
       }
       logger.error("Webhook failed: wallet_topup", { eventId: event.id, ...serializeError(error) });
@@ -555,7 +556,7 @@ class StripeWebhookService {
       }
       return result;
     } catch (error) {
-      if (this.isUniqueConstraintError(error)) {
+      if (this.isUniqueConstraintError(error) && (await this.isRecorded(event.id))) {
         return { received: true, duplicate: true, eventId: event.id, type: event.type };
       }
       logger.error("Webhook failed: gift_card_purchase", { eventId: event.id, ...serializeError(error) });
@@ -1573,6 +1574,11 @@ class StripeWebhookService {
     }
   }
 
+  /** A clash over another row (a seller's first wallet, say) isn't a duplicate: nothing was saved, so Stripe must send it again. */
+  private async isRecorded(eventId: string): Promise<boolean> {
+    return (await prisma.webhookEvent.count({ where: { stripeEventId: eventId } })) > 0;
+  }
+
   private async markEventIgnored(tx: Prisma.TransactionClient, eventId: string): Promise<void> {
     await tx.webhookEvent.updateMany({ where: { stripeEventId: eventId }, data: { status: "IGNORED", processedAt: new Date() } });
   }
@@ -1648,7 +1654,7 @@ class StripeWebhookService {
               name: buyer.name ?? "Valued Customer",
               email: buyer.email,
               orderNumber: orderForEmail.orderNumber,
-              totalAmount: orderForEmail.totalAmount,
+              totalAmount: paidFor(orderForEmail.checkout?.metadata, orderForEmail).paidMinor,
               currency: orderForEmail.currency,
               itemCount: orderForEmail._count.items,
               storeName: vendorInfo.storeName ?? "Eki Store",
@@ -1826,9 +1832,11 @@ class StripeWebhookService {
         const refundedByOrder = new Map(refundSums.map((r) => [r.orderId, r._sum.amountMinor ?? 0]));
         // A gift card paid part of these, so the whole charge coming back is not the whole order.
         const paidByGiftCard = new Set((await tx.giftCardPayment.findMany({ where: { checkoutId: checkout.id }, select: { orderId: true } })).map((row) => row.orderId));
-        const affectedOrders = checkout.orders.filter(
-          (o) => (fullChargeRefund && !paidByGiftCard.has(o.id)) || (refundedByOrder.get(o.id) ?? 0) >= o.totalAmount,
-        );
+        // The same goes for a part paid from the buyer's Eki wallet.
+        const affectedOrders = checkout.orders.filter((o) => {
+          const paid = paidFor(checkout.metadata, o);
+          return (fullChargeRefund && !paidByGiftCard.has(o.id) && paid.walletMinor === 0) || (paid.paidMinor > 0 && (refundedByOrder.get(o.id) ?? 0) >= paid.paidMinor);
+        });
         if (affectedOrders.length < checkout.orders.length) {
           logger.info("charge.refunded: partial refund - only fully refunded orders are reversed", {
             eventId: event.id, paymentIntentId, affected: affectedOrders.length, total: checkout.orders.length,

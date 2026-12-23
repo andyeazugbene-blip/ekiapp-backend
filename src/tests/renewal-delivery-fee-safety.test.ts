@@ -33,7 +33,7 @@ function baseRenewal(overrides: Partial<any> = {}) {
       status: "ACTIVE",
       buyerId: "buyer-1",
       paymentMethod: { stripeCustomerId: "cus_1", stripePaymentMethodId: "pm_1" },
-      offer: { fulfilmentMethod: "DELIVERY" },
+      offer: { fulfilmentMethod: "DELIVERY", vendorId: "seller-1" },
       deliveryAddress: { country: "United Kingdom" },
     },
     ...overrides,
@@ -62,7 +62,7 @@ beforeEach(() => {
  */
 describe("renewalsService.attemptPayment — delivery fee safety", () => {
   it("valid zone: charges subtotal + the real resolved delivery fee, and stores it on the renewal for order conversion", async () => {
-    m.deliveryZone.findFirst.mockResolvedValue({ id: "zone-1", baseFeeAmount: 500, feePerKgAmount: 100 } as never);
+    m.deliveryZone.findFirst.mockResolvedValue({ id: "zone-1", vendorId: "seller-1", isActive: true, currency: "GBP", baseFeeAmount: 500, feePerKgAmount: 100 } as never);
     m.renewal.findUniqueOrThrow.mockResolvedValue(baseRenewal() as never);
     mCreateIntent.mockResolvedValue({ id: "pi_1", status: "succeeded" } as never);
     vi.spyOn(renewalsService, "convertPaidRenewalToOrder").mockResolvedValue({ id: "order-1" } as never);
@@ -77,6 +77,8 @@ describe("renewalsService.attemptPayment — delivery fee safety", () => {
     expect(m.renewal.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ deliveryFeeAmount: 600, deliveryZoneId: "zone-1" }),
     }));
+    // Never another seller's zone: only this seller's own, or Eki's shared one.
+    for (const [query] of m.deliveryZone.findFirst.mock.calls) expect(["seller-1", null]).toContain(query!.where!.vendorId);
   });
 
   it("missing zone on a DELIVERY-fulfilment offer: refuses to charge at all, marks PAYMENT_FAILED with a clear reason, never calls Stripe", async () => {

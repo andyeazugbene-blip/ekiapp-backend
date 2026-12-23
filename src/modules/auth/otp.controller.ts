@@ -1,3 +1,4 @@
+import { prisma } from "../../lib/prisma";
 import type { Request, Response } from "express";
 
 import { AppError } from "../../shared/errors/app-error";
@@ -86,5 +87,7 @@ export async function verifyOtp(request: Request, response: Response): Promise<v
   }
 
   await otpService.verifyOtp(contact, code, purpose as (typeof VALID_PURPOSES)[number]);
-  response.status(200).json({ verified: true });
+  // Said only to the person who just proved the email is theirs, so they aren't sent through the whole sign-up form first.
+  const hasAccount = purpose === "buyer_signup_email" && !request.user && (await prisma.user.count({ where: { email: contact } })) > 0;
+  response.status(200).json({ verified: true, hasAccount });
 }

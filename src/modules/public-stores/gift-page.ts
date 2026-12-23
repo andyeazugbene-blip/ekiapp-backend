@@ -9,7 +9,7 @@ import { buyerHandoverOf, type BuyerHandover } from "../home-cook/meal-handover"
 import { partLine } from "../products/kit-contents";
 import { readKitParts } from "../products/kit-stock";
 import { giftOfOrder, payerGift, readGiftToken, type PayerGift } from "./gifts";
-import { ORDER_ACTION_STYLES } from "./order-actions";
+import { directionsLink, ORDER_ACTION_STYLES } from "./order-actions";
 import { esc } from "./page-widgets";
 import { NO_INDEX, scriptJson } from "./public-seo";
 import { baseStyles, renderTopbar } from "./public-stores.page";
@@ -64,6 +64,7 @@ function renderOrder(order: GiftOrderView, from: string): string {
       ${handover ? `<p>${esc(handover.label)}: <strong>${esc(handover.when)}</strong></p>` : ""}
       ${handover?.place && order.address ? `<p><strong>${esc(handover.place)}</strong></p>` : ""}
       ${order.address ? `<p>${esc(order.address)}</p>` : ""}
+      ${handover && order.address ? directionsLink(handover) : ""}
       ${handover?.note && !order.done ? `<p>${esc(handover.note)}</p>` : ""}
       ${handover?.code ? `<p style="margin-bottom:0">Your ${handover.kind === "COLLECTION" ? "collection" : "delivery"} code</p><strong class="oa-code">${esc(handover.code)}</strong><p>Show this when you get your food, not before.</p>` : ""}
       ${handover?.canArrive ? `<div class="oa-row"><button type="button" data-order="${esc(order.id)}">I'm outside</button></div>` : ""}

@@ -74,8 +74,8 @@ function validatePricingAndFulfilment(input: Partial<UpsertSubscriptionOfferInpu
 
 export const subscriptionOffersService = {
   async create(vendorId: string, input: UpsertSubscriptionOfferInput) {
-    if (input.productIds.length === 0) throw new AppError("At least one product is required", 400);
-    if (input.frequencies.length === 0) throw new AppError("At least one frequency is required", 400);
+    if (!input.productIds?.length) throw new AppError("At least one product is required", 400);
+    if (!input.frequencies?.length) throw new AppError("At least one frequency is required", 400);
     validatePricingAndFulfilment(input);
 
     const products = await prisma.product.findMany({

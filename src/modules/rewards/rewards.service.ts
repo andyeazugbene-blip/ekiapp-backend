@@ -265,6 +265,8 @@ export const rewardsService = {
 
       for (const campaign of live) {
         if (grantedCampaignIds.has(campaign.id)) continue;
+        // A percentage is "extra on a gift card you buy", never an amount of money: 5% was being paid out as 5p.
+        if (campaign.discountType === "PERCENTAGE") continue;
 
         if (campaign.minimumOrders != null && paidOrderCount < campaign.minimumOrders) continue;
         if (campaign.minimumSpendCents != null && totalSpendCents < campaign.minimumSpendCents) continue;
@@ -320,7 +322,7 @@ export const rewardsService = {
                 buyerId,
                 type: "REFERRAL_BONUS",
                 amount: campaign.discountValue,
-                currency: "GBP",
+                currency: wallet.currency,
                 description: `Gift card reward: ${campaign.title}`,
               },
             });

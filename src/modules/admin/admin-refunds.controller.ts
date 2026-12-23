@@ -1,4 +1,4 @@
-import { retryLostRace } from "../../lib/lost-race";
+import { settleOnce } from "../../lib/lost-race";
 import type { Request, Response } from "express";
 import { eventsService, EVENT_NAMES } from "../events/events.service";
 import { NotificationType, RefundStatus, type OrderStatus, type Refund } from "@prisma/client";
@@ -12,6 +12,8 @@ import { adminApprovalsService } from "./admin-approvals.service";
 import { notificationsService } from "../notifications/notifications.service";
 import { recordAudit } from "../../shared/utils/audit";
 import { completeGiftCardRefund, splitRefund } from "../gift-cards/gift-card-payment";
+import { completeWalletRefund, inChargedCurrency, orderPaid, refundedBy, type OrderPaid } from "../orders/order-paid";
+import { reverseRefundedOrder } from "../orders/refund-reversal";
 
 interface OrderRefundResult {
   refundId: string;
@@ -21,7 +23,7 @@ interface OrderRefundResult {
   amount: number;
   currency: string;
   status: string;
-  provider: "stripe" | "paystack" | "gift_card";
+  provider: "stripe" | "paystack" | "gift_card" | "wallet" | "none";
 }
 
 /**
@@ -99,7 +101,12 @@ export async function executeOrderRefund(
     prisma.refund.count({ where: { orderId } }),
   ]);
   const alreadyRefunded = refundSum._sum.amountMinor ?? 0;
-  const remaining = order.totalAmount - alreadyRefunded;
+  // Never more than the buyer paid: an Eki offer that Eki paid for is not theirs to get back, and
+  // Stripe refuses a refund bigger than its charge.
+  const converted = order.checkoutCurrency && order.exchangeRate ? Math.round(order.totalAmount * order.exchangeRate) : null;
+  const paid = await orderPaid(prisma, { ...order, normalizedTotalAmount: order.normalizedTotalAmount ?? converted });
+  const remaining = paid.paidMinor - alreadyRefunded;
+  if (paid.paidMinor <= 0 && amount === undefined) return closeFreeOrder(orderId, order.currency, adminId, finalStatus, String(reason ?? "").trim(), request);
   if (remaining <= 0) {
     throw new AppError("This order has already been fully refunded", 409);
   }
@@ -114,9 +121,18 @@ export async function executeOrderRefund(
   const giftCardPayment = await prisma.giftCardPayment.findUnique({ where: { orderId } });
   if (giftCardPayment?.status === "SPENT") {
     if (order.payment?.status !== "SUCCEEDED") throw new AppError("Can only refund succeeded payments", 400);
-    return refundWithGiftCard({
-      order: { id: order.id, status: order.status, totalAmount: order.totalAmount, currency: order.currency },
-      paymentIntentId: order.payment.stripePaymentIntentId, giftPaid: giftCardPayment.amountMinor, amount: amount ?? remaining, alreadyRefunded,
+    return refundInParts({
+      order: { id: order.id, status: order.status, currency: order.currency }, paid, other: { provider: "gift_card", minor: giftCardPayment.amountMinor },
+      paymentIntentId: order.payment.stripePaymentIntentId, amount: amount ?? remaining, alreadyRefunded,
+      key: clientIdempotencyKey?.trim() || `refund:${orderId}:${amount ?? remaining}:${refundCount}`, reason: refundReason, adminId, finalStatus, request,
+    });
+  }
+  // Part or all of it came from the buyer's Eki wallet, so that part goes back there.
+  if (paid.walletMinor > 0) {
+    if (order.payment?.status !== "SUCCEEDED") throw new AppError("Can only refund succeeded payments", 400);
+    return refundInParts({
+      order: { id: order.id, status: order.status, currency: order.currency }, paid, other: { provider: "wallet", minor: paid.walletMinor },
+      paymentIntentId: order.payment.stripePaymentIntentId, amount: amount ?? remaining, alreadyRefunded,
       key: clientIdempotencyKey?.trim() || `refund:${orderId}:${amount ?? remaining}:${refundCount}`, reason: refundReason, adminId, finalStatus, request,
     });
   }
@@ -172,10 +188,7 @@ export async function executeOrderRefund(
     //      snapshot taken at checkout time (order.exchangeRate) — never a
     //      freshly fetched rate, so a refund always matches what the buyer
     //      was actually charged for this order.
-    const stripeRefundAmount =
-      order.checkoutCurrency && order.exchangeRate
-        ? Math.round(nativeRefundAmount * order.exchangeRate)
-        : nativeRefundAmount;
+    const stripeRefundAmount = inChargedCurrency(nativeRefundAmount, alreadyRefunded, { minor: paid.paidMinor, charged: paid.charged.card });
 
     let accepted = false;
     try {
@@ -215,7 +228,7 @@ export async function executeOrderRefund(
 
       // Only a refund that brings the cumulative total to the full order
       // closes the order; a partial refund leaves it open for further ones.
-      const fullyRefunded = alreadyRefunded + nativeRefundAmount >= order.totalAmount && mapped !== RefundStatus.FAILED;
+      const fullyRefunded = alreadyRefunded + nativeRefundAmount >= paid.paidMinor && mapped !== RefundStatus.FAILED;
       if (fullyRefunded) {
         await prisma.order.update({ where: { id: orderId }, data: { status: finalStatus } });
       }
@@ -326,10 +339,23 @@ async function noteStripeAnswer(refundRowId: string, providerRefundId: string, s
   }
 }
 
-interface GiftCardRefund {
-  order: { id: string; status: OrderStatus; totalAmount: number; currency: string };
+/** An Eki offer covered all of it, so there is no money to give back: only the seller's side and the stock to undo. */
+async function closeFreeOrder(orderId: string, currency: string, adminId: string, finalStatus: "REFUNDED" | "CANCELLED", reason: string, request?: Request): Promise<OrderRefundResult> {
+  await settleOnce(() => prisma.$transaction(async (tx) => {
+    const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { id: true, vendorId: true, payment: { select: { id: true } }, items: { select: { productId: true, quantity: true, kitParts: true } } } });
+    await tx.order.update({ where: { id: orderId }, data: { status: finalStatus } });
+    await reverseRefundedOrder(tx, order);
+  }, { isolationLevel: "Serializable" }));
+  await recordAudit({ actorId: adminId, action: "ORDER_REFUNDED", entityType: "Order", entityId: orderId, reason: reason || undefined, afterState: { orderStatus: finalStatus, refundedMinor: 0 }, metadata: { amount: 0, reason }, request, failClosed: true });
+  return { refundId: `free:${orderId}`, amount: 0, currency, status: "succeeded", provider: "none" };
+}
+
+interface RefundInParts {
+  order: { id: string; status: OrderStatus; currency: string };
+  paid: OrderPaid;
+  /** What paid beside the bank card, and how much, in the order's currency. */
+  other: { provider: "gift_card" | "wallet"; minor: number };
   paymentIntentId: string | null;
-  giftPaid: number;
   amount: number;
   alreadyRefunded: number;
   key: string;
@@ -340,36 +366,40 @@ interface GiftCardRefund {
 }
 
 /**
- * Refunds an order a gift card helped to pay: the bank card first, then the
- * gift card. Both parts are written down before any money moves, so a crash or
+ * Refunds an order a gift card or an Eki wallet helped to pay: the bank card
+ * first, then the gift card or wallet. Both parts are written down before any money moves, so a crash or
  * a second tap finds them and carries on instead of paying twice.
  */
-async function refundWithGiftCard(input: GiftCardRefund): Promise<OrderRefundResult> {
-  const { order, amount, key, adminId } = input;
-  const giftKey = `${key}:gift-card`;
+async function refundInParts(input: RefundInParts): Promise<OrderRefundResult> {
+  const { order, amount, key, adminId, paid, other } = input;
+  const otherKey = `${key}:${other.provider === "wallet" ? "wallet" : "gift-card"}`;
+  let cardBefore = 0;
   const base = { orderId: order.id, currency: order.currency, reason: input.reason || "No reason recorded", actorId: adminId };
-  const parts = await retryLostRace(() => prisma.$transaction(async (tx) => {
-    const existing = await tx.refund.findMany({ where: { idempotencyKey: { in: [key, giftKey] } } });
+  const parts = await settleOnce(() => prisma.$transaction(async (tx) => {
+    const existing = await tx.refund.findMany({ where: { idempotencyKey: { in: [key, otherKey] } } });
+    const sumOf = await refundedBy(tx, order.id);
+    const thisCard = existing.find((row) => row.provider === "stripe" && row.status !== RefundStatus.FAILED)?.amountMinor ?? 0;
+    cardBefore = sumOf("stripe") - thisCard;
     if (existing.length > 0) return existing;
-    const live = await tx.refund.groupBy({ by: ["provider"], where: { orderId: order.id, status: { in: [RefundStatus.REQUESTED, RefundStatus.PROCESSING, RefundStatus.COMPLETED] } }, _sum: { amountMinor: true } });
-    const sumOf = (provider: string): number => live.find((row) => row.provider === provider)?._sum.amountMinor ?? 0;
-    const split = splitRefund({ amount, orderTotal: order.totalAmount, giftPaid: input.giftPaid, giftRefunded: sumOf("gift_card"), cardRefunded: sumOf("stripe") });
+    const split = splitRefund({ amount, orderTotal: paid.paidMinor, giftPaid: other.minor, giftRefunded: sumOf(other.provider), cardRefunded: cardBefore });
     if (split.card + split.gift !== amount) throw new AppError("Refund amount cannot exceed the remaining refundable amount", 400);
     const rows: Refund[] = [];
     if (split.card > 0) rows.push(await tx.refund.create({ data: { ...base, amountMinor: split.card, provider: "stripe", idempotencyKey: key } }));
-    if (split.gift > 0) rows.push(await tx.refund.create({ data: { ...base, amountMinor: split.gift, provider: "gift_card", idempotencyKey: giftKey } }));
+    if (split.gift > 0) rows.push(await tx.refund.create({ data: { ...base, amountMinor: split.gift, provider: other.provider, idempotencyKey: otherKey } }));
     return rows;
   }, { isolationLevel: "Serializable" }));
   const card = parts.find((row) => row.provider === "stripe");
-  const gift = parts.find((row) => row.provider === "gift_card");
+  const gift = parts.find((row) => row.provider === other.provider);
   if (parts.some((row) => row.status === RefundStatus.FAILED)) throw new AppError("This refund request was already made and failed. Start a new refund.", 409);
 
   let status = "succeeded";
   if (card?.status === RefundStatus.REQUESTED) {
     try {
       if (!input.paymentIntentId) throw new Error("No card payment is recorded for this order");
+      // A gift card only ever pays in the order's own currency.
+      const chargeBack = other.provider === "wallet" ? inChargedCurrency(card.amountMinor, cardBefore, { minor: paid.paidMinor - other.minor, charged: paid.charged.card }) : card.amountMinor;
       const refund = await stripe.refunds.create(
-        { payment_intent: input.paymentIntentId, amount: card.amountMinor, metadata: { orderId: order.id, adminUserId: adminId, giftCardPart: String(gift?.amountMinor ?? 0) }, reason: "requested_by_customer" },
+        { payment_intent: input.paymentIntentId, amount: chargeBack, metadata: { orderId: order.id, adminUserId: adminId, [other.provider === "wallet" ? "walletPart" : "giftCardPart"]: String(gift?.amountMinor ?? 0) }, reason: "requested_by_customer" },
         { idempotencyKey: key },
       );
       status = refund.status ?? "unknown";
@@ -383,11 +413,11 @@ async function refundWithGiftCard(input: GiftCardRefund): Promise<OrderRefundRes
       throw new AppError("Stripe refund failed", 502);
     }
   }
-  const fullyRefunded = input.alreadyRefunded + amount >= order.totalAmount;
+  const fullyRefunded = input.alreadyRefunded + amount >= paid.paidMinor;
   if (fullyRefunded) {
     await prisma.order.updateMany({ where: { id: order.id, status: { notIn: ["REFUNDED", "CANCELLED"] } }, data: { status: input.finalStatus } });
   }
-  if (gift) await completeGiftCardRefund(gift.id);
+  if (gift) await (other.provider === "wallet" ? completeWalletRefund(gift.id) : completeGiftCardRefund(gift.id));
   for (const row of parts) {
     eventsService.emit({
       name: EVENT_NAMES.refund_requested, actorType: "admin", actorId: adminId, entityType: "Refund", entityId: row.id,
@@ -399,10 +429,10 @@ async function refundWithGiftCard(input: GiftCardRefund): Promise<OrderRefundRes
     actorId: adminId, action: "ORDER_REFUNDED", entityType: "Order", entityId: order.id, reason: input.reason || undefined,
     beforeState: { orderStatus: order.status, refundedMinor: input.alreadyRefunded },
     afterState: { orderStatus: fullyRefunded ? input.finalStatus : order.status, refundedMinor: input.alreadyRefunded + amount },
-    metadata: { amount, bankCard: card?.amountMinor ?? 0, giftCard: gift?.amountMinor ?? 0, reason: input.reason },
+    metadata: { amount, bankCard: card?.amountMinor ?? 0, [other.provider === "wallet" ? "wallet" : "giftCard"]: gift?.amountMinor ?? 0, reason: input.reason },
     request: input.request, failClosed: true,
   });
-  return { refundId: card?.id ?? gift?.id ?? key, amount, currency: order.currency, status, provider: card ? "stripe" : "gift_card" };
+  return { refundId: card?.id ?? gift?.id ?? key, amount, currency: order.currency, status, provider: card ? "stripe" : other.provider };
 }
 
 /**

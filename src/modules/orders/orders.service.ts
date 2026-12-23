@@ -15,6 +15,7 @@ import { executeOrderRefund } from "../admin/admin-refunds.controller";
 import { buyerHandoverOf, handoverOf } from "../home-cook/meal-handover";
 import { handoverService } from "../home-cook/handover.service";
 import { giftCardPaidOn } from "../gift-cards/gift-card-payment";
+import { orderPaid, paidFor } from "./order-paid";
 import { openChangeFor } from "../home-cook/kitchen-changes.service";
 import type { ListBuyerOrdersQuery, ListVendorOrdersQuery } from "./orders.types";
 import { VENDOR_STATUS_TRANSITIONS, BUYER_STATUS_TRANSITIONS } from "./orders.types";
@@ -110,7 +111,9 @@ export const ordersService = {
       nextCursor = next?.id ?? null;
     }
 
-    return { items, nextCursor };
+    // What the buyer paid, after an Eki offer that Eki paid for.
+    const checkouts = new Map((await prisma.checkout.findMany({ where: { id: { in: items.flatMap((order) => order.checkoutId ?? []) } }, select: { id: true, metadata: true } })).map((row) => [row.id, row.metadata]));
+    return { items: items.map((order) => Object.assign(order, { paidAmount: paidFor(checkouts.get(order.checkoutId ?? ""), order).paidMinor })), nextCursor };
   },
 
   async getBuyerOrder(buyerId: string, orderId: string): Promise<Order> {
@@ -126,7 +129,7 @@ export const ordersService = {
       throw new AppError("Forbidden", 403);
     }
 
-    return Object.assign(order, { handover: await buyerHandoverOf(order), dateChange: await openChangeFor(order), giftCardPaid: await giftCardPaidOn(order.id), gift: payerGift(await giftOfOrder(order.id), order.status) });
+    return Object.assign(order, { handover: await buyerHandoverOf(order), dateChange: await openChangeFor(order), giftCardPaid: await giftCardPaidOn(order.id), paidAmount: (await orderPaid(prisma, order)).paidMinor, gift: payerGift(await giftOfOrder(order.id), order.status) });
   },
 
   async listVendorOrders(

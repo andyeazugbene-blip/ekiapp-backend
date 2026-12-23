@@ -2,7 +2,7 @@ import crypto from "crypto";
 import { Prisma } from "@prisma/client";
 
 import { logger } from "../../lib/logger";
-import { waitAfterLostRace } from "../../lib/lost-race";
+import { lostRace, waitAfterLostRace } from "../../lib/lost-race";
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
 import { AppError } from "../../shared/errors/app-error";
@@ -71,8 +71,8 @@ export async function startAgreedPayment(input: AgreedPayment): Promise<Checkout
     try {
       placed = await place();
     } catch (error) {
-      const lostRace = error instanceof Prisma.PrismaClientKnownRequestError && (error.code === "P2002" || error.code === "P2034");
-      if (!lostRace) throw error;
+      const beaten = lostRace(error) || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002");
+      if (!beaten) throw error;
       const other = await resumeCheckoutAttempt(input.attemptKey, input.vendorIds ?? [vendor.id], base, vendor.storeSlug);
       if (other) return other;
       if (tries >= 6) throw new AppError("Lots of people are ordering right now. Please try again.", 409, undefined, "TRY_AGAIN");

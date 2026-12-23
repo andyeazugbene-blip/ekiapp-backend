@@ -2542,7 +2542,7 @@ function renderVendorSubscriptionLayout(): string {
 
     function $(id){return document.getElementById(id)}
     function esc(v){return String(v||'').replace(/[&<>"']/g,function(c){return({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]})}
-    function fmt(n,c){c=c||vendorCurrency||'GBP';try{return new Intl.NumberFormat('en-GB',{style:'currency',currency:c,maximumFractionDigits:0}).format((n||0)/100)}catch(e){return c+' '+(n/100).toFixed(2)}}
+    function fmt(n,c){c=c||vendorCurrency||'GBP';try{return new Intl.NumberFormat('en-GB',{style:'currency',currency:c}).format((n||0)/100)}catch(e){return c+' '+(n/100).toFixed(2)}}
 
     /* Sidebar */
     function openSidebar(){$('sidebar').classList.add('open');$('overlay').classList.add('show')}
@@ -2650,7 +2650,7 @@ function renderVendorSubscriptionLayout(): string {
       notice.className='status ok';
       setTimeout(function(){try{location.href='ekiapp://'}catch(e){}},1500);
     }
-    else if(params.get('cancelled')==='true')show(notice,'Service selection was cancelled. You can try again when ready.','warn');
+    else if(params.get('cancelled')==='true')show(notice,'You have not been charged. You can try again when ready.','warn');
     function show(node,text,type){node.textContent=text;node.className='status '+type}
     function clear(node){node.textContent='';node.className='status'}
     function money(plan){return new Intl.NumberFormat('en-GB',{style:'currency',currency:plan.currency||'GBP',maximumFractionDigits:2}).format(Number(plan.monthlyPriceCents||0)/100).replace(/\\.00$/,'')}
@@ -3072,7 +3072,7 @@ const weekDays=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 
 function $(id){return document.getElementById(id)}
 function esc(v){return String(v||'').replace(/[&<>"']/g,function(c){return({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]})}
-function fmt(n,c){c=c||currency||'EUR';try{return new Intl.NumberFormat('en-GB',{style:'currency',currency:c,maximumFractionDigits:0}).format((n||0)/100)}catch(e){return c+' '+(n/100).toFixed(2)}}
+function fmt(n,c){c=c||currency||'EUR';try{return new Intl.NumberFormat('en-GB',{style:'currency',currency:c}).format((n||0)/100)}catch(e){return c+' '+(n/100).toFixed(2)}}
 function pct(v){return (Math.round((v||0)*10)/10)+'%'}
 
 function switchTab(name){

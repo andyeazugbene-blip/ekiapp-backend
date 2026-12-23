@@ -11,6 +11,7 @@ export const ORDER_ACTION_STYLES = `<style>
     .oa-row{display:flex;flex-wrap:wrap;gap:10px}
     .oa button{flex:1 1 180px;min-height:48px;padding:0 16px;border:1px solid #134f3b;border-radius:10px;background:#134f3b;color:#fff;font:inherit;font-size:15px;font-weight:700;cursor:pointer}
     .oa button.second{background:#fff;color:#134f3b}
+    .oa-way{display:inline-flex;align-items:center;min-height:44px;margin-top:8px;font-size:15px;font-weight:700;color:#134f3b}
     .oa button:disabled{opacity:.6;cursor:default}
     .oa label{display:block;margin-bottom:12px;font-size:13px;font-weight:600;color:#111827}
     .oa select,.oa textarea{display:block;width:100%;min-height:48px;margin-top:4px;padding:10px 12px;border:1px solid #cbd8ce;border-radius:8px;background:#fff;font:inherit;font-size:16px}
@@ -24,6 +25,11 @@ export const ORDER_ACTION_STYLES = `<style>
 
 const when = (date: Date, timeZone: string): string =>
   new Intl.DateTimeFormat("en-GB", { weekday: "long", hour: "2-digit", minute: "2-digit", timeZone, timeZoneName: "short" }).format(date);
+
+/** K03. Opens the buyer's own map app; the kitchen's address goes nowhere until they tap. */
+export const directionsUrl = (address: string): string => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`;
+export const directionsLink = (handover: BuyerHandover): string =>
+  handover.kind === "COLLECTION" && handover.address && !handover.done ? `<a class="oa-way" href="${esc(directionsUrl(handover.address))}" target="_blank" rel="noopener noreferrer">Get directions</a>` : "";
 
 /** What the buyer can do about a food order, on their private tracking page. */
 export function renderOrderActions(handover: BuyerHandover | null, change: OpenDateChange | null, items: { id: string; name: string }[], token: string): string {
@@ -62,6 +68,7 @@ export function renderOrderActions(handover: BuyerHandover | null, change: OpenD
           ${handover.canArrive ? `<button type="button" data-action="ARRIVED">I'm outside</button>` : ""}
           ${handover.canReceive ? `<button type="button" class="second" data-action="RECEIVED" data-ask="Only say yes once you have your food. The cook is paid straight away.">I've got my food</button>` : ""}
         </div>` : ""}
+        ${directionsLink(handover)}
       </section>`);
   }
   if (handover.code || handover.done || handover.parcel) {

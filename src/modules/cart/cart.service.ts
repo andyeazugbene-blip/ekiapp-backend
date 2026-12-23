@@ -1,13 +1,22 @@
 import { eventsService, EVENT_NAMES } from "../events/events.service";
-import type { Cart, CartItem, Prisma, Product } from "@prisma/client";
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type Cart, type CartItem, type PrismaClient, type Product } from "@prisma/client";
 
+import { retryLostRace } from "../../lib/lost-race";
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
 import { assertVendorsPurchasable } from "../products/seller-readiness";
 import type { AddCartItemInput, UpdateCartItemInput } from "./cart.types";
 
 type CartWithItems = Cart & { items: (CartItem & { product: Product })[] };
+
+/** Two quick taps can both try to add the same basket or item. The second looks again and finds what the first saved. */
+function save<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  const attempt = () => retryLostRace(() => prisma.$transaction(work));
+  return attempt().catch((error: unknown) => {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return attempt();
+    throw error;
+  });
+}
 
 function includeItems() {
   return {
@@ -67,7 +76,7 @@ export const cartService = {
   },
 
   async addItemTx(buyerId: string, input: AddCartItemInput): Promise<CartWithItems> {
-    return prisma.$transaction(async (tx) => {
+    return save(async (tx) => {
       const cart = await getOrCreateCart(buyerId, tx);
 
       const product = await tx.product.findUnique({ where: { id: input.productId } });
@@ -112,7 +121,7 @@ export const cartService = {
     itemId: string,
     input: UpdateCartItemInput,
   ): Promise<CartWithItems> {
-    return prisma.$transaction(async (tx) => {
+    return save(async (tx) => {
       const cart = await tx.cart.findUnique({ where: { buyerId } });
       if (!cart) throw new AppError("Cart not found", 404);
 
@@ -141,7 +150,7 @@ export const cartService = {
   },
 
   async removeItem(buyerId: string, itemId: string): Promise<CartWithItems> {
-    return prisma.$transaction(async (tx) => {
+    return save(async (tx) => {
       const cart = await tx.cart.findUnique({
         where: { buyerId },
         include: { items: true },
@@ -162,7 +171,7 @@ export const cartService = {
   },
 
   async clearCart(buyerId: string): Promise<CartWithItems> {
-    return prisma.$transaction(async (tx) => {
+    return save(async (tx) => {
       const cart = await getOrCreateCart(buyerId, tx);
 
       if (cart.items.length > 0) {

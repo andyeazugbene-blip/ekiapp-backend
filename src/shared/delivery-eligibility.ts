@@ -36,7 +36,8 @@ export async function findGlobalDeliveryZone(country: string): Promise<DeliveryZ
 export function countrySpellings(country: string): string[] {
   const trimmed = country.trim();
   const code = resolveMarketCode(trimmed);
-  const names = code ? [code, ...countryNamesForMarketCode(code)] : [];
+  // Australia isn't a Community Buy market, so the table above leaves it out.
+  const names = code ? [code, ...countryNamesForMarketCode(code)] : /^(au|australia)$/i.test(trimmed) ? ["Australia", "AU"] : [];
   return [...new Set([trimmed, ...names].filter(Boolean))];
 }
 
