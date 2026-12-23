@@ -12,6 +12,7 @@ import { launchSettingsService } from "../admin/launch-settings.service";
 import { LIVE_LISTING, runningTrial } from "./membership-rules";
 import { stripe } from "../../lib/stripe";
 import { AppError } from "../../shared/errors/app-error";
+import { resolveSalesCommissionPolicy } from "./subscription-plan-utils";
 import {
   DEFAULT_PLAN_CONFIGS,
   DEFAULT_SELLER_PLAN_CONFIGS,
@@ -121,6 +122,14 @@ function formatTier(tier: CommissionTier) {
     isActive: tier.isActive,
     displayOrder: tier.displayOrder,
   };
+}
+
+/** The sales fee really charged on this plan: nothing, unless an admin has switched sales commission on. */
+async function chargedFee(plan: SellerPlanWithTiers) {
+  const on = await resolveSalesCommissionPolicy();
+  const tier = sortTiers(plan.commissionTiers).find((entry) => entry.isActive);
+  const platformFeeBps = on ? tier?.platformFeeBps ?? plan.defaultPlatformFeeBps : 0;
+  return { platformFeeBps, platformFeePercent: percentFromBps(platformFeeBps) };
 }
 
 function formatPlanResponse(plan: SellerPlanWithTiers) {
@@ -470,10 +479,10 @@ export const subscriptionsService = {
         data: { sellerPlanId: plan.id, plan: plan.legacyPlan ?? subscription.plan },
         include: { sellerPlan: { include: { commissionTiers: true } } },
       });
-      return formatSubscriptionResponse(updated);
+      return { ...formatSubscriptionResponse(updated), ...(await chargedFee(plan)) };
     }
 
-    return formatSubscriptionResponse(subscription);
+    return { ...formatSubscriptionResponse(subscription), ...(subscription.sellerPlan ? await chargedFee(subscription.sellerPlan) : {}) };
   },
 
   async listPublicPlans() {
@@ -483,7 +492,10 @@ export const subscriptionsService = {
       include: { commissionTiers: true },
       orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }],
     });
-    return plans.map(formatPlanResponse);
+    return Promise.all(plans.map(async (plan) => {
+      const fee = await chargedFee(plan);
+      return { ...formatPlanResponse(plan), ...fee, defaultPlatformFeeBps: fee.platformFeeBps };
+    }));
   },
 
   async listAdminPlans() {
@@ -1055,6 +1067,7 @@ export const subscriptionsService = {
       sellerPlanId: limits.id,
       limits: {
         ...formatPlanResponse(limits),
+        ...(await chargedFee(limits)),
         currentProducts,
         currentOrders,
         ordersRemaining,
@@ -1079,10 +1092,11 @@ export const subscriptionsService = {
     });
     const plan = await getPlanForSubscription(sub);
 
-    const [currentProducts, currentOrders, currentCoupons] = await Promise.all([
+    const [currentProducts, currentOrders, currentCoupons, currentBundles] = await Promise.all([
       prisma.product.count({ where: { vendorId: vendor.id, isActive: true } }),
       prisma.order.count({ where: { vendorId: vendor.id } }),
       prisma.promoCode.count({ where: { vendorId: vendor.id } }),
+      prisma.bundle.count({ where: { vendorId: vendor.id } }),
     ]);
 
     const ordersRemaining =
@@ -1121,8 +1135,7 @@ export const subscriptionsService = {
       serviceLevel: plan.slug,
       serviceName: plan.name,
       monthlyPriceCents: plan.monthlyPriceCents,
-      platformFeeBps: plan.defaultPlatformFeeBps,
-      platformFeePercent: percentFromBps(plan.defaultPlatformFeeBps),
+      ...(await chargedFee(plan)),
       renewalDate: sub?.currentPeriodEnd?.toISOString() ?? null,
       limits: {
         maxProducts: plan.maxProducts,
@@ -1133,6 +1146,7 @@ export const subscriptionsService = {
         maxCoupons: maxCoupons ?? (plan.discounts ? -1 : 0),
         currentCoupons,
         maxBundles: maxBundles ?? (plan.bundles ? -1 : 0),
+        currentBundles,
         canReceiveOrders: plan.canReceiveOrders,
         canSendOffers: plan.marketingTools || plan.flashSales || plan.bundles || plan.discounts,
         canAccessAnalytics: plan.analytics,

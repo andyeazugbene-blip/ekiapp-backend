@@ -159,6 +159,7 @@ describe("Wallet top-up (Stripe-based)", () => {
 
     constructEvent.mockReturnValue(fakeEvent);
 
+    const walletCredited = vi.fn().mockResolvedValue({});
     // Make $transaction execute the callback
     $transaction.mockImplementation(async (cb: (tx: unknown) => unknown) => {
       const tx = {
@@ -168,9 +169,8 @@ describe("Wallet top-up (Stripe-based)", () => {
           update: vi.fn().mockResolvedValue({}),
         },
         buyerWallet: {
-          findUnique: vi.fn().mockResolvedValue(WALLET),
-          create: vi.fn(),
-          update: vi.fn().mockResolvedValue({}),
+          upsert: vi.fn().mockResolvedValue(WALLET),
+          update: walletCredited,
         },
         buyerWalletTransaction: {
           create: vi.fn().mockResolvedValue({ id: "bwt1" }),
@@ -186,6 +186,8 @@ describe("Wallet top-up (Stripe-based)", () => {
 
     expect(result.received).toBe(true);
     expect(result.type).toBe("payment_intent.succeeded");
+    expect(walletCredited).toHaveBeenCalledTimes(1);
+    expect(walletCredited.mock.calls[0][0].data.balance).toEqual({ increment: 2000 });
     // Not a duplicate
     expect(result.duplicate).toBeUndefined();
   });

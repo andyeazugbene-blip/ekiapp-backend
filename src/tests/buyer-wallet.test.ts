@@ -19,7 +19,9 @@ vi.mock("../lib/prisma", () => ({
       findUnique: vi.fn(),
       findUniqueOrThrow: vi.fn(),
       create: vi.fn(),
+      updateMany: vi.fn(),
     },
+    user: { findUnique: vi.fn() },
     buyerWalletTransaction: { findMany: vi.fn() },
   },
 }));
@@ -51,11 +53,11 @@ beforeEach(() => {
 
 describe("getOrCreateWallet() via getWallet() — P2002 race handling", () => {
   it("returns the existing wallet without calling create() when one already exists", async () => {
-    m.buyerWallet.findUnique.mockResolvedValue({ id: "wallet-1", buyerId: BUYER_ID, balance: 0 } as any);
+    m.buyerWallet.findUnique.mockResolvedValue({ id: "wallet-1", buyerId: BUYER_ID, balance: 0, currency: "usd" } as any);
 
     const result = await buyerWalletService.getWallet(BUYER_ID);
 
-    expect(result).toEqual({ id: "wallet-1", buyerId: BUYER_ID, balance: 0 });
+    expect(result).toEqual({ id: "wallet-1", buyerId: BUYER_ID, balance: 0, currency: "usd" });
     expect(m.buyerWallet.create).not.toHaveBeenCalled();
   });
 

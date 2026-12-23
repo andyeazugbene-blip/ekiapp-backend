@@ -149,14 +149,14 @@ export const adminNumbersService = {
     const there = country ? { homeCookProfile: { countryCode: country } } : {};
     const rows = await prisma.vendorSellingCategory.findMany({
       where: { category: "HOME_COOK", createdAt: { gte: since }, vendor: { closedAt: null, ...there, ...notTest() } },
-      select: { vendorId: true, createdAt: true, submittedAt: true, decidedAt: true, status: true, vendor: { select: { storeName: true } } }, orderBy: { createdAt: "asc" },
+      select: { vendorId: true, createdAt: true, submittedAt: true, decidedAt: true, status: true, vendor: { select: { storeName: true, isSuspended: true } } }, orderBy: { createdAt: "asc" },
     });
     const stages = await stagesOf(rows);
     const reminders = await prisma.auditLog.groupBy({ by: ["entityId"], where: { action: REMINDER_ACTION, entityId: { in: rows.map((row) => row.vendorId) } }, _max: { createdAt: true } });
     const reminded = new Map(reminders.map((row) => [row.entityId, row._max.createdAt]));
     const steps = STAGES.map((stage) => {
       const reached = rows.filter((row) => stages.get(row.vendorId)![stage]).length;
-      const waiting = rows.filter((row) => stoppedAt(stages.get(row.vendorId)!) === stage);
+      const waiting = rows.filter((row) => stoppedAt(stages.get(row.vendorId)!) === stage && !row.vendor.isSuspended);
       return {
         key: stage, label: STAGE_TEXT[stage].label, means: STAGE_TEXT[stage].means, reached, ofAll: percent(reached, rows.length),
         nudge: STAGE_TEXT[stage].nudge || null, waitingCount: waiting.length,

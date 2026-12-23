@@ -8,6 +8,7 @@ import { logger } from "../../lib/logger";
 import { AppError } from "../../shared/errors/app-error";
 import { recordAudit } from "../../shared/utils/audit";
 import { adminPlatformSettingsService } from "../admin/admin-platform-settings.service";
+import { creditWallet } from "../buyer-wallet/wallet-credit";
 import { communicationService } from "../communications/communication.service";
 import { EVENT_NAMES, eventsService } from "../events/events.service";
 import { suspiciousReferralReason, vendorReferralsService } from "../growth/vendor-referrals.service";
@@ -212,27 +213,7 @@ export const referralsService = {
       if (claim.count !== 1) return;
 
       // ─── 1. Credit referrer wallet ─────────────────────────────────
-      const referrerWallet = await tx.buyerWallet.upsert({
-        where: { buyerId: ref.referrerId },
-        update: {},
-        create: { buyerId: ref.referrerId, currency: referrerCurrency },
-      });
-
-      await tx.buyerWalletTransaction.create({
-        data: {
-          walletId: referrerWallet.id,
-          buyerId: ref.referrerId,
-          type: "REFERRAL_BONUS",
-          amount: referrerAmount,
-          currency: referrerCurrency,
-          description: "Referral bonus for inviting a friend",
-        },
-      });
-
-      await tx.buyerWallet.update({
-        where: { id: referrerWallet.id },
-        data: { balance: { increment: referrerAmount } },
-      });
+      await creditWallet(tx, { buyerId: ref.referrerId, amount: referrerAmount, currency: referrerCurrency, type: "REFERRAL_BONUS", description: "Referral bonus for inviting a friend" });
 
       // Mark referral reward as claimed for referrer (no unique constraint, use findFirst)
       if (referralReward) {
@@ -252,27 +233,7 @@ export const referralsService = {
 
       // ─── 2. Credit referred friend wallet ──────────────────────────
       if (refereeAmount > 0) {
-        const refereeWallet = await tx.buyerWallet.upsert({
-          where: { buyerId: referredUserId },
-          update: {},
-          create: { buyerId: referredUserId, currency: refereeCurrency },
-        });
-
-        await tx.buyerWalletTransaction.create({
-          data: {
-            walletId: refereeWallet.id,
-            buyerId: referredUserId,
-            type: "REFERRAL_BONUS",
-            amount: refereeAmount,
-            currency: refereeCurrency,
-            description: "Welcome gift for joining via referral",
-          },
-        });
-
-        await tx.buyerWallet.update({
-          where: { id: refereeWallet.id },
-          data: { balance: { increment: refereeAmount } },
-        });
+        await creditWallet(tx, { buyerId: referredUserId, amount: refereeAmount, currency: refereeCurrency, type: "REFERRAL_BONUS", description: "Welcome gift for joining via referral" });
 
         if (welcomeReward) {
           const alreadyClaimed = await tx.userReward.findFirst({
