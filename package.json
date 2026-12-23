@@ -58,7 +58,13 @@
   "overrides": {
     "lodash": "^4.18.1",
     "axios": "^1.16.0",
-    "qs": "^6.15.2"
+    "qs": "^6.15.2",
+    "joi": "18.3.2",
+    "semver": "7.8.6",
+    "js-yaml": "4.3.3",
+    "cron-parser": "5.11.0",
+    "effect": "3.22.6",
+    "deepmerge-ts": "8.0.3"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1045.0",
