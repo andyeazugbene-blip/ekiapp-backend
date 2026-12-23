@@ -188,7 +188,7 @@ export function blockersFor(method: HomeCookMethod, input: EligibilityInput): Bl
   if (!input.sellerActive) add("SELLER_PAUSED", "This store is paused.");
   if (!profile.methods.includes(method)) add("METHOD_NOT_CHOSEN", "Add this way of selling to your kitchen first.");
   if (input.categoryStatus !== "APPROVED") add("NOT_APPROVED", "Your kitchen needs to be approved first.");
-  if (!input.identityOk) add("IDENTITY_NOT_VERIFIED", "Verify your identity to receive orders.");
+  if (!input.identityOk) add("IDENTITY_NOT_VERIFIED", "Verify your account to receive orders.");
   if (!place.reviewed) add("RULES_NOT_REVIEWED", "Eki isn't taking paid home-cooked orders in your area yet. You can build your store and menu now.");
   else if (!place.ordersOpen) add("ORDERS_CLOSED_HERE", "Paid home-cooked orders aren't open in your area right now. Your menu is saved.");
   if (profile.premisesType === "HOME" && rules.fromHome[method] === "NOT_ALLOWED") {

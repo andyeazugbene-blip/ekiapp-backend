@@ -65,7 +65,7 @@ export function renderOrderActions(handover: BuyerHandover | null, change: OpenD
         <strong class="oa-code">${esc(handover.code)}</strong>
         <p>Show this when you get your food, not before. It tells us you have it, so the cook can be paid.</p>
         ${handover.canArrive || handover.canReceive ? `<div class="oa-row">
-          ${handover.canArrive ? `<button type="button" data-action="ARRIVED">I'm outside</button>` : ""}
+          ${handover.canArrive ? `<button type="button" data-action="ARRIVED">I'm outside now</button>` : ""}
           ${handover.canReceive ? `<button type="button" class="second" data-action="RECEIVED" data-ask="Only say yes once you have your food. The cook is paid straight away.">I've got my food</button>` : ""}
         </div>` : ""}
         ${directionsLink(handover)}

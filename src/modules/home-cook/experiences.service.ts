@@ -475,6 +475,10 @@ export const experiencesService = {
     const ticket = await prisma.ticket.findFirst({
       where: { sessionId: id, ...(code ? { code } : { id: requiredText(input.ticketId, "Guest", 60) }), order: { status: { in: AWAITING_HANDOVER }, payment: { status: "SUCCEEDED" } } },
     });
+    // A real ticket for one of this seller's other dates gets its own answer, so the door knows what to say.
+    if (!ticket && code && (await prisma.ticket.findFirst({ where: { code, session: { vendorId: vendor.id } }, select: { id: true } }))) {
+      throw new AppError("This ticket is for another date.", 404, undefined, "TICKET_OTHER_DATE");
+    }
     if (!ticket) throw new AppError(code ? "No ticket with this code for this date." : "Guest not found", 404, undefined, "TICKET_NOT_FOUND");
     if (input.undo === true) await prisma.ticket.update({ where: { id: ticket.id }, data: { checkedInAt: null } });
     else if (!ticket.checkedInAt) await prisma.ticket.update({ where: { id: ticket.id }, data: { checkedInAt: new Date() } });
@@ -550,7 +554,9 @@ export const experiencesService = {
         });
         const codes = new Set<string>();
         while (codes.size < seats) codes.add(ticketCode());
-        await tx.ticket.createMany({ data: [...codes].map((code, index) => ({ sessionId: session.id, orderId: order.id, code, guestName: guests[index]?.name ?? null, dietary: guests[index]?.dietary ?? null })) });
+        // One millisecond apart, so the lists keep the order the buyer typed the names in.
+        const bookedAt = Date.now();
+        await tx.ticket.createMany({ data: [...codes].map((code, index) => ({ createdAt: new Date(bookedAt + index), sessionId: session.id, orderId: order.id, code, guestName: guests[index]?.name ?? null, dietary: guests[index]?.dietary ?? null })) });
         orderId = order.id;
         return [order];
       },

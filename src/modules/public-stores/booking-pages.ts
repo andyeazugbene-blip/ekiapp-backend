@@ -214,7 +214,7 @@ export function renderServicesSection(storeSlug: string, storeName: string, serv
     <p class="bk-muted" id="bk-hint" style="margin:0 0 14px"></p>
     <form id="bk-form" novalidate>
       <div id="bk-step1">
-        <label>What's the occasion?<input name="occasion" maxlength="120" placeholder="Birthday dinner" required /></label>
+        <label>What's it for?<input name="occasion" maxlength="120" placeholder="Birthday dinner" required /></label>
         <div class="bk-two"><label>Date<input name="date" type="date" min="${minDay}" required /></label><label>Start time<input name="fromTime" type="time" value="19:00" required /></label></div>
         <div class="bk-two"><label>Guests<input name="guests" type="number" min="1" max="1000" value="6" required /></label><label id="bk-area-label">Area<input name="area" maxlength="80" placeholder="Town or postcode" required /></label></div>
         <label id="bk-handover">How do you get the food?<select name="handover"><option value="COLLECTION">I'll collect it</option><option value="LOCAL_DELIVERY">Deliver it to me</option></select></label>
@@ -229,7 +229,7 @@ export function renderServicesSection(storeSlug: string, storeName: string, serv
       <div id="bk-step2" hidden>
         <p class="bk-muted" id="bk-sent"></p>
         <label>6-digit code<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" /></label>
-        <button class="bk-btn" type="button" id="bk-confirm">Send my request</button>
+        <button class="bk-btn" type="button" id="bk-confirm">Send request</button>
         <button class="bk-btn ghost" type="button" id="bk-back">Change details</button>
       </div>
       <p class="bk-note" id="bk-note" role="alert"></p>
@@ -340,7 +340,7 @@ function quoteBox(quote: NonNullable<BuyerBooking["quote"]>, title: string): str
     <div class="bk-line bk-total"><span>Total</span><strong>${money(quote.totalInCents, quote.currency)}</strong></div>
     ${quote.depositInCents > 0 ? `<div class="bk-line"><span>Deposit to book</span><strong>${money(quote.depositInCents, quote.currency)}</strong></div><div class="bk-line"><span>Balance${quote.balanceDueOn ? `<small>Due by ${esc(quote.balanceDueWords ?? quote.balanceDueOn)}</small>` : ""}</span><strong>${money(quote.balanceInCents, quote.currency)}</strong></div>` : ""}
     ${quote.note ? `<p class="bk-muted" style="white-space:pre-wrap">From the seller: ${esc(quote.note)}</p>` : ""}
-    <p class="bk-muted"><strong>Cancelling:</strong> ${esc(quote.termsInWords)}</p>
+    <p class="bk-muted"><strong>Cancellation terms:</strong> ${esc(quote.termsInWords)}</p>
   </div>`;
 }
 
@@ -366,7 +366,7 @@ function renderBooking(view: BuyerBooking, token: string, buyer: { firstName: st
   if (view.quote && !view.revision) parts.push(quoteBox(view.quote, view.status === "QUOTED" ? `${view.kind === "PARTY_ORDER" ? "Your party order" : "Your quote"} from ${view.storeName}` : "What you agreed"));
   if (view.paidInCents > 0) parts.push(`<div class="bk-box"><h2>Paid</h2>${view.payments.map((payment) => `<div class="bk-line"><span>${payment.part === "DEPOSIT" ? "Deposit" : payment.part === "BALANCE" ? "Balance" : "Payment"}<small>${esc(payment.orderNumber)}</small></span><strong>${money(payment.amountInCents, view.currency)}</strong></div>`).join("")}</div>`);
   if (due) {
-    const label = due.part === "DEPOSIT" ? "Pay the deposit" : due.part === "BALANCE" ? "Pay the balance" : "Pay and book";
+    const label = due.part === "DEPOSIT" ? "Accept and pay deposit" : due.part === "BALANCE" ? "Pay remaining balance" : "Pay and book";
     parts.push(`<form class="bk-box" id="pay-form" novalidate><h2>${label}</h2>
       ${view.payingNow ? `<p class="bk-muted" style="margin:0 0 12px">You started paying earlier. Continue below; you won't be charged twice.</p>` : ""}
       <div class="bk-two">${field("firstName", "First name", "text", "given-name", buyer.firstName)}${field("lastName", "Last name", "text", "family-name", buyer.lastName)}</div>
@@ -391,7 +391,7 @@ function renderBooking(view: BuyerBooking, token: string, buyer: { firstName: st
   const actions: string[] = [];
   if (view.canEdit || view.canClose || view.canCancel || view.canReport) actions.push(`<h2>Need help with a booking?</h2>`);
   if (view.canEdit) actions.push(`<a class="bk-btn ghost" href="/store/${encodeURIComponent(view.storeSlug)}#book">Change the details and ask again</a>`);
-  if (view.canClose) actions.push(`<button class="bk-btn danger" type="button" data-act="close">Close my request</button>`);
+  if (view.canClose) actions.push(`<button class="bk-btn danger" type="button" data-act="close">Close request</button>`);
   if (view.canCancel) actions.push(`<button class="bk-btn danger" type="button" data-act="cancel">Cancel my booking</button>`);
   if (view.canReport) actions.push(`<details class="bk-box" id="report"><summary style="cursor:pointer;font-weight:700">Report a problem</summary><form id="report-form" novalidate style="margin-top:12px"><p class="bk-muted">If anyone is in danger, call the emergency services first.</p><label>What's wrong?<select name="about"><option value="NOT_AS_AGREED">It wasn't what we agreed</option><option value="FOOD_SAFETY">Someone got ill or had a reaction</option><option value="PERSONAL_SAFETY">I felt unsafe</option></select></label><label>What happened<textarea name="description" maxlength="2000" required></textarea></label><button class="bk-btn danger" type="submit">Send to Eki</button></form></details>`);
   parts.push(`<div>${actions.join("")}</div><p class="bk-note" id="note" role="alert"></p><p class="bk-ok" id="ok" role="status"></p>
@@ -551,7 +551,7 @@ function renderExperience(experience: PublicExperience, invite: string | null, g
       ${experience.dietary.length ? `<p class="bk-muted">Suits: ${esc(words(experience.dietary))}</p>` : ""}
       <p class="bk-muted">About ${hours(experience.durationMinutes)} · In ${esc(experience.language)}${experience.ageRule ? ` · ${esc(experience.ageRule)}` : ""}</p>
       ${experience.accessibility ? `<p class="bk-muted">Access: ${esc(experience.accessibility)}</p>` : ""}
-      <p class="bk-muted">You get the exact address once you've paid.</p>
+      <p class="bk-muted">Exact address shared after booking.</p>
     </div>
     ${sessions.length === 0 ? `<div class="bk-box"><p class="bk-muted" style="margin:0">No dates are open right now.${features.follow ? ` Follow ${esc(storeName)} below to hear about new ones.` : ""}</p></div>` : `
     <form id="buy" class="bk-box" novalidate>
