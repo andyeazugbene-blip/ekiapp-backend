@@ -368,12 +368,12 @@ export const LAUNCH_SETTINGS = {
   SELLER_SUGGESTIONS: {
     group: "Growth",
     label: "Suggest sellers to buyers",
-    help: "On: the app's home shows deals, popular foodstuff and new sellers, as it always has. Off: home shows only the kitchens a buyer follows, their orders and a search by name or link, and nothing is ranked or suggested. Only counts while Home Cook is on.",
-    default: 1,
+    help: "On: the app's home also shows deals, popular foodstuff and new sellers. Off: home shows only the kitchens a buyer follows, their orders and a search by name or link, and nothing is ranked or suggested. Only counts while Home Cook is on.",
+    default: 0,
     min: 0,
     max: 1,
     kind: "toggle",
-    source: "Home Cook handbook, 19 Dec 2026, section 6: Eki doesn't rank or recommend sellers. On keeps today's home until Andy confirms",
+    source: "Home Cook handbook, 19 Dec 2026, section 6: Eki doesn't rank or recommend sellers. Off is the Figma G01 home",
   },
   SHARE_RESULTS: {
     group: "Growth",

@@ -41,6 +41,7 @@ import { supplierStripeConnectService } from "../community-buy/supplier-stripe-c
 import { stripeConnectService as vendorStripeConnect } from "../vendors/stripe-connect.service";
 import { LedgerAccountType, LedgerDirection, LedgerOwnerType } from "@prisma/client";
 import { AppError } from "../../shared/errors/app-error";
+import { creditWallet } from "../buyer-wallet/wallet-credit";
 import { notifyVendorTrialEnding } from "../automation/vendor-trial-ending";
 import type { StripeWebhookInput, StripeWebhookResult } from "./stripe.types";
 
@@ -449,31 +450,8 @@ class StripeWebhookService {
           return { received: true, duplicate: true, eventId: event.id, type: event.type };
         }
 
-        // Get or create buyer wallet
-        let wallet = await tx.buyerWallet.findUnique({ where: { buyerId } });
-        if (!wallet) {
-          wallet = await tx.buyerWallet.create({
-            data: { buyerId, currency: paymentIntent.currency },
-          });
-        }
-
-        // Idempotency: unique constraint on [paymentIntentId, type] prevents double credit
-        await tx.buyerWalletTransaction.create({
-          data: {
-            walletId: wallet.id,
-            buyerId,
-            type: "TOP_UP",
-            amount: paymentIntent.amount,
-            currency: paymentIntent.currency,
-            description: `Wallet top-up of ${paymentIntent.amount}`,
-            paymentIntentId: paymentIntent.id,
-          },
-        });
-
-        await tx.buyerWallet.update({
-          where: { id: wallet.id },
-          data: { balance: { increment: paymentIntent.amount } },
-        });
+        // The unique [paymentIntentId, type] pair in the history stops a double credit.
+        await creditWallet(tx, { buyerId, amount: paymentIntent.amount, currency: paymentIntent.currency, type: "TOP_UP", description: "Wallet top-up", paymentIntentId: paymentIntent.id });
 
         await tx.webhookEvent.update({
           where: { stripeEventId: event.id },

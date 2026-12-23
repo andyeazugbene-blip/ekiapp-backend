@@ -587,9 +587,15 @@ async function listPublicStoreOrdersForEmail(email: string): Promise<PublicStore
 const PRODUCT_LIST_SINCE = new Date("2026-10-20T00:00:00Z");
 
 async function getPublicPromoForVendor(vendorId: string, code: string): Promise<{ promo: PublicStorePromo; rule: PromoRule; id: string; minOrderAmount: number | null; maxUses: number | null }> {
-  const promo = await prisma.promoCode.findFirst({
+  const byCode = await prisma.promoCode.findFirst({
     where: { vendorId, code: code.trim().toUpperCase(), isActive: true },
     include: PROMO_RULE_INCLUDE,
+  });
+  // Bundle links shared from the app before 23 Dec 2026 carry the bundle's name instead of its code.
+  const promo = byCode ?? await prisma.promoCode.findFirst({
+    where: { vendorId, isActive: true, bundle: { name: { equals: code.trim(), mode: "insensitive" }, isActive: true } },
+    include: PROMO_RULE_INCLUDE,
+    orderBy: { createdAt: "desc" },
   });
   if (!promo) throw new AppError("Invalid promo code for this store", 400);
   const rule = promoRule(promo);

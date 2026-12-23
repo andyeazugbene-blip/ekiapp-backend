@@ -28,6 +28,8 @@ vi.mock("../lib/prisma", () => ({
     product: { count: vi.fn().mockResolvedValue(0) },
     order: { count: vi.fn().mockResolvedValue(0) },
     promoCode: { count: vi.fn().mockResolvedValue(0) },
+    bundle: { count: vi.fn().mockResolvedValue(0) },
+    adminPlatformSetting: { findUnique: vi.fn().mockResolvedValue(null) },
   },
 }));
 

@@ -250,7 +250,7 @@ describe("Referral reward (P2.3)", () => {
           updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
         buyerWallet: {
-          upsert: vi.fn().mockResolvedValue({ id: "w1", buyerId: "referrer-2" }),
+          upsert: vi.fn().mockResolvedValue({ id: "w1", buyerId: "referrer-2", currency: "usd", balance: 0 }),
           update: vi.fn().mockResolvedValue({}),
         },
         buyerWalletTransaction: { create: vi.fn().mockResolvedValue({}) },

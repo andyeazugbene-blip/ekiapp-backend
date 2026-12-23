@@ -1,11 +1,11 @@
 import { Prisma, type BuyerWallet, type BuyerWalletTransaction } from "@prisma/client";
 
-import { env } from "../../config/env";
 import { logger } from "../../lib/logger";
 import { prisma } from "../../lib/prisma";
 import { CURSOR_ORDER_BY } from "../../shared/constants";
 import { stripe } from "../../lib/stripe";
 import { AppError } from "../../shared/errors/app-error";
+import { walletCurrencyFor } from "./wallet-credit";
 import type { ApplyWalletInput, ListWalletTransactionsQuery, TopUpInput, TopUpResponse } from "./buyer-wallet.types";
 
 // getWallet() and listTransactions() both call this, and the mobile Wallet
@@ -17,11 +17,18 @@ import type { ApplyWalletInput, ListWalletTransactionsQuery, TopUpInput, TopUpRe
 // used for webhook idempotency elsewhere in this codebase.
 async function getOrCreateWallet(buyerId: string): Promise<BuyerWallet> {
   const existing = await prisma.buyerWallet.findUnique({ where: { buyerId } });
-  if (existing) return existing;
+  if (existing && existing.balance !== 0) return existing;
+  const currency = walletCurrencyFor((await prisma.user.findUnique({ where: { id: buyerId }, select: { country: true } }))?.country);
+  if (existing) {
+    // Wallets used to open in the server's default currency. One that never held money moves to the buyer's own.
+    if (existing.currency.toLowerCase() === currency) return existing;
+    const moved = await prisma.buyerWallet.updateMany({ where: { id: existing.id, balance: 0, transactions: { none: {} } }, data: { currency } });
+    return moved.count === 1 ? { ...existing, currency } : existing;
+  }
 
   try {
     return await prisma.buyerWallet.create({
-      data: { buyerId, currency: env.defaultCurrency },
+      data: { buyerId, currency },
     });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {

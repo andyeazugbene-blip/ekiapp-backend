@@ -3,6 +3,7 @@ import { Prisma, RewardType } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
 import { logger } from "../../lib/logger";
 import { AppError } from "../../shared/errors/app-error";
+import { creditWallet } from "../buyer-wallet/wallet-credit";
 import type {
   CreateRewardInput,
   UpdateRewardInput,
@@ -11,6 +12,8 @@ import type {
 } from "./rewards.types";
 
 const WELCOME_REWARD_NAME = "Welcome Gift";
+/** The only rewards Eki pays out (see referrals.service). Any other row is a note to staff or one buyer's own grant. */
+const PAID_REWARD_NAMES = [WELCOME_REWARD_NAME, "Referral Bonus"];
 
 function toRewardView(reward: any): RewardView {
   return {
@@ -123,11 +126,11 @@ export const rewardsService = {
       where: {
         isActive: true,
         archivedAt: null,
-        OR: [{ maxClaims: null }, { claimedCount: { lt: 999999 } }],
+        name: { in: PAID_REWARD_NAMES },
       },
       orderBy: { createdAt: "desc" },
     });
-    return rewards.filter((r) => !r.expiresAt || r.expiresAt > now).map(toRewardView);
+    return rewards.filter((r) => (!r.expiresAt || r.expiresAt > now) && (r.maxClaims == null || r.claimedCount < r.maxClaims)).map(toRewardView);
   },
 
   // ─── Public: Claim a reward (via referral code) ──────────────────────────
@@ -305,27 +308,7 @@ export const rewardsService = {
           });
 
           if (campaign.discountValue && campaign.discountValue > 0) {
-            const wallet = await tx.buyerWallet.upsert({
-              where: { buyerId },
-              create: { buyerId, currency: "GBP", balance: 0 },
-              update: {},
-            });
-
-            await tx.buyerWallet.update({
-              where: { id: wallet.id },
-              data: { balance: { increment: campaign.discountValue } },
-            });
-
-            await tx.buyerWalletTransaction.create({
-              data: {
-                walletId: wallet.id,
-                buyerId,
-                type: "REFERRAL_BONUS",
-                amount: campaign.discountValue,
-                currency: wallet.currency,
-                description: `Gift card reward: ${campaign.title}`,
-              },
-            });
+            await creditWallet(tx, { buyerId, amount: campaign.discountValue, currency: "GBP", type: "REFERRAL_BONUS", description: `Gift card reward: ${campaign.title}` });
           }
         });
 
