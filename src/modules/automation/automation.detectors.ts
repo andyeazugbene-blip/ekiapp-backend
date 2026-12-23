@@ -733,7 +733,7 @@ async function detectBuyerWinBack(): Promise<number> {
   const PAID_STATUSES = ["PAID", "DELIVERED", "COMPLETED"] as const;
   const vendors = await prisma.vendor.findMany({
     where: { isSuspended: false, orderItems: { some: {} } },
-    select: { id: true, userId: true },
+    select: { id: true, userId: true, storeSlug: true },
     take: 500,
   });
 
@@ -765,6 +765,8 @@ async function detectBuyerWinBack(): Promise<number> {
         requiresMarketingConsent: true,
         title: "We miss you at Eki",
         body: "Take a look at what's new.",
+        // Opens this seller's store, not the front page.
+        data: { storeSlug: vendor.storeSlug },
       });
       scheduled++;
     }
@@ -828,7 +830,7 @@ const LOW_STOCK_REMINDER_COOLDOWN_DAYS = 3;
 async function detectLowStockAlert(): Promise<number> {
   const LOW_STOCK_THRESHOLD = 5;
   const products = await prisma.product.findMany({
-    where: { isActive: true, stock: { lte: LOW_STOCK_THRESHOLD } },
+    where: { isActive: true, isKit: false, stock: { lte: LOW_STOCK_THRESHOLD } },
     select: { id: true, vendorId: true },
     take: 1000,
   });

@@ -9,6 +9,7 @@ import { emailTemplates } from "../../lib/email-templates";
 import { AppError } from "../../shared/errors/app-error";
 import { releaseVendorEarnings } from "../../shared/utils/wallet-release";
 import { notificationsService } from "../notifications/notifications.service";
+import { returnStock } from "../products/kit-stock";
 
 const VENDOR_TIMEOUT_HOURS = Number(process.env.ESCROW_VENDOR_TIMEOUT_HOURS ?? "48");
 const AUTO_RELEASE_HOURS = Number(process.env.ESCROW_AUTO_RELEASE_HOURS ?? "24");
@@ -71,7 +72,7 @@ export const escrowService = {
         totalAmount: true,
         currency: true,
         paystackTransaction: { select: { reference: true } },
-        items: { select: { productId: true, quantity: true } },
+        items: { select: { productId: true, quantity: true, kitParts: true } },
       },
     });
 
@@ -88,10 +89,7 @@ export const escrowService = {
           });
 
           for (const item of order.items) {
-            await tx.product.update({
-              where: { id: item.productId },
-              data: { stock: { increment: item.quantity }, stockVersion: { increment: 1 } },
-            });
+            await returnStock(tx, item);
           }
         });
 

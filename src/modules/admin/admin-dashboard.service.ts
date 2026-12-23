@@ -4,6 +4,7 @@ import { env } from "../../config/env";
 import { prisma } from "../../lib/prisma";
 import { CURSOR_ORDER_BY } from "../../shared/constants";
 import { notTest, notTestOf } from "../../shared/utils/test-records";
+import { ofRealVendors } from "./real-vendors";
 import { getActionCentre } from "./admin-action-centre.service";
 import type {
   AdminAnalyticsData,
@@ -43,6 +44,7 @@ export const adminDashboardService = {
     const weekStart = startOfWeek();
 
     const sevenDaysFromNow = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const realVendors = await ofRealVendors();
 
     const [
       totalVendors,
@@ -71,7 +73,7 @@ export const adminDashboardService = {
       }),
       prisma.payoutRequest.count({ where: { status: "PENDING", ...notTestOf("vendor") } }),
       prisma.vendorSubscription.count({
-        where: { status: "ACTIVE", currentPeriodEnd: { not: null, lte: sevenDaysFromNow }, ...notTestOf("vendor") },
+        where: { status: "ACTIVE", currentPeriodEnd: { not: null, lte: sevenDaysFromNow }, ...realVendors },
       }),
     ]);
 

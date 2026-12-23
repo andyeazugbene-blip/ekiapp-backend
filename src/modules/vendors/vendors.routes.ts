@@ -32,7 +32,9 @@ import {
 import {
   getVendorDashboard,
   getVendorEarnings,
+  getVendorEarningOrders,
 } from "./vendors-dashboard.controller";
+import { getShareResults } from "../public-stores/share-results";
 import { getVendorAnalytics } from "./vendors-analytics.controller";
 import { getMyReadiness, getMyStorePreview } from "./vendor-store-preview.controller";
 import { getVendorRevenue } from "./vendors-revenue.controller";
@@ -46,6 +48,7 @@ import {
   removeOwnVendorMarket,
   setOwnVendorMarketEnabled,
 } from "./vendor-markets.controller";
+import { getStoreOptions, setStoreOptions } from "./store-options.controller";
 import { vendorConfirmEscrowOrder, vendorDispatchOrder, registerBankAccount, listBankAccounts } from "../paystack/escrow.controller";
 import { getVendorPublicStoreAnalytics } from "../public-stores/public-stores.controller";
 import {
@@ -67,6 +70,8 @@ vendorsRouter.post("/", asyncHandler(createVendor));
 // All routes below require VENDOR role
 vendorsRouter.get("/me", requireVendorProfileOrAdmin(), asyncHandler(getOwnVendor));
 vendorsRouter.patch("/me", requireVendorProfileOrAdmin(), asyncHandler(updateOwnVendor));
+vendorsRouter.get("/me/store-options", requireVendorProfileOrAdmin(), asyncHandler(getStoreOptions));
+vendorsRouter.put("/me/store-options", requireVendorProfileOrAdmin(), asyncHandler(setStoreOptions));
 vendorsRouter.get("/me/dashboard", requireVendorProfileOrAdmin(), asyncHandler(getVendorDashboard));
 vendorsRouter.get("/me/store-preview", requireVendorProfileOrAdmin(), asyncHandler(getMyStorePreview));
 vendorsRouter.get("/me/readiness", requireVendorProfileOrAdmin(), asyncHandler(getMyReadiness));
@@ -74,6 +79,7 @@ vendorsRouter.get("/me/markets", requireVendorProfileOrAdmin(), asyncHandler(lis
 vendorsRouter.post("/me/markets", requireVendorProfileOrAdmin(), asyncHandler(addOwnVendorMarket));
 vendorsRouter.patch("/me/markets/:marketCode", requireVendorProfileOrAdmin(), asyncHandler(setOwnVendorMarketEnabled));
 vendorsRouter.delete("/me/markets/:marketCode", requireVendorProfileOrAdmin(), asyncHandler(removeOwnVendorMarket));
+vendorsRouter.get("/me/earnings/orders", requireVendorProfileOrAdmin(), asyncHandler(getVendorEarningOrders));
 vendorsRouter.get("/me/earnings", requireVendorProfileOrAdmin(), asyncHandler(getVendorEarnings));
 vendorsRouter.get(
   "/me/analytics",
@@ -96,6 +102,7 @@ vendorsRouter.get(
   asyncHandler(requireSellerPlanFeature("analytics")),
   asyncHandler(getVendorRevenue),
 );
+vendorsRouter.get("/me/share-results", requireVendorProfileOrAdmin(), asyncHandler(getShareResults));
 vendorsRouter.get("/me/public-store-analytics", requireVendorProfileOrAdmin(), asyncHandler(getVendorPublicStoreAnalytics));
 vendorsRouter.get("/me/buyers", requireVendorProfileOrAdmin(), asyncHandler(listVendorBuyers));
 vendorsRouter.get("/me/offers/audience", requireVendorProfileOrAdmin(), asyncHandler(previewVendorOfferAudience));

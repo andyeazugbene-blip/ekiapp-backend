@@ -1,3 +1,4 @@
+import { guestOrderLinkService } from "../orders/guest-order-link.service";
 import { eventsService, EVENT_NAMES } from "../events/events.service";
 import crypto from "crypto";
 
@@ -334,6 +335,22 @@ export const authService = {
       throw new AppError("Account temporarily locked. Try again later.", 423);
     }
 
+    // Take one try before comparing, in one step. Counting afterwards let many
+    // guesses sent at the same moment all be checked before the first one counted.
+    if (user.lockedUntil) {
+      await prisma.user.updateMany({ where: { id: user.id, lockedUntil: { lte: new Date() } }, data: { failedLoginAttempts: 0, lockedUntil: null } });
+    }
+    const { failedLoginAttempts: tries } = await prisma.user.update({
+      where: { id: user.id },
+      data: { failedLoginAttempts: { increment: 1 } },
+      select: { failedLoginAttempts: true },
+    });
+    const lock = () => prisma.user.update({ where: { id: user.id }, data: { lockedUntil: new Date(Date.now() + LOCKOUT_DURATION_MS) }, select: { id: true } });
+    if (tries > MAX_FAILED_ATTEMPTS) {
+      await lock();
+      throw new AppError("Account temporarily locked. Try again later.", 423);
+    }
+
     // An OAuth-only account (Google/Apple, no Eki password set) must fail
     // the same generic "Invalid credentials" as a wrong password — never a
     // distinct error, which would let an attacker enumerate which accounts
@@ -341,17 +358,8 @@ export const authService = {
     const valid = user.password ? await bcrypt.compare(input.password, user.password) : false;
 
     if (!valid) {
-      // Increment failed attempts
-      const newAttempts = user.failedLoginAttempts + 1;
-      const shouldLock = newAttempts >= MAX_FAILED_ATTEMPTS;
-
-      await prisma.user.update({
-        where: { id: user.id },
-        data: {
-          failedLoginAttempts: newAttempts,
-          ...(shouldLock ? { lockedUntil: new Date(Date.now() + LOCKOUT_DURATION_MS) } : {}),
-        },
-      });
+      const shouldLock = tries >= MAX_FAILED_ATTEMPTS;
+      if (shouldLock) await lock();
 
       await writeAuditLogSafe({
         actorId: user.id,
@@ -359,7 +367,7 @@ export const authService = {
         entityType: "User",
         entityId: user.id,
         metadata: {
-          attempts: newAttempts,
+          attempts: tries,
           ip: meta?.ip ?? null,
           userAgent: meta?.userAgent ?? null,
         },
@@ -375,13 +383,11 @@ export const authService = {
     // Successful login: reset failed attempts, clear lockout, and opportunistic rehash.
     // user.password can't be null here — `valid` was only true above if it was checked against a real hash.
     const needsRehash = bcrypt.getRounds(user.password as string) < BCRYPT_ROUNDS;
-    if (user.failedLoginAttempts > 0 || user.lockedUntil || needsRehash) {
-      const data: Record<string, unknown> = { failedLoginAttempts: 0, lockedUntil: null };
-      if (needsRehash) {
-        data.password = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
-      }
-      await prisma.user.update({ where: { id: user.id }, data });
+    const data: Record<string, unknown> = { failedLoginAttempts: 0, lockedUntil: null };
+    if (needsRehash) {
+      data.password = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
     }
+    await prisma.user.update({ where: { id: user.id }, data });
 
     await writeAuditLogSafe({
       actorId: user.id,
@@ -391,6 +397,24 @@ export const authService = {
       metadata: { ip: meta?.ip ?? null, userAgent: meta?.userAgent ?? null, role: user.role },
     });
 
+    return { user: toAuthUser(user), token: signToken(user) };
+  },
+
+  /** Signs in a buyer who has just proved their email with a code. The caller checks the code and the role. */
+  async sessionAfterEmailCode(userId: string, meta?: AuthRequestMeta): Promise<{ user: AuthUser; token: string }> {
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      include: { vendor: true, supplierAccount: { select: { supplierState: true, chargesEnabled: true, payoutsEnabled: true } } },
+    });
+    if (!user) throw new AppError("User not found", 404);
+    if (user.isSuspended) throw new AppError("Your account has been suspended. Contact support.", 423);
+    await writeAuditLogSafe({
+      actorId: user.id,
+      action: "LOGIN_SUCCESS",
+      entityType: "User",
+      entityId: user.id,
+      metadata: { ip: meta?.ip ?? null, userAgent: meta?.userAgent ?? null, role: user.role, method: "email_code_web_order" },
+    });
     return { user: toAuthUser(user), token: signToken(user) };
   },
 
@@ -507,6 +531,12 @@ export const authService = {
       }),
     ]);
 
+    // The link went to the account's email and every old session is now signed
+    // out, so whoever is left owns the address.
+    await guestOrderLinkService.markEmailProven(resetToken.userId).catch((error: unknown) => {
+      logger.warn("Could not link web orders after a password reset", { userId: resetToken.userId, error: String(error) });
+    });
+
     return { message: "Password reset successfully." };
   },
 
@@ -564,6 +594,10 @@ export const authService = {
    */
   signTokenPublic(user: { id: string; role: UserRole; email: string; tokenVersion: number }): string {
     return signToken(user);
+  },
+
+  async ownsStore(userId: string): Promise<boolean> {
+    return (await prisma.vendor.findUnique({ where: { userId }, select: { id: true } })) !== null;
   },
 
   /**

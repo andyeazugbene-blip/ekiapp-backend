@@ -275,7 +275,10 @@ export async function retryContributionHold(request: Request, response: Response
 
 /** Role-aware quantities (spec §12/§16 dashboard) for an AUTHORISE_THEN_CAPTURE campaign — participant/organiser/supplier/admin all read the same real counts. */
 export async function getCampaignAuthorisationSummary(request: Request, response: Response): Promise<void> {
-  response.json(await campaignAuthorisationService.getAuthorisationSummary(requireIdParam(request)));
+  const id = requireIdParam(request);
+  // Same rule as the campaign itself: a draft or a refused one is "not found" for anyone else.
+  await communityCampaignsService.getForRequester(requireUserId(request), id);
+  response.json(await campaignAuthorisationService.getAuthorisationSummary(id));
 }
 
 /** spec §16 "POST /community-buys/:id/decision" — organiser proceed/cancel below minimum. */
@@ -462,7 +465,8 @@ export async function requestMarketNotification(request: Request, response: Resp
   const market = String(request.params.country).trim().toUpperCase();
   if (!/^[A-Z]{2}$/.test(market)) throw new AppError("Unknown market", 400);
   const userId = requireUserId(request);
-  await prisma.marketAvailabilityRequest.upsert({ where: { userId_market: { userId, market } }, create: { userId, market }, update: {} });
+  // Two taps at once both succeed: the second row is skipped.
+  await prisma.marketAvailabilityRequest.createMany({ data: [{ userId, market }], skipDuplicates: true });
   response.status(201).json({ registered: true });
 }
 

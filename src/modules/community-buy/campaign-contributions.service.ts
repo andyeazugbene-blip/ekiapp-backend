@@ -1321,13 +1321,13 @@ export const campaignContributionsService = {
         amount: p.amount, status: p.status, releasedAt: p.releasedAt,
       });
 
-      // Non-null: a CampaignSupplierPayment row only ever exists for a
-      // SUPPLIER-fulfilment campaign — see releaseSupplierPayment() above.
-      const supplierId = p.campaign.supplierId!;
+      // A campaign can lose its supplier after the payment row was made. The money still counts above.
+      const { supplierId, supplier } = p.campaign;
+      if (!supplierId || !supplier) continue;
       const supplierKey = `${supplierId}:${p.currency}`;
       const sup = bySupplier.get(supplierKey) ?? {
         supplierId,
-        supplierName: p.campaign.supplier!.vendor.storeName,
+        supplierName: supplier.vendor.storeName,
         currency: p.currency, count: 0, totalAmount: 0, totalReleased: 0,
       };
       sup.count += 1;

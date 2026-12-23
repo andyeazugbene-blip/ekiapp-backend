@@ -1,3 +1,9 @@
+import { settleOnce } from "../../lib/lost-race";
+import { handoverOf } from "../home-cook/meal-handover";
+import { orderTrackUrl } from "../public-stores/order-track-link";
+import { launchSettingsService } from "../admin/launch-settings.service";
+import { appWelcomeService } from "../growth/app-welcome.service";
+import { markSellerDiscountsUsed } from "../growth/seller-discounts";
 import { eventsService, EVENT_NAMES } from "../events/events.service";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
 import { NotificationType, OrderStatus, PaymentStatus, Prisma, SubscriptionPlan, SubscriptionStatus } from "@prisma/client";
@@ -11,13 +17,19 @@ import { notificationsService } from "../notifications/notifications.service";
 import { adminPlatformSettingsService } from "../admin/admin-platform-settings.service";
 import { referralsService } from "../referrals/referrals.service";
 import { rewardsService } from "../rewards/rewards.service";
+import { giftCardShareOf, releaseHeldGiftCard, spendHeldGiftCard } from "../gift-cards/gift-card-payment";
+import { giftCardPurchaseDisputeClosed, giftCardPurchaseDisputed, giftCardPurchaseRefunded } from "../gift-cards/gift-card-purchase-money";
 import { giftCardsService } from "../gift-cards/gift-cards.service";
+import { reverseRefundedOrder } from "../orders/refund-reversal";
 import { deliverPaidGiftCard } from "../gift-cards/gift-cards.notify";
 import { enqueueEmail } from "../../lib/email-queue";
 import { emailTemplates } from "../../lib/email-templates";
 import { stripeIdentityService } from "../verification/stripe-identity.service";
 import { communicationService } from "../communications/communication.service";
 import { ledgerService } from "../ledger/ledger.service";
+import { finishCardPage, SETUP_KIND as MEAL_BOX_CARD } from "../home-cook/meal-plans.service";
+import { returnStock } from "../products/kit-stock";
+import { giftOfOrder, payerGift } from "../public-stores/gifts";
 import { renewalsService } from "../regular-deliveries/renewals.service";
 import { campaignContributionsService } from "../community-buy/campaign-contributions.service";
 import { campaignAuthorisationService } from "../community-buy/campaign-authorisation.service";
@@ -222,9 +234,11 @@ class StripeWebhookService {
    * Shared between payment_intent.succeeded and checkout.session.completed.
    */
   private async processPaymentSucceeded(
-    event: Stripe.Event,
-    paymentIntent: { id: string; metadata: Record<string, string>; amount: number; currency: string },
+    event: Pick<Stripe.Event, "id"> & { type: string },
+    // No id when a gift card paid for all of it and Stripe was never involved.
+    paymentIntent: { id: string | null; metadata: Record<string, string>; amount: number; currency: string },
   ): Promise<StripeWebhookResult> {
+    const byGiftCard = paymentIntent.id === null;
     const checkoutId = paymentIntent.metadata?.checkoutId;
     const buyerId = paymentIntent.metadata?.buyerId;
 
@@ -239,7 +253,7 @@ class StripeWebhookService {
     let earlyResult: StripeWebhookResult | null = null;
 
     try {
-      earlyResult = await prisma.$transaction(async (tx) => {
+      earlyResult = await settleOnce(() => prisma.$transaction(async (tx) => {
         if (await this.isDuplicate(tx, event.id, event.type, { checkoutId })) {
           return { received: true, duplicate: true, eventId: event.id, type: event.type };
         }
@@ -283,7 +297,7 @@ class StripeWebhookService {
 
         const rawWalletDeduction = Number(checkoutMeta?.walletDeduction ?? paymentIntent.metadata?.walletDeduction ?? 0);
         const walletDeduction = Number.isFinite(rawWalletDeduction) ? rawWalletDeduction : 0;
-        const expectedStripeAmount = Math.max(checkout.totalAmount - walletDeduction, 0);
+        const expectedStripeAmount = Math.max(checkout.totalAmount - walletDeduction - (await giftCardShareOf(tx, checkoutId)), 0);
         if (expectedStripeAmount !== paymentIntent.amount) {
           logger.error("Webhook: amount mismatch", { checkoutId, expected: expectedStripeAmount, checkoutTotal: checkout.totalAmount, walletDeduction, got: paymentIntent.amount, eventId: event.id });
           await this.markEventIgnored(tx, event.id);
@@ -301,6 +315,7 @@ class StripeWebhookService {
 
         for (const order of checkout.orders) {
           if (!order.payment) continue;
+          const giftCardShare = await spendHeldGiftCard(tx, order.id);
 
           await tx.payment.updateMany({
             where: { id: order.payment.id, status: PaymentStatus.PENDING },
@@ -308,8 +323,9 @@ class StripeWebhookService {
             status: "SUCCEEDED",
             processedAt: new Date(),
             stripePaymentIntentId: paymentIntent.id,
-            // This branch only runs for payment_intent.succeeded.
-            providerStatus: "succeeded",
+            // Stripe's own word, so it stays empty when Stripe charged nothing.
+            providerStatus: byGiftCard ? null : "succeeded",
+            ...(byGiftCard ? { provider: "gift_card" } : {}),
           },
           });
 
@@ -317,10 +333,12 @@ class StripeWebhookService {
             where: { id: order.id, status: "PENDING" },
             data: { status: "PAID" },
           });
+          // An app welcome offer or loyalty reward held by this order is now spent.
+          await markSellerDiscountsUsed(tx, order.id);
 
           await eventsService.enqueueTransactional(tx, {
-            name: EVENT_NAMES.payment_succeeded, actorType: "stripe", entityType: "Order", entityId: order.id,
-            source: "stripe_webhook", secondaryEntities: { buyerId, vendorId: order.vendorId ?? order.items[0]?.vendorId ?? null },
+            name: EVENT_NAMES.payment_succeeded, actorType: byGiftCard ? "system" : "stripe", entityType: "Order", entityId: order.id,
+            source: byGiftCard ? "gift_card" : "stripe_webhook", secondaryEntities: { buyerId, vendorId: order.vendorId ?? order.items[0]?.vendorId ?? null },
             payload: { orderId: order.id, stripeEventId: event.id },
           }, { dedupeKey: `payment-succeeded:${event.id}:${order.id}`, schemaVersion: 1 });
           const vendorId = order.vendorId ?? order.items[0]?.vendorId;
@@ -341,10 +359,14 @@ class StripeWebhookService {
               currency: order.payment.currency,
               businessRefType: "Payment",
               businessRefId: order.payment.id,
-              providerRef: paymentIntent.id,
-              description: `Card payment captured for order ${order.id}`,
+              providerRef: paymentIntent.id ?? undefined,
+              description: `${byGiftCard ? "Gift card" : "Card"} payment captured for order ${order.id}`,
               legs: [
-                { accountType: LedgerAccountType.PROVIDER_CASH, ownerType: LedgerOwnerType.PLATFORM, direction: LedgerDirection.DEBIT, amount: order.payment.vendorEarningsAmount + order.payment.platformFeeAmount },
+                // A gift card spends money Eki was already holding for its owner.
+                ...[
+                  { accountType: LedgerAccountType.BUYER_WALLET_LIABILITY, amount: giftCardShare },
+                  { accountType: LedgerAccountType.PROVIDER_CASH, amount: order.payment.vendorEarningsAmount + order.payment.platformFeeAmount - giftCardShare },
+                ].filter((leg) => leg.amount > 0).map((leg) => ({ ...leg, ownerType: LedgerOwnerType.PLATFORM, direction: LedgerDirection.DEBIT })),
                 { accountType: LedgerAccountType.VENDOR_PAYABLE, ownerType: LedgerOwnerType.VENDOR, ownerId: vendorId, direction: LedgerDirection.CREDIT, amount: order.payment.vendorEarningsAmount },
                 { accountType: LedgerAccountType.PLATFORM_FEE_REVENUE, ownerType: LedgerOwnerType.PLATFORM, direction: LedgerDirection.CREDIT, amount: order.payment.platformFeeAmount },
               ],
@@ -367,7 +389,7 @@ class StripeWebhookService {
         // null = real success; let the caller fall through to fire
         // notifications and referral/reward side effects below.
         return null;
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
     } catch (error) {
       if (this.isUniqueConstraintError(error)) {
         return { received: true, duplicate: true, eventId: event.id, type: event.type };
@@ -396,6 +418,20 @@ class StripeWebhookService {
     return { received: true, eventId: event.id, type: event.type };
   }
 
+  /**
+   * A gift card covered the whole checkout, so there is nothing for Stripe to
+   * confirm. The value was already taken from the card inside the database;
+   * this marks the orders paid through the same steps as a card payment.
+   */
+  async confirmGiftCardCheckout(checkoutId: string): Promise<boolean> {
+    const checkout = await prisma.checkout.findUniqueOrThrow({ where: { id: checkoutId }, select: { buyerId: true, currency: true } });
+    const result = await this.processPaymentSucceeded(
+      { id: `gift-card-checkout:${checkoutId}`, type: "gift_card.checkout_paid" },
+      { id: null, amount: 0, currency: checkout.currency, metadata: { checkoutId, buyerId: checkout.buyerId } },
+    );
+    return !("ignored" in result && result.ignored);
+  }
+
   // ─── Wallet Top-Up Webhook Handler ──────────────────────────────────────
 
   private async handleWalletTopUpSucceeded(event: Stripe.Event, paymentIntent: Stripe.PaymentIntent): Promise<StripeWebhookResult> {
@@ -407,7 +443,7 @@ class StripeWebhookService {
     }
 
     try {
-      return await prisma.$transaction(async (tx) => {
+      return await settleOnce(() => prisma.$transaction(async (tx) => {
         if (await this.isDuplicate(tx, event.id, event.type, {})) {
           return { received: true, duplicate: true, eventId: event.id, type: event.type };
         }
@@ -448,7 +484,7 @@ class StripeWebhookService {
         });
 
         return { received: true, eventId: event.id, type: event.type };
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
     } catch (error) {
       if (this.isUniqueConstraintError(error)) {
         return { received: true, duplicate: true, eventId: event.id, type: event.type };
@@ -471,7 +507,8 @@ class StripeWebhookService {
 
     try {
       let activated: Awaited<ReturnType<typeof giftCardsService.activatePaidGiftCard>> | null = null;
-      const result: StripeWebhookResult = await prisma.$transaction(async (tx): Promise<StripeWebhookResult> => {
+      const result: StripeWebhookResult = await settleOnce(() => prisma.$transaction(async (tx): Promise<StripeWebhookResult> => {
+        activated = null; // This can run again after losing a race; start clean.
         if (await this.isDuplicate(tx, event.id, event.type, { orderId: purchasedGiftCardId })) {
           return { received: true, duplicate: true, eventId: event.id, type: event.type };
         }
@@ -509,7 +546,7 @@ class StripeWebhookService {
         });
 
         return { received: true, eventId: event.id, type: event.type };
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
 
       // After commit: code email to recipient + buyer confirmation (best effort).
       const done = activated as Awaited<ReturnType<typeof giftCardsService.activatePaidGiftCard>> | null;
@@ -543,11 +580,11 @@ class StripeWebhookService {
     }
 
     try {
-      const isDup = await prisma.$transaction(async (tx) => {
+      const isDup = await settleOnce(() => prisma.$transaction(async (tx) => {
         if (await this.isDuplicate(tx, event.id, event.type, {})) return true;
         await tx.webhookEvent.update({ where: { stripeEventId: event.id }, data: { status: "PROCESSED", processedAt: new Date() } });
         return false;
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
 
       if (isDup) {
         return { received: true, duplicate: true, eventId: event.id, type: event.type };
@@ -586,11 +623,11 @@ class StripeWebhookService {
     }
 
     try {
-      const isDup = await prisma.$transaction(async (tx) => {
+      const isDup = await settleOnce(() => prisma.$transaction(async (tx) => {
         if (await this.isDuplicate(tx, event.id, event.type, {})) return true;
         await tx.webhookEvent.update({ where: { stripeEventId: event.id }, data: { status: "PROCESSED", processedAt: new Date() } });
         return false;
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
 
       if (isDup) {
         return { received: true, duplicate: true, eventId: event.id, type: event.type };
@@ -636,11 +673,11 @@ class StripeWebhookService {
     }
 
     try {
-      const isDup = await prisma.$transaction(async (tx) => {
+      const isDup = await settleOnce(() => prisma.$transaction(async (tx) => {
         if (await this.isDuplicate(tx, event.id, event.type, {})) return true;
         await tx.webhookEvent.update({ where: { stripeEventId: event.id }, data: { status: "PROCESSED", processedAt: new Date() } });
         return false;
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
 
       if (isDup) {
         return { received: true, duplicate: true, eventId: event.id, type: event.type };
@@ -669,11 +706,11 @@ class StripeWebhookService {
     const payout = event.data.object as Stripe.Payout;
 
     try {
-      const isDup = await prisma.$transaction(async (tx) => {
+      const isDup = await settleOnce(() => prisma.$transaction(async (tx) => {
         if (await this.isDuplicate(tx, event.id, event.type, {})) return true;
         await tx.webhookEvent.update({ where: { stripeEventId: event.id }, data: { status: "PROCESSED", processedAt: new Date() } });
         return false;
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
 
       if (isDup) {
         return { received: true, duplicate: true, eventId: event.id, type: event.type };
@@ -754,11 +791,11 @@ class StripeWebhookService {
   }
 
   private async claimWebhookEventOrSkip(event: Stripe.Event): Promise<boolean> {
-    return prisma.$transaction(async (tx) => {
+    return settleOnce(() => prisma.$transaction(async (tx) => {
       if (await this.isDuplicate(tx, event.id, event.type, {})) return true;
       await tx.webhookEvent.update({ where: { stripeEventId: event.id }, data: { status: "PROCESSED", processedAt: new Date() } });
       return false;
-    }, { isolationLevel: "Serializable" });
+    }, { isolationLevel: "Serializable" }));
   }
 
   private async handleVendorSubscriptionPaymentFailed(event: Stripe.Event): Promise<StripeWebhookResult> {
@@ -1109,6 +1146,11 @@ class StripeWebhookService {
       }
     }
 
+    // A card saved for a regular meal box. Nothing is charged here.
+    if (session.mode === "setup" && session.metadata?.kind === MEAL_BOX_CARD) {
+      return this.runIdempotentWebhook(event, () => finishCardPage(session.id));
+    }
+
     // Vendor subscription checkout
     if (session.mode !== "subscription" || session.metadata?.kind !== "vendor_subscription") {
       return { received: true, ignored: true, eventId: event.id, type: event.type };
@@ -1129,7 +1171,8 @@ class StripeWebhookService {
     let trialJustStarted: Date | null = null;
 
     try {
-      const result: StripeWebhookResult = await prisma.$transaction(async (tx) => {
+      const result: StripeWebhookResult = await settleOnce(() => prisma.$transaction(async (tx) => {
+        trialJustStarted = null; // This can run again after losing a race; start clean.
         if (await this.isDuplicate(tx, event.id, event.type, { orderId: vendorId })) {
           return { received: true, duplicate: true, eventId: event.id, type: event.type };
         }
@@ -1229,7 +1272,7 @@ class StripeWebhookService {
         });
 
         return { received: true, eventId: event.id, type: event.type };
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
 
       // Handoff M-01 "trial.started" — fired after the transaction commits,
       // non-blocking; dedupeKey makes a re-delivered webhook a no-op.
@@ -1266,14 +1309,14 @@ class StripeWebhookService {
     // Wallet top-up canceled/failed: nothing to reverse (wallet was never credited)
     if (kind === "wallet_topup") {
       try {
-        return await prisma.$transaction(async (tx) => {
+        return await settleOnce(() => prisma.$transaction(async (tx) => {
           if (await this.isDuplicate(tx, event.id, event.type, {})) {
             return { received: true, duplicate: true, eventId: event.id, type: event.type };
           }
           await tx.webhookEvent.update({ where: { stripeEventId: event.id }, data: { status: "PROCESSED", processedAt: new Date() } });
           logger.info(`Webhook processed: wallet_topup ${event.type}`, { eventId: event.id });
           return { received: true, eventId: event.id, type: event.type };
-        }, { isolationLevel: "Serializable" });
+        }, { isolationLevel: "Serializable" }));
       } catch (error) {
         if (this.isUniqueConstraintError(error)) {
           return { received: true, duplicate: true, eventId: event.id, type: event.type };
@@ -1305,7 +1348,7 @@ class StripeWebhookService {
     // Gift card purchase canceled/failed: nothing to reverse (payment never completed)
     if (kind === "gift_card_purchase") {
       try {
-        return await prisma.$transaction(async (tx) => {
+        return await settleOnce(() => prisma.$transaction(async (tx) => {
           if (await this.isDuplicate(tx, event.id, event.type, {})) {
             return { received: true, duplicate: true, eventId: event.id, type: event.type };
           }
@@ -1325,7 +1368,7 @@ class StripeWebhookService {
           }
           logger.info(`Webhook processed: gift_card_purchase ${event.type}`, { eventId: event.id });
           return { received: true, eventId: event.id, type: event.type };
-        }, { isolationLevel: "Serializable" });
+        }, { isolationLevel: "Serializable" }));
       } catch (error) {
         if (this.isUniqueConstraintError(error)) {
           return { received: true, duplicate: true, eventId: event.id, type: event.type };
@@ -1335,7 +1378,7 @@ class StripeWebhookService {
     }
 
     try {
-      return await prisma.$transaction(async (tx) => {
+      return await settleOnce(() => prisma.$transaction(async (tx) => {
         if (await this.isDuplicate(tx, event.id, event.type, { checkoutId })) {
           return { received: true, duplicate: true, eventId: event.id, type: event.type };
         }
@@ -1355,7 +1398,7 @@ class StripeWebhookService {
 
         const checkout = await tx.checkout.findUnique({
           where: { id: checkoutId },
-          include: { orders: { include: { items: { select: { productId: true, quantity: true } } } } },
+          include: { orders: { include: { items: { select: { productId: true, quantity: true, kitParts: true } } } } },
         });
 
         if (!checkout || checkout.status !== PaymentStatus.PENDING) {
@@ -1389,15 +1432,8 @@ class StripeWebhookService {
             data: { status: PaymentStatus.FAILED, processedAt: new Date(), ...this.paymentFailureFields(paymentIntent) },
           });
 
-          // Restore stock (batched)
-          await Promise.all(
-            order.items.map((item) =>
-              tx.product.update({
-                where: { id: item.productId },
-                data: { stock: { increment: item.quantity }, stockVersion: { increment: 1 } },
-              }),
-            ),
-          );
+          for (const item of order.items) await returnStock(tx, item);
+          await releaseHeldGiftCard(tx, order.id);
         }
 
         // Restore wallet deduction if any
@@ -1410,7 +1446,7 @@ class StripeWebhookService {
         });
 
         return { received: true, eventId: event.id, type: event.type };
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
     } catch (error) {
       if (this.isUniqueConstraintError(error)) {
         return { received: true, duplicate: true, eventId: event.id, type: event.type };
@@ -1444,10 +1480,10 @@ class StripeWebhookService {
    * for a duplicate, and the error is rethrown (-> non-2xx -> retry).
    */
   private async runIdempotentWebhook(event: Stripe.Event, work: () => Promise<unknown>): Promise<StripeWebhookResult> {
-    const isDup = await prisma.$transaction(
+    const isDup = await settleOnce(() => prisma.$transaction(
       async (tx) => this.isDuplicate(tx, event.id, event.type, {}),
       { isolationLevel: "Serializable" },
-    ).catch((error) => {
+    )).catch((error) => {
       if (this.isUniqueConstraintError(error)) return true;
       throw error;
     });
@@ -1518,10 +1554,11 @@ class StripeWebhookService {
   ): Promise<void> {
     await tx.payment.updateMany({ where: { id: paymentId, status: PaymentStatus.PENDING }, data: { status: PaymentStatus.FAILED, processedAt: new Date(), ...failure } });
     await tx.order.updateMany({ where: { id: orderId, status: "PENDING" }, data: { status: "FAILED" } });
-    const items = await tx.orderItem.findMany({ where: { orderId }, select: { productId: true, quantity: true } });
+    const items = await tx.orderItem.findMany({ where: { orderId }, select: { productId: true, quantity: true, kitParts: true } });
     for (const item of items) {
-      await tx.product.update({ where: { id: item.productId }, data: { stock: { increment: item.quantity }, stockVersion: { increment: 1 } } });
+      await returnStock(tx, item);
     }
+    await releaseHeldGiftCard(tx, orderId);
   }
 
   private async isDuplicate(tx: Prisma.TransactionClient, eventId: string, eventType: string, meta: Record<string, string | null | undefined>): Promise<boolean> {
@@ -1546,6 +1583,20 @@ class StripeWebhookService {
   }
 
   private async sendSuccessNotificationsAsync(buyerId: string, orders: { id: string; vendorId: string | null; items: { vendorId: string }[] }[]): Promise<void> {
+    // A paid deposit or balance confirms its booking, and the seller hears about it once, from the booking.
+    const bookingOrders = new Set<string>();
+    try {
+      const linked = await prisma.order.findMany({ where: { id: { in: orders.map((order) => order.id) }, bookingId: { not: null } }, select: { id: true } });
+      if (linked.length > 0) {
+        const { bookingsService } = await import("../home-cook/bookings.service.js");
+        for (const row of linked) {
+          bookingOrders.add(row.id);
+          await bookingsService.onPaid(row.id);
+        }
+      }
+    } catch (error) {
+      logger.error("Could not confirm a paid booking yet; the daily job tries again", { errorMessage: error instanceof Error ? error.message : String(error) });
+    }
     // In-app notification + push to buyer (single send — enqueue() already
     // sends the push; a separate pushNotifications.orderPaid() call here
     // previously double-notified the buyer for one payment).
@@ -1583,8 +1634,14 @@ class StripeWebhookService {
         try {
           const orderForEmail = await prisma.order.findUnique({
             where: { id: order.id },
-            select: { orderNumber: true, totalAmount: true, currency: true, _count: { select: { items: true } } },
+            select: { orderNumber: true, totalAmount: true, currency: true, vendorId: true, status: true, fulfilment: true, fulfilOn: true, fulfilFrom: true, fulfilTo: true, arriveOn: true, collectionPointId: true, groupOrderId: true, stallId: true, id: true, buyerArrivedAt: true, missedAt: true, earningsDueAt: true, deliveryAddress: true, checkout: { select: { metadata: true } }, _count: { select: { items: true } } },
           });
+          const checkoutMeta = orderForEmail?.checkout?.metadata as { source?: unknown; placedInApp?: unknown } | null | undefined;
+          const placedOnWeb = checkoutMeta?.source === "public_store";
+          // Handbook: one line under the summary. Not for orders the Eki app placed.
+          const appInvite = placedOnWeb && checkoutMeta?.placedInApp !== true && orderForEmail?.vendorId && (await launchSettingsService.isOn("WEB_APP_PROMPTS"))
+            ? { offer: await appWelcomeService.offerText(orderForEmail.vendorId), url: `${env.frontendUrl}/get-app` }
+            : undefined;
 
           if (orderForEmail) {
             const template = emailTemplates.paymentConfirmation({
@@ -1596,6 +1653,10 @@ class StripeWebhookService {
               itemCount: orderForEmail._count.items,
               storeName: vendorInfo.storeName ?? "Eki Store",
               storeSupportEmail: vendorInfo.contactEmail ?? undefined,
+              trackUrl: placedOnWeb ? orderTrackUrl(order.id) : undefined,
+              appInvite,
+              handover: await handoverOf(orderForEmail),
+              gift: payerGift(await giftOfOrder(order.id), "PAID"),
             });
             await enqueueEmail({
               to: buyer.email,
@@ -1613,14 +1674,15 @@ class StripeWebhookService {
       }
 
       // ─── Vendor notification ─────────────────────────────────────────
-      if (vendorInfo.userId) {
+      const handover = await prisma.order.findUnique({ where: { id: order.id } }).then((row) => (row ? handoverOf(row) : null)).catch(() => null);
+      if (vendorInfo.userId && !bookingOrders.has(order.id)) {
         // Single send — see buyer notification above for why this isn't
         // also followed by a separate pushNotifications.vendorNewOrder() call.
         notificationsService.enqueue({
           userId: vendorInfo.userId,
           type: NotificationType.BALANCE_CREDITED,
           title: "New Order! 🛒",
-          body: "You have a new order to process.",
+          body: handover ? `New order for ${handover.when}.` : "You have a new order to process.",
           data: { type: "new_order", orderId: order.id },
         }).catch(() => {});
 
@@ -1705,7 +1767,7 @@ class StripeWebhookService {
     }
 
     try {
-      const result = await prisma.$transaction(async (tx): Promise<StripeWebhookResult & { refundedBuyerId?: string; refundedOrderIds?: string[]; communityBuyCampaignId?: string }> => {
+      const result = await settleOnce(() => prisma.$transaction(async (tx): Promise<StripeWebhookResult & { refundedBuyerId?: string; refundedOrderIds?: string[]; communityBuyCampaignId?: string }> => {
         if (await this.isDuplicate(tx, event.id, event.type, {})) {
           return { received: true, duplicate: true, eventId: event.id, type: event.type };
         }
@@ -1717,7 +1779,7 @@ class StripeWebhookService {
             orders: {
               include: {
                 payment: { select: { id: true, vendorEarningsAmount: true, currency: true } },
-                items: { select: { productId: true, quantity: true } },
+                items: { select: { productId: true, quantity: true, kitParts: true } },
               },
             },
           },
@@ -1743,6 +1805,9 @@ class StripeWebhookService {
           const communityBuyHold = !payment
             ? await tx.communityBuyPaymentAuthorisation.findUnique({ where: { paymentIntentId }, select: { campaignId: true } })
             : null;
+          if (!payment && !communityBuyHold) {
+            await giftCardPurchaseRefunded(tx, paymentIntentId, charge.amount > 0 && charge.amount_refunded >= charge.amount);
+          }
           await tx.webhookEvent.update({ where: { stripeEventId: event.id }, data: { status: "PROCESSED", processedAt: new Date() } });
           return { received: true, eventId: event.id, type: event.type, communityBuyCampaignId: communityBuyHold?.campaignId };
         }
@@ -1759,8 +1824,10 @@ class StripeWebhookService {
           _sum: { amountMinor: true },
         });
         const refundedByOrder = new Map(refundSums.map((r) => [r.orderId, r._sum.amountMinor ?? 0]));
+        // A gift card paid part of these, so the whole charge coming back is not the whole order.
+        const paidByGiftCard = new Set((await tx.giftCardPayment.findMany({ where: { checkoutId: checkout.id }, select: { orderId: true } })).map((row) => row.orderId));
         const affectedOrders = checkout.orders.filter(
-          (o) => fullChargeRefund || (refundedByOrder.get(o.id) ?? 0) >= o.totalAmount,
+          (o) => (fullChargeRefund && !paidByGiftCard.has(o.id)) || (refundedByOrder.get(o.id) ?? 0) >= o.totalAmount,
         );
         if (affectedOrders.length < checkout.orders.length) {
           logger.info("charge.refunded: partial refund - only fully refunded orders are reversed", {
@@ -1769,109 +1836,7 @@ class StripeWebhookService {
         }
 
         // Reverse vendor wallet credits and mark orders refunded
-        for (const order of affectedOrders) {
-          // Exactly-once per order: a later charge.refunded (for another
-          // vendor's refund in the same checkout) must not re-reverse this one.
-          try {
-            await tx.webhookEvent.create({
-              data: { stripeEventId: `refund-reversal:${order.id}`, eventType: "order.refund_reversal", orderId: order.id, status: "PROCESSED", processedAt: new Date() },
-            });
-          } catch (error) {
-            if (this.isUniqueConstraintError(error)) continue;
-            throw error;
-          }
-          // Mark order refunded (conditional — don't re-refund)
-          await tx.order.updateMany({
-            where: { id: order.id, status: { notIn: ["REFUNDED", "CANCELLED"] } },
-            data: { status: "REFUNDED" },
-          });
-
-          // Reverse vendor wallet credit if it exists
-          if (order.payment) {
-            const vendorId = order.vendorId;
-            if (vendorId) {
-              const existingCredit = await tx.walletTransaction.findFirst({
-                where: { orderId: order.id, vendorId, type: "PAYMENT_PENDING_CREDIT" },
-              });
-
-              if (existingCredit) {
-                const wallet = await tx.wallet.findUnique({ where: { vendorId } });
-                if (wallet) {
-                  // A vendor marking an order DISPATCHED moves its earnings
-                  // pending -> available (wallet-release.ts's
-                  // releaseVendorEarnings()) — a refund arriving AFTER that
-                  // (e.g. admin refunds a DISPATCHED/DELIVERED order; only
-                  // REFUNDED/CANCELLED/open-dispute orders are blocked, see
-                  // admin-refunds.controller.ts) must claw back from
-                  // availableBalance instead, or the pendingBalance decrement
-                  // below silently misses money the vendor could otherwise
-                  // still withdraw for an order the buyer was refunded on.
-                  const alreadyReleased = await tx.walletTransaction.findFirst({
-                    where: { orderId: order.id, vendorId, type: "PENDING_TO_AVAILABLE" },
-                  });
-
-                  if (alreadyReleased) {
-                    // Guarded like releaseVendorEarnings()/payout debits —
-                    // never drive the balance negative. If the vendor already
-                    // cashed out past this order's earnings (balances are a
-                    // fungible pool, not per-order), there's nothing left to
-                    // claw back automatically; log loudly for manual admin
-                    // reconciliation rather than silently under/over-debiting
-                    // unrelated orders' earnings.
-                    const clawback = await tx.wallet.updateMany({
-                      where: { id: wallet.id, availableBalance: { gte: existingCredit.amount } },
-                      data: { availableBalance: { decrement: existingCredit.amount } },
-                    });
-                    if (clawback.count === 0) {
-                      logger.error("Refund clawback exceeds available balance — vendor may have already been paid out for this order's earnings; needs manual admin reconciliation", {
-                        orderId: order.id, vendorId, amount: existingCredit.amount,
-                      });
-                    }
-                  } else {
-                    // Debit the pending balance (reverse the credit)
-                    await tx.wallet.update({
-                      where: { id: wallet.id },
-                      data: { pendingBalance: { decrement: existingCredit.amount } },
-                    });
-                  }
-
-                  await tx.walletTransaction.create({
-                    data: {
-                      walletId: wallet.id,
-                      vendorId,
-                      orderId: order.id,
-                      type: "ADJUSTMENT_DEBIT",
-                      amount: -existingCredit.amount,
-                      currency: existingCredit.currency,
-                      description: `Refund reversal for order ${order.id}`,
-                    },
-                  });
-
-                  if (order.payment) {
-                    await ledgerService.reverseEntries(tx, {
-                      businessRefType: "Payment",
-                      businessRefId: order.payment.id,
-                      providerRef: paymentIntentId,
-                      description: `Refund reverses payment capture for order ${order.id}`,
-                    }).catch((error) => {
-                      logger.error("Ledger reversal failed (non-fatal — refund still proceeds)", {
-                        orderId: order.id, errorMessage: error instanceof Error ? error.message : String(error),
-                      });
-                    });
-                  }
-                }
-              }
-            }
-          }
-
-          // Restore stock
-          for (const item of order.items) {
-            await tx.product.update({
-              where: { id: item.productId },
-              data: { stock: { increment: item.quantity }, stockVersion: { increment: 1 } },
-            });
-          }
-        }
+        for (const order of affectedOrders) await reverseRefundedOrder(tx, order, paymentIntentId);
 
         await tx.webhookEvent.update({ where: { stripeEventId: event.id }, data: { status: "PROCESSED", processedAt: new Date() } });
 
@@ -1886,7 +1851,7 @@ class StripeWebhookService {
           refundedBuyerId: checkout.buyerId,
           refundedOrderIds: affectedOrders.map((o) => o.id),
         };
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
 
       // Fire AFTER the transaction commits — mirrors sendSuccessNotifications()
       // above. Previously nothing notified the buyer here at all: order
@@ -1944,7 +1909,9 @@ class StripeWebhookService {
     const paymentIntentId = typeof dispute.payment_intent === "string" ? dispute.payment_intent : dispute.payment_intent?.id;
 
     try {
-      const result = await prisma.$transaction(async (tx): Promise<StripeWebhookResult & { communityBuyCampaignId?: string }> => {
+      // Sent once the dispute is saved: the step below can run again after losing a race.
+      let opsAlert: Parameters<typeof enqueueEmail>[0] | null = null;
+      const result = await settleOnce(() => prisma.$transaction(async (tx): Promise<StripeWebhookResult & { communityBuyCampaignId?: string }> => {
         if (await this.isDuplicate(tx, event.id, event.type, {})) {
           return { received: true, duplicate: true, eventId: event.id, type: event.type };
         }
@@ -1967,6 +1934,8 @@ class StripeWebhookService {
         const communityBuyHold = !checkout && paymentIntentId
           ? await tx.communityBuyPaymentAuthorisation.findUnique({ where: { paymentIntentId }, select: { campaignId: true, contributionId: true } })
           : null;
+
+        if (!checkout && !communityBuyHold && paymentIntentId) await giftCardPurchaseDisputed(tx, paymentIntentId);
 
         // Workflow Part N test 29: a chargeback holds the campaign's money. If the supplier
         // was already paid, that's a financial exception a person must resolve.
@@ -2009,7 +1978,7 @@ class StripeWebhookService {
         });
         const opsAlertEmail = process.env.OPS_ALERT_EMAIL;
         if (opsAlertEmail) {
-          await enqueueEmail({
+          opsAlert = {
             to: opsAlertEmail,
             subject: `⚠️ Stripe dispute opened: ${(dispute.amount / 100).toLocaleString()} ${dispute.currency.toUpperCase()}`,
             html: `
@@ -2026,7 +1995,7 @@ class StripeWebhookService {
               </ul>
               <p>Respond to this dispute directly in the Stripe Dashboard before its evidence deadline.</p>
             `,
-          });
+          };
         }
 
         // Freeze every affected order to DISPUTED — same status the
@@ -2083,7 +2052,8 @@ class StripeWebhookService {
         });
 
         return { received: true, eventId: event.id, type: event.type, communityBuyCampaignId: communityBuyHold?.campaignId };
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
+      if (opsAlert && !("duplicate" in result && result.duplicate)) await enqueueEmail(opsAlert);
 
       // M6 — see handleChargeRefunded()'s identical post-commit comment for
       // why this never re-throws.
@@ -2119,7 +2089,7 @@ class StripeWebhookService {
     const paymentIntentId = typeof dispute.payment_intent === "string" ? dispute.payment_intent : dispute.payment_intent?.id;
 
     try {
-      const result = await prisma.$transaction(async (
+      const result = await settleOnce(() => prisma.$transaction(async (
         tx,
       ): Promise<StripeWebhookResult & { alreadyResolved?: boolean; earningsAlreadyReleasedOrderIds?: string[]; communityBuyCampaignId?: string }> => {
         if (await this.isDuplicate(tx, event.id, event.type, {})) {
@@ -2216,6 +2186,8 @@ class StripeWebhookService {
           ? await tx.communityBuyPaymentAuthorisation.findUnique({ where: { paymentIntentId }, select: { campaignId: true } })
           : null;
 
+        if (!record.checkoutId && !communityBuyHold && paymentIntentId) await giftCardPurchaseDisputeClosed(tx, paymentIntentId, lost);
+
         await tx.webhookEvent.update({ where: { stripeEventId: event.id }, data: { status: "PROCESSED", processedAt: new Date() } });
 
         logger.info("Webhook processed: charge.dispute.closed", {
@@ -2226,7 +2198,7 @@ class StripeWebhookService {
           received: true, eventId: event.id, type: event.type,
           earningsAlreadyReleasedOrderIds, communityBuyCampaignId: communityBuyHold?.campaignId,
         };
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
 
       if (result.communityBuyCampaignId) {
         logger.info("Community Buy dispute closed — hold remains until an admin manually reviews and releases it", {

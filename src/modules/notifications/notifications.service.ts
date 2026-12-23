@@ -190,10 +190,13 @@ export const notificationsService = {
     }
 
     // Fire Expo push after saving to DB — awaited for serverless.
+    // The app opens a tapped push by its `type`; notices that only carry an eventKey would open nothing.
+    const eventKey = (input.data as { eventKey?: unknown } | null | undefined)?.eventKey;
     await sendPushToUser(input.userId, {
       title: input.title,
       body: input.body ?? "",
       data: {
+        ...(typeof eventKey === "string" ? { type: eventKey } : {}),
         ...(input.data as Record<string, unknown> | undefined),
         ...(created ? { notificationId: created.id } : {}),
       },

@@ -2,7 +2,7 @@ import { AppError } from "../../shared/errors/app-error";
 import { UPLOAD_ENTITY_TYPES } from "./uploads.types";
 import type { CompleteUploadInput, RequestUploadInput, UploadCategory, UploadEntityType } from "./uploads.types";
 
-const ALLOWED_CATEGORIES: Set<string> = new Set(["product", "avatar", "cover", "verification", "message", "dispute_evidence", "delivery_proof"]);
+const ALLOWED_CATEGORIES: Set<string> = new Set(["product", "avatar", "cover", "verification", "message", "dispute_evidence", "delivery_proof", "review"]);
 
 const ALLOWED_IMAGE_TYPES = new Set([
   "image/jpeg",
@@ -33,7 +33,7 @@ export function validateRequestUploadInput(input: unknown): RequestUploadInput {
   }
 
   if (typeof raw.category !== "string" || !ALLOWED_CATEGORIES.has(raw.category)) {
-    throw new AppError("Invalid category (product, avatar, cover, verification, message, dispute_evidence, delivery_proof)", 400);
+    throw new AppError("Invalid category (product, avatar, cover, verification, message, dispute_evidence, delivery_proof, review)", 400);
   }
 
   const category = raw.category as UploadCategory;

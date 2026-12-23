@@ -9,7 +9,13 @@ import { AppError } from "../../shared/errors/app-error";
 import { releaseVendorEarnings } from "../../shared/utils/wallet-release";
 import { notificationsService } from "../notifications/notifications.service";
 import { communicationService } from "../communications/communication.service";
+import { returnStock } from "../products/kit-stock";
+import { giftOfOrder, payerGift, sellerGift } from "../public-stores/gifts";
 import { executeOrderRefund } from "../admin/admin-refunds.controller";
+import { buyerHandoverOf, handoverOf } from "../home-cook/meal-handover";
+import { handoverService } from "../home-cook/handover.service";
+import { giftCardPaidOn } from "../gift-cards/gift-card-payment";
+import { openChangeFor } from "../home-cook/kitchen-changes.service";
 import type { ListBuyerOrdersQuery, ListVendorOrdersQuery } from "./orders.types";
 import { VENDOR_STATUS_TRANSITIONS, BUYER_STATUS_TRANSITIONS } from "./orders.types";
 
@@ -89,6 +95,7 @@ export const ordersService = {
     const items = await prisma.order.findMany({
       where: {
         buyerId,
+        guestLinkPending: false,
         ...(query.status ? { status: query.status } : { status: { notIn: ["PENDING", "FAILED"] } }),
       },
       include: orderInclude,
@@ -119,7 +126,7 @@ export const ordersService = {
       throw new AppError("Forbidden", 403);
     }
 
-    return order;
+    return Object.assign(order, { handover: await buyerHandoverOf(order), dateChange: await openChangeFor(order), giftCardPaid: await giftCardPaidOn(order.id), gift: payerGift(await giftOfOrder(order.id), order.status) });
   },
 
   async listVendorOrders(
@@ -184,7 +191,7 @@ export const ordersService = {
       throw new AppError("Order not found", 404);
     }
 
-    return order;
+    return Object.assign(order, { handover: await handoverOf(order), gift: sellerGift(await giftOfOrder(order.id), order.status) });
   },
 
   async updateVendorOrderStatus(
@@ -249,6 +256,15 @@ export const ordersService = {
         `Cannot transition from ${order.status} to ${newStatus}`,
         400,
       );
+    }
+
+    // Food changes hands in person: the buyer's code closes the order, and only then is the cook paid.
+    if (order.fulfilment && newStatus === "DISPATCHED") {
+      await handoverService.markReady(userId, orderId);
+      return prisma.order.findUniqueOrThrow({ where: { id: orderId }, include: orderInclude });
+    }
+    if (order.fulfilment && ["IN_TRANSIT", "DELIVERED", "COMPLETED"].includes(newStatus)) {
+      throw new AppError("Enter the buyer's code to finish this order. Update the app if you don't see where.", 409, undefined, "CODE_NEEDED");
     }
 
     let updated: Order;
@@ -419,7 +435,7 @@ export const ordersService = {
         status: true,
         orderNumber: true,
         payment: { select: { id: true, status: true } },
-        items: { select: { productId: true, quantity: true } },
+        items: { select: { productId: true, quantity: true, kitParts: true } },
       },
     });
 
@@ -448,7 +464,7 @@ export const ordersService = {
           await tx.payment.updateMany({ where: { id: order.payment.id, status: "PENDING" }, data: { status: "FAILED", processedAt: new Date() } });
         }
         for (const item of order.items) {
-          await tx.product.update({ where: { id: item.productId }, data: { stock: { increment: item.quantity }, stockVersion: { increment: 1 } } });
+          await returnStock(tx, item);
         }
       });
     }
@@ -474,7 +490,7 @@ export const ordersService = {
   async updateDeliveryAddress(buyerId: string, orderId: string, deliveryAddress: string): Promise<Order> {
     const order = await prisma.order.findUnique({
       where: { id: orderId },
-      select: { id: true, buyerId: true, status: true },
+      select: { id: true, buyerId: true, status: true, fulfilment: true },
     });
 
     if (!order) {
@@ -482,6 +498,10 @@ export const ordersService = {
     }
     if (order.buyerId !== buyerId) {
       throw new AppError("Forbidden", 403);
+    }
+    // The kitchen agreed to this address and priced it, so it can't move elsewhere on its own.
+    if (order.fulfilment) {
+      throw new AppError("Message the cook to change how you get this food.", 409, null, "MEAL_ADDRESS_FIXED");
     }
 
     // Only allow address change before order is shipped

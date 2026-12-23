@@ -25,6 +25,7 @@ import {
   listIdentityDocuments, moderateContentAsset,
 } from "../uploads/content-review.controller";
 import { require2fa } from "../../middlewares/require-2fa";
+import { adminHomeCookRouter } from "../home-cook/home-cook.routes";
 import { listAuditLogsV2, getAuditLogFacets, exportAuditLogs } from "./admin-audit-logs.controller";
 import {
   getMyPermissions, listAdminAccounts, inviteAdmin, deactivateAdmin, reactivateAdmin,
@@ -115,8 +116,10 @@ import { getAnalyticsGeography, getAnalyticsPayments } from "./admin-analytics-p
 import { getAdminRevenue } from "./admin-revenue.controller";
 import { campaignOperationsService } from "../community-buy/campaign-operations.service";
 import { firstSaleCampaignService } from "../growth/first-sale-campaign.service";
+import { cookInvitesService } from "../growth/cook-invites.service";
 import { vendorReferralsService } from "../growth/vendor-referrals.service";
 import { requireAuditReason } from "../../shared/utils/audit";
+import { membershipTrialService } from "../subscriptions/membership-trial.service";
 import {
   createDeliveryZone,
   deleteDeliveryZone,
@@ -337,7 +340,9 @@ adminRouter.post(
   authenticate,
   requireRole("ADMIN"),
   asyncHandler(async (req, res) => {
-    if (env.nodeEnv === "production") {
+    // Two locks: a wrong NODE_ENV alone must never be able to empty a hosted database.
+    const localDatabase = /@(localhost|127\.0\.0\.1)[:/]/.test(process.env.DATABASE_URL ?? "");
+    if (env.nodeEnv === "production" || !localDatabase) {
       throw new AppError("Not found", 404);
     }
     await adminResetUsers(req, res);
@@ -366,8 +371,15 @@ adminRouter.get("/analytics/overview", asyncHandler(requireAdminPermission("anal
 adminRouter.get("/analytics/growth", asyncHandler(requireAdminPermission("analytics.read")), asyncHandler(getAnalyticsGrowth));
 adminRouter.get("/analytics/buyers", asyncHandler(requireAdminPermission("analytics.read")), asyncHandler(getAnalyticsBuyers));
 adminRouter.get("/analytics/vendors", asyncHandler(requireAdminPermission("analytics.read")), asyncHandler(getAnalyticsVendors));
+adminRouter.get("/vendors/:id/membership", asyncHandler(requireAdminPermission("subscriptions.read")), asyncHandler(async (request, response) => {
+  response.json(await membershipTrialService.adminView(String(request.params.id)));
+}));
+adminRouter.post("/vendors/:id/membership/trial", asyncHandler(requireAdminPermission("subscriptions.mutate")), asyncHandler(require2fa), asyncHandler(async (request, response) => {
+  const adminId = requireAdminUserId(request);
+  response.json(await membershipTrialService.adminExtend(String(request.params.id), request.body?.days, requireAuditReason(request.body?.reason), adminId, request));
+}));
 adminRouter.get("/growth/referral-credits", asyncHandler(requireAdminPermission("subscriptions.read")), asyncHandler(async (_request, response) => {
-  response.json(await vendorReferralsService.listForAdmin());
+  response.json({ ...(await vendorReferralsService.listForAdmin()), cookInvites: await cookInvitesService.listForAdmin() });
 }));
 adminRouter.post("/growth/referral-credits/release", asyncHandler(requireAdminPermission("subscriptions.mutate")), asyncHandler(require2fa), asyncHandler(async (request, response) => {
   const adminId = requireAdminUserId(request);
@@ -375,6 +387,9 @@ adminRouter.post("/growth/referral-credits/release", asyncHandler(requireAdminPe
 }));
 adminRouter.post("/growth/referral-credits/:id/reverse", asyncHandler(requireAdminPermission("subscriptions.mutate")), asyncHandler(require2fa), asyncHandler(async (request, response) => {
   response.json({ credit: await vendorReferralsService.reverse(requireAdminUserId(request), String(request.params.id), requireAuditReason(request.body?.reason)) });
+}));
+adminRouter.post("/growth/cook-invites/:id/credit", asyncHandler(requireAdminPermission("subscriptions.mutate")), asyncHandler(require2fa), asyncHandler(async (request, response) => {
+  response.json(await cookInvitesService.credit(requireAdminUserId(request), String(request.params.id), requireAuditReason(request.body?.reason)));
 }));
 adminRouter.get("/growth/first-sale-campaigns", asyncHandler(requireAdminPermission("subscriptions.read")), asyncHandler(async (_request, response) => {
   response.json({ items: await firstSaleCampaignService.listForAdmin() });
@@ -631,6 +646,8 @@ adminRouter.get("/products", asyncHandler(requireAdminPermission("products.read"
 adminRouter.get("/products/:id", asyncHandler(requireAdminPermission("products.read")), asyncHandler(getProduct));
 adminRouter.get("/orders", asyncHandler(requireAdminPermission("orders.read")), asyncHandler(listOrders));
 adminRouter.get("/orders/:id", asyncHandler(requireAdminPermission("orders.read")), asyncHandler(getOrder));
+adminRouter.get("/orders/:id/notes", asyncHandler(requireAdminPermission("orders.read")), asyncHandler(listNotes("Order")));
+adminRouter.post("/orders/:id/notes", asyncHandler(requireAdminPermission("orders.mutate")), asyncHandler(addNote("Order")));
 adminRouter.get("/payments", asyncHandler(requireAdminPermission("orders.read")), asyncHandler(listPayments));
 adminRouter.get("/payments/:id", asyncHandler(requireAdminPermission("orders.read")), asyncHandler(getPayment));
 adminRouter.get("/wallet-transactions/:id", asyncHandler(requireAdminPermission("orders.read")), asyncHandler(getWalletTransaction));
@@ -823,6 +840,7 @@ adminRouter.get("/settings/whatsapp-cooldown", asyncHandler(requireAdminPermissi
 adminRouter.patch("/settings/whatsapp-cooldown", asyncHandler(requireAdminPermission("settings.mutate")), asyncHandler(require2fa), asyncHandler(updateWhatsappCooldownSetting));
 
 // Rewards / Gifts management
+adminRouter.use("/home-cook", adminHomeCookRouter);
 adminRouter.use("/rewards", adminRewardsRouter);
 
 // Gift Cards management

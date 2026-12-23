@@ -1,3 +1,4 @@
+import { lostRace } from "../../lib/lost-race";
 import type { Prisma } from "@prisma/client";
 import { LedgerAccountType, LedgerDirection, LedgerOwnerType } from "@prisma/client";
 
@@ -111,6 +112,8 @@ export const ledgerService = {
     try {
       await this.postEntries(tx, input);
     } catch (error) {
+      // The database undid the whole transaction, so there is no payment to protect: the caller runs it all again.
+      if (lostRace(error)) throw error;
       logger.error("Ledger posting failed (non-fatal — payment/refund still proceeds)", {
         businessRefType: input.businessRefType,
         businessRefId: input.businessRefId,

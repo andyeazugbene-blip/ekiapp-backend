@@ -2,6 +2,8 @@ import { OrderStatus } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
+import { launchSettingsService } from "../admin/launch-settings.service";
+import { sellerPermissionService } from "../communications/seller-permission.service";
 
 /**
  * Who a vendor's offer goes to, decided on the server from the vendor's whole
@@ -78,7 +80,10 @@ export interface OfferAudienceBreakdown {
 }
 
 export interface ResolvedOfferAudience extends OfferAudienceBreakdown {
+  /** Buyers who agreed to Eki marketing: reached by an in-app message. */
   recipients: { buyerId: string; orderId: string }[];
+  /** Buyers who agreed to emails from this store: reached by email only. */
+  emailRecipients: { buyerId: string; email: string; permissionId: string }[];
 }
 
 /** One row per buyer who has a counted order with this vendor. */
@@ -151,6 +156,9 @@ export async function selectAudience(
  * engine and admin campaigns require, cleared by unsubscribing), whose
  * account is open and not suspended, and who are on the same side of the
  * demo/real boundary as the store.
+ *
+ * A buyer can also answer for this one store: ticking its box at checkout
+ * allows its emails, and unsubscribing from it blocks its offers everywhere.
  */
 export async function resolveOfferAudience(
   vendorId: string,
@@ -168,28 +176,47 @@ export async function resolveOfferAudience(
     segment = segment.filter((row) => chosen.has(row.buyerId));
   }
 
+  return { audience, segmentTotal: segment.length, ...(await splitByPermission(vendorId, vendor.isTest, segment)) };
+}
+
+/** Who of these people this store may send marketing to, and how. One rule for offers and campaigns. */
+export async function splitByPermission<T extends { buyerId: string }>(vendorId: string, storeIsTest: boolean, segment: T[]) {
   const users = await prisma.user.findMany({
     where: { id: { in: segment.map((row) => row.buyerId) } },
-    select: { id: true, isTest: true, isSuspended: true, anonymisedAt: true, marketingConsentAt: true },
+    select: { id: true, email: true, isTest: true, isSuspended: true, anonymisedAt: true, marketingConsentAt: true },
   });
   const userById = new Map(users.map((user) => [user.id, user]));
+  const [permissions, emailsOn] = await Promise.all([
+    sellerPermissionService.statesFor(vendorId, segment.map((row) => row.buyerId)),
+    launchSettingsService.isOn("SELLER_EMAIL_PERMISSION"),
+  ]);
 
   const excluded: Partial<Record<OfferExclusionReason, number>> = {};
-  const recipients: { buyerId: string; orderId: string }[] = [];
+  const recipients: T[] = [];
+  const emailRecipients: ResolvedOfferAudience["emailRecipients"] = [];
+  let eligible = 0;
   for (const row of segment) {
     const user = userById.get(row.buyerId);
+    const permission = permissions.get(row.buyerId);
+    const byMessage = !!user?.marketingConsentAt && permission?.state !== "withdrawn";
+    const byEmail = emailsOn && permission?.state === "granted";
     const reason: OfferExclusionReason | null = !user || user.anonymisedAt
       ? "account_closed"
-      : user.isTest !== vendor.isTest
+      : user.isTest !== storeIsTest
         ? "test_account_boundary"
         : user.isSuspended
           ? "account_suspended"
-          : !user.marketingConsentAt
+          : !byMessage && !byEmail
             ? "no_marketing_consent"
             : null;
-    if (reason) excluded[reason] = (excluded[reason] ?? 0) + 1;
-    else recipients.push(row);
+    if (reason || !user) {
+      excluded[reason ?? "account_closed"] = (excluded[reason ?? "account_closed"] ?? 0) + 1;
+      continue;
+    }
+    eligible += 1;
+    if (byMessage) recipients.push(row);
+    if (byEmail && permission) emailRecipients.push({ buyerId: row.buyerId, email: user.email, permissionId: permission.permissionId });
   }
 
-  return { audience, segmentTotal: segment.length, eligible: recipients.length, excluded, recipients };
+  return { eligible, excluded, recipients, emailRecipients };
 }

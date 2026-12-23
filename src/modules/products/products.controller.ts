@@ -10,6 +10,7 @@ import {
   validateUpdateProductInput,
 } from "./products.validation";
 import { viewerIsTest } from "../../shared/test-accounts";
+import { demandSearches } from "../home-cook/demand-searches";
 
 function requireUserId(request: Request): string {
   if (!request.user) {
@@ -67,6 +68,10 @@ export async function recordInventoryCount(request: Request, response: Response)
 
 export async function listProducts(request: Request, response: Response): Promise<void> {
   const query = validateListProductsQuery(request.query as Record<string, unknown>);
+  // First page of a marketplace search only, so scrolling isn't counted as searching again.
+  if (query.search && !query.cursor && !query.vendorId) {
+    demandSearches.note(query.search, { userId: request.user?.id, ip: request.ip, agent: request.get("user-agent"), country: request.get("x-vercel-ip-country") });
+  }
   const result = await productsService.listActiveProducts(query, await viewerIsTest(request.user?.id), request.user?.id);
   response.status(200).json({
     ...result,

@@ -3,12 +3,15 @@ import type { Prisma, Review } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
 import { CURSOR_ORDER_BY } from "../../shared/constants";
 import { AppError } from "../../shared/errors/app-error";
+import { photosOf, usablePhotos } from "./review-photos";
+import { shareWording } from "./review-share";
 import type { AdminListReviewsQuery, CreateReviewInput, ListReviewsQuery, ModerateReviewInput } from "./reviews.types";
 
 interface PublicReview {
   id: string; vendorId: string; productId: string | null;
   rating: number; comment: string | null;
   buyerDisplayName: string; buyerName: string;
+  photos: string[];
   createdAt: Date;
 }
 interface PublicReviewsResponse { items: PublicReview[]; nextCursor: string | null; averageRating: number | null; totalReviews: number; }
@@ -23,9 +26,9 @@ function safeBuyerDisplayName(name: string): string {
 
 export const reviewsService = {
   async createReview(buyerId: string, input: CreateReviewInput): Promise<Review> {
-    const order = await prisma.order.findUnique({ where: { id: input.orderId }, select: { id: true, buyerId: true, status: true, vendorId: true } });
+    const order = await prisma.order.findUnique({ where: { id: input.orderId }, select: { id: true, buyerId: true, guestLinkPending: true, status: true, vendorId: true } });
     if (!order) throw new AppError("Order not found", 404);
-    if (order.buyerId !== buyerId) throw new AppError("Forbidden", 403);
+    if (order.buyerId !== buyerId || order.guestLinkPending) throw new AppError("Forbidden", 403);
     const reviewable = new Set(["PAID","CONFIRMED","PROCESSING","DISPATCHED","IN_TRANSIT","DELIVERED","COMPLETED","PAYMENT_SECURED","VENDOR_CONFIRMED","AUTO_RELEASED"]);
     if (!reviewable.has(order.status)) throw new AppError("Order not yet reviewable", 400);
     if (order.vendorId && order.vendorId !== input.vendorId) throw new AppError("Vendor mismatch", 400);
@@ -35,7 +38,12 @@ export const reviewsService = {
     }
     const existing = await prisma.review.findFirst({ where: { buyerId, orderId: input.orderId, productId: input.productId ?? null } });
     if (existing) throw new AppError("Already reviewed", 409);
-    return prisma.review.create({ data: { buyerId, vendorId: input.vendorId, productId: input.productId ?? null, orderId: input.orderId, rating: input.rating, comment: input.comment ?? null, status: "PENDING" } });
+    const store = input.shareOk ? await prisma.vendor.findUnique({ where: { id: input.vendorId }, select: { storeName: true } }) : null;
+    const share = store ? { shareOk: true, shareOkAt: new Date(), shareWording: shareWording(store.storeName) } : {};
+    const photoIds = await usablePhotos(buyerId, input.photoIds ?? []);
+    const created = await prisma.review.create({ data: { ...(photoIds.length > 0 ? { photoIds } : {}), buyerId, vendorId: input.vendorId, productId: input.productId ?? null, orderId: input.orderId, rating: input.rating, comment: input.comment ?? null, status: "PENDING", ...share } });
+    if (photoIds.length > 0) await prisma.uploadAsset.updateMany({ where: { id: { in: photoIds } }, data: { entityType: "review", entityId: created.id } });
+    return created;
   },
 
   async listPublicReviews(query: ListReviewsQuery): Promise<PublicReviewsResponse> {
@@ -51,7 +59,8 @@ export const reviewsService = {
     const buyerIds = [...new Set(items.map(r => r.buyerId))];
     const buyers = buyerIds.length === 0 ? [] : await prisma.user.findMany({ where: { id: { in: buyerIds } }, select: { id: true, name: true } });
     const nameMap = new Map(buyers.map(b => [b.id, safeBuyerDisplayName(b.name)]));
-    return { items: items.map((r: any) => ({ id: r.id, vendorId: r.vendorId, productId: r.productId, rating: r.rating, comment: r.comment, buyerDisplayName: nameMap.get(r.buyerId) ?? "Anonymous", buyerName: nameMap.get(r.buyerId) ?? "Anonymous", createdAt: r.createdAt })), nextCursor, averageRating: agg._avg.rating, totalReviews };
+    const photos = await photosOf(items);
+    return { items: items.map((r: any) => ({ photos: photos.get(r.id) ?? [], id: r.id, vendorId: r.vendorId, productId: r.productId, rating: r.rating, comment: r.comment, buyerDisplayName: nameMap.get(r.buyerId) ?? "Anonymous", buyerName: nameMap.get(r.buyerId) ?? "Anonymous", createdAt: r.createdAt })), nextCursor, averageRating: agg._avg.rating, totalReviews };
   },
 
   async adminListReviews(query: AdminListReviewsQuery): Promise<{ items: any[]; nextCursor: string | null; counts: Record<string, number> }> {
@@ -88,11 +97,13 @@ export const reviewsService = {
     // string "Product" for every row (real Review rows never had a
     // .title field to fall back from). Join the real product title.
     const pm: Map<string, string> = new Map(); products.forEach((p: any) => pm.set(p.id, p.title));
+    const photos = await photosOf(items);
     const counts: Record<string, number> = {};
     for (const row of statusCounts) counts[row.status] = row._count.id;
     return {
       items: items.map(r => ({
         ...r,
+        photos: photos.get(r.id) ?? [],
         vendorName: vm.get(r.vendorId) ?? null,
         buyerName: bm.get(r.buyerId) ?? null,
         productTitle: r.productId ? (pm.get(r.productId) ?? null) : null,

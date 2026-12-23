@@ -151,7 +151,7 @@ async function ensureCustomers(ctx: EnvironmentContext): Promise<Map<string, { u
       userId = created.id;
       await remember(ctx.id, key, "User", userId);
     }
-    let address = await prisma.buyerAddress.findFirst({ where: { buyerId: userId }, select: { id: true } });
+    let address = await prisma.buyerAddress.findFirst({ where: { buyerId: userId, removedAt: null }, select: { id: true } });
     if (!address) {
       address = await prisma.buyerAddress.create({
         data: { buyerId: userId, recipientName: name, line1: `${random.int(2, 220)} ${random.pick(["High Street", "Church Road", "Park Avenue", "Station Road", "Victoria Road"])}`, city, postalCode: random.pick(["SE15 4QF", "M14 5RQ", "B11 1AA", "LS8 2BQ", "CR0 1NX"]), country, isDefault: true },

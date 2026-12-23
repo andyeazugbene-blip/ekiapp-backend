@@ -3,6 +3,7 @@ import type { PayoutMethod, Vendor } from "@prisma/client";
 
 import { env } from "../../config/env";
 import { prisma } from "../../lib/prisma";
+import { awayNotice } from "./store-break";
 import { AppError } from "../../shared/errors/app-error";
 import { resolveMarketCode } from "../../shared/currency";
 import { resolveUniqueSlug } from "../../shared/utils/slug";
@@ -17,11 +18,12 @@ import type {
   UpdateVendorInput,
 } from "./vendors.types";
 
-async function ensureWallet(vendorId: string, tx: Prisma.TransactionClient): Promise<void> {
+/** The wallet is in the store's own currency: withdrawals are sent in the currency the wallet names. */
+async function ensureWallet(vendorId: string, currency: string, tx: Prisma.TransactionClient): Promise<void> {
   await tx.wallet.upsert({
     where: { vendorId },
     update: {},
-    create: { vendorId, currency: env.defaultCurrency },
+    create: { vendorId, currency: currency.toLowerCase() },
   });
 }
 
@@ -101,12 +103,24 @@ export function discoveryScore(
   return base + (boosted ? NEW_VENDOR_BOOST_POINTS : 0);
 }
 
+/**
+ * What a stranger may know about a seller. A list of what goes out, so a new
+ * column stays private until someone adds it here. Contact details, payment
+ * account ids, check results and suspension notes never leave this way.
+ */
+function publicVendorFields<T extends Vendor>(vendor: T) {
+  const { id, userId, storeName, storeSlug, description, country, city, businessType, sellerRegion, currency, avatar, coverImage, isSuspended, isTest, verificationStatus, createdAt, updatedAt } = vendor;
+  const awayText = awayNotice(vendor);
+  return { id, userId, storeName, storeSlug, description, country, city, businessType, sellerRegion, currency, avatar, coverImage, isSuspended, isTest, verificationStatus, createdAt, updatedAt, awayText };
+}
+
 export const vendorsService = {
   async listPublicVendors(input?: { viewerIsTest?: boolean; search?: string; limit?: number; sort?: "newest" | "popular" }): Promise<any[]> {
     const search = input?.search?.trim();
     const limit = Math.min(Math.max(input?.limit ?? 20, 1), 100);
     const sort = input?.sort ?? "popular";
-    const unverifiedCanSell = await launchSettingsService.isOn("UNVERIFIED_VENDORS_CAN_SELL");
+    const [unverifiedCanSell, homeCookOn] = await Promise.all([launchSettingsService.isOn("UNVERIFIED_VENDORS_CAN_SELL"), launchSettingsService.isOn("HOME_COOK")]);
+    const sellsMeals = { meals: { some: { status: "LIVE" as const } }, sellingCategories: { some: { category: "HOME_COOK" as const, status: "APPROVED" as const } } };
 
     const vendors = await prisma.vendor.findMany({
       where: {
@@ -114,7 +128,7 @@ export const vendorsService = {
         isTest: input?.viewerIsTest ?? false,
         // Unverified vendors sell live and verify at withdrawal, so being listed
         // depends on having something to sell, not on verification.
-        AND: [{ OR: [{ verificationStatus: "VERIFIED" }, ...(unverifiedCanSell ? [{ products: { some: { isActive: true, status: "PUBLISHED" as const } } }] : [])] }],
+        AND: [{ OR: [{ verificationStatus: "VERIFIED" }, ...(unverifiedCanSell ? [{ products: { some: { isActive: true, status: "PUBLISHED" as const } } }] : []), ...(unverifiedCanSell && homeCookOn ? [sellsMeals] : [])] }],
         ...(search
           ? {
               OR: [
@@ -159,7 +173,9 @@ export const vendorsService = {
     const ratingMap = new Map(ratingAggs.map((r) => [r.vendorId, { avg: r._avg.rating ?? 0, count: r._count._all }]));
 
     const serialized = vendors.map((vendor) => ({
-      ...vendor,
+      ...publicVendorFields(vendor),
+      user: vendor.user,
+      _count: vendor._count,
       ownerName: vendor.user?.name ?? "",
       totalProducts: vendor._count.products,
       totalOrders: orderCountMap.get(vendor.id) ?? 0,
@@ -213,7 +229,9 @@ export const vendorsService = {
     });
 
     return {
-      ...vendor,
+      ...publicVendorFields(vendor),
+      user: vendor.user,
+      _count: vendor._count,
       ownerName: vendor.user?.name ?? "",
       totalProducts: vendor._count.products,
       totalOrders,
@@ -222,7 +240,12 @@ export const vendorsService = {
     };
   },
 
-  async createVendor(userId: string, input: CreateVendorInput): Promise<Vendor> {
+  /**
+   * A Home Cook store can open in countries that Foodstuffs and Community Buy
+   * don't serve yet. home-cook-setup.service checks that country itself.
+   */
+  async createVendor(userId: string, input: CreateVendorInput, options: { category?: "HOME_COOK" } = {}): Promise<Vendor> {
+    const homeCook = options.category === "HOME_COOK";
     // markets[] (multi-select onboarding) takes precedence when sent; every
     // entry must be an approved launch market — no partial grandfathering
     // for a brand-new vendor, unlike the single-country legacy path below,
@@ -230,7 +253,7 @@ export const vendorsService = {
     const markets = input.markets?.length ? input.markets : input.country ? [input.country] : [];
     if (input.markets?.length) {
       for (const market of input.markets) assertApprovedLaunchCountry(market);
-    } else {
+    } else if (!homeCook) {
       assertApprovedLaunchCountry(input.country);
     }
     const primaryCountry = markets[0] ?? input.country;
@@ -258,12 +281,15 @@ export const vendorsService = {
               contactPhone: input.contactPhone,
               country: primaryCountry,
               currency: primaryCurrency,
+              ...(homeCook ? { sellingCategories: { create: { category: "HOME_COOK" } } } : {}),
             },
           });
 
-          await ensureWallet(vendor.id, tx);
+          await ensureWallet(vendor.id, primaryCurrency, tx);
 
           for (const market of markets) {
+            // Assignments cover Foodstuffs shipping markets only.
+            if (homeCook && !resolveMarketCode(market)) continue;
             await vendorMarketsService.ensureInitialAssignment(vendor.id, market, tx);
           }
 
@@ -338,6 +364,10 @@ export const vendorsService = {
 
     if (input.country !== undefined) {
       assertApprovedLaunchCountry(input.country, vendor.country);
+      // The kitchen's country decides its food rules, so the two can't drift apart.
+      if (input.country !== vendor.country && (await prisma.homeCookProfile.count({ where: { vendorId: vendor.id } })) > 0) {
+        throw new AppError("Change your country in your kitchen setup", 409, undefined, "HOME_COOK_COUNTRY_IN_KITCHEN");
+      }
     }
 
     if (

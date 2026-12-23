@@ -6,11 +6,11 @@ import { recordAudit } from "../../shared/utils/audit";
 import { requireReason } from "./admin-suspension.service";
 
 /**
- * Internal staff notes + account timeline for a User or Vendor
+ * Internal staff notes for a User, Vendor or Order, and an account timeline
  * (handbook 4.2 L180). Notes are never exposed to the subject.
  */
 
-type NoteEntity = "User" | "Vendor";
+type NoteEntity = "User" | "Vendor" | "Order";
 
 async function resolveActors(ids: string[]): Promise<Map<string, string>> {
   const unique = [...new Set(ids.filter(Boolean))];
@@ -20,9 +20,10 @@ async function resolveActors(ids: string[]): Promise<Map<string, string>> {
 }
 
 async function assertEntityExists(entityType: NoteEntity, id: string): Promise<void> {
+  const query = { where: { id }, select: { id: true } };
   const found = entityType === "User"
-    ? await prisma.user.findUnique({ where: { id }, select: { id: true } })
-    : await prisma.vendor.findUnique({ where: { id }, select: { id: true } });
+    ? await prisma.user.findUnique(query)
+    : entityType === "Vendor" ? await prisma.vendor.findUnique(query) : await prisma.order.findUnique(query);
   if (!found) throw new AppError(`${entityType} not found`, 404);
 }
 

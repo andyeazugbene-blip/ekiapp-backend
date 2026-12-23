@@ -20,6 +20,7 @@ vi.mock("../lib/prisma", () => ({
     vendor: { findUnique: m.vendorFindUnique },
     referral: { findUnique: m.referralFindUnique, updateMany: m.referralUpdateMany },
     product: { count: m.productCount },
+    cookInviteReward: { count: async () => 0 },
     deliveryZone: { count: m.deliveryZoneCount },
     user: { findUnique: m.userFindUnique },
   },

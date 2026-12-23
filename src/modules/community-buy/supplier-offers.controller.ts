@@ -124,11 +124,14 @@ export async function confirmPhoneCode(request: Request, response: Response): Pr
   const userId = requireUserId(request);
   const code = typeof request.body?.code === "string" ? request.body.code.trim() : "";
   const pending = await prisma.phoneVerification.findUnique({ where: { userId } });
-  if (!pending || pending.expiresAt < new Date() || pending.attempts >= PHONE_CODE_MAX_ATTEMPTS) {
+  // Take one try before comparing, in one step, so many guesses sent at the same moment can't all be read as the first.
+  const tried = pending && pending.expiresAt >= new Date()
+    ? await prisma.phoneVerification.updateMany({ where: { userId, codeHash: pending.codeHash, attempts: { lt: PHONE_CODE_MAX_ATTEMPTS } }, data: { attempts: { increment: 1 } } })
+    : { count: 0 };
+  if (!pending || tried.count === 0) {
     throw new AppError("That code has expired. Please ask for a new one.", 400, undefined, "PHONE_CODE_EXPIRED");
   }
   if (pending.codeHash !== hashCode(userId, code)) {
-    await prisma.phoneVerification.update({ where: { userId }, data: { attempts: { increment: 1 } } });
     throw new AppError("That code isn't right. Please check it and try again.", 400, undefined, "PHONE_CODE_WRONG");
   }
   await prisma.$transaction([

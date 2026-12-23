@@ -9,6 +9,7 @@ import type {
 
 import { prisma } from "../../lib/prisma";
 import { launchSettingsService } from "../admin/launch-settings.service";
+import { LIVE_LISTING, runningTrial } from "./membership-rules";
 import { stripe } from "../../lib/stripe";
 import { AppError } from "../../shared/errors/app-error";
 import {
@@ -695,20 +696,29 @@ export const subscriptionsService = {
     };
   },
 
+  /** The plan whose limits apply to this vendor right now (Starter unless billing is live). */
+  async planForVendor(vendorId: string): Promise<SellerPlanWithTiers> {
+    const subscription = await prisma.vendorSubscription.findUnique({ where: { vendorId } });
+    return getPlanForSubscription(subscription);
+  },
+
   async enforceProductLimit(vendorId: string): Promise<void> {
+    // A running card-free trial has no listing limit.
+    if (await runningTrial(vendorId)) return;
     const subscription = await prisma.vendorSubscription.findUnique({ where: { vendorId } });
     const limits = await getPlanForSubscription(subscription);
 
     if (limits.maxProducts === -1) return;
 
-    const currentCount = await prisma.product.count({
-      where: { vendorId, isActive: true },
-    });
+    // Foodstuffs, meals, chef packages and event templates each count once.
+    const currentCount = await prisma.product.count({ where: { vendorId, ...LIVE_LISTING } });
 
     if (currentCount >= limits.maxProducts) {
       throw new AppError(
         `Your ${limits.name} vendor services allow a maximum of ${limits.maxProducts} active products.`,
         403,
+        { limit: limits.maxProducts, used: currentCount },
+        "FREE_ALLOWANCE_USED",
       );
     }
   },
@@ -792,7 +802,7 @@ export const subscriptionsService = {
       },
     });
 
-    if (!user || user.role !== "VENDOR" || !user.vendor) {
+    if (!user?.vendor) {
       throw new AppError("No vendor account exists for this email", 404);
     }
 
@@ -881,7 +891,9 @@ export const subscriptionsService = {
     // plan takes over. Vendors who have already had a Stripe subscription
     // (i.e. are re-subscribing after a cancellation) don't get a second one.
     // Free trial for the Growth plan, the only paid vendor service on offer. Length is an admin setting.
-    const trialDays = planConfig.slug === "growth" && !subscription?.stripeSubscriptionId ? await launchSettingsService.get("VENDOR_TRIAL_DAYS") : 0;
+    // One trial per business: a seller who had the card-free trial gets none here.
+    const hadCardFreeTrial = prisma.membershipTrial ? (await prisma.membershipTrial.count({ where: { vendorId: input.vendorId } })) > 0 : false;
+    const trialDays = planConfig.slug === "growth" && !subscription?.stripeSubscriptionId && !hadCardFreeTrial ? await launchSettingsService.get("VENDOR_TRIAL_DAYS") : 0;
 
     const session = await stripe.checkout.sessions.create({
       customer: customerId,
@@ -957,22 +969,9 @@ export const subscriptionsService = {
     return formatSubscriptionResponse(updated);
   },
 
-  async createBillingPortalSession(email: string): Promise<{ portalUrl: string }> {
-    const normalizedEmail = email.trim().toLowerCase();
-    if (!normalizedEmail) {
-      throw new AppError("Email is required", 400);
-    }
-
-    const user = await prisma.user.findFirst({
-      where: { email: { equals: normalizedEmail, mode: "insensitive" } },
-      select: { id: true },
-    });
-    if (!user) {
-      throw new AppError("No account found with this email", 404);
-    }
-
+  async createBillingPortalSession(userId: string): Promise<{ portalUrl: string }> {
     const vendor = await prisma.vendor.findUnique({
-      where: { userId: user.id },
+      where: { userId },
       select: { id: true },
     });
     if (!vendor) {

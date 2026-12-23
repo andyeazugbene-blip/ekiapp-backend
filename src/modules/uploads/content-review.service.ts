@@ -30,6 +30,7 @@ const CATEGORY_MAX_BYTES: Record<string, number> = {
   avatar: 2 * 1024 * 1024,
   cover: 5 * 1024 * 1024,
   message: 5 * 1024 * 1024,
+  review: 5 * 1024 * 1024,
 };
 
 const TRANSITIONS: Record<UploadModerationStatus, ModerationAction[]> = {

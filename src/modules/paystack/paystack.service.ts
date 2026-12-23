@@ -1,8 +1,10 @@
+import { retryLostRace } from "../../lib/lost-race";
 import crypto from "crypto";
 
 import { Prisma } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
+import { assertNoBreak } from "../vendors/store-break";
 import { paystack } from "../../lib/paystack";
 import { logger } from "../../lib/logger";
 import { AppError } from "../../shared/errors/app-error";
@@ -11,8 +13,9 @@ import { calculatePlatformFee } from "../../shared/pricing";
 import { resolveVendorCommission } from "../subscriptions/subscription-plan-utils";
 import { ledgerService } from "../ledger/ledger.service";
 import { LedgerAccountType, LedgerDirection, LedgerOwnerType } from "@prisma/client";
-import { enqueueProductStockDepleted } from "../products/product-stock-events";
+import { takeStock, type KitPartSnapshot } from "../products/kit-stock";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
+import { businessBuyer, linkShoppingLists, priceBasket } from "../supply/trade-prices";
 import { assertSameAccountWorld, viewerIsTest } from "../../shared/test-accounts";
 
 export interface InitializeEscrowInput {
@@ -91,19 +94,25 @@ export const paystackService = {
     // Calculate totals (single vendor group for domestic)
     const vendorId = cart.items[0].product.vendorId;
     let subtotal = 0;
+    const prices = await priceBasket(buyerId, cart.items);
+    const business = await businessBuyer(buyerId, [vendorId]);
     const pricedItems = cart.items.map(item => {
-      const total = item.product.priceInCents * item.quantity;
+      const { unitMinor, atTrade } = prices.get(item.productId)!;
+      const total = unitMinor * item.quantity;
       subtotal += total;
       return {
         productId: item.productId,
         vendorId: item.product.vendorId,
         quantity: item.quantity,
-        unitAmount: item.product.priceInCents,
+        unitAmount: unitMinor,
+        atTradePrice: atTrade,
         totalAmount: total,
         costAmount: item.product.costAmount,
         costCurrency: item.product.costCurrency ?? item.product.currency,
         currency,
         productTitle: item.product.title,
+        isKit: item.product.isKit,
+        kitParts: undefined as KitPartSnapshot[] | undefined,
       };
     });
 
@@ -125,23 +134,20 @@ export const paystackService = {
 
     // Get buyer email
     await assertSameAccountWorld(buyerId, [vendorId]);
+    await assertNoBreak([vendorId]);
     const accountIsTest = await viewerIsTest(buyerId);
     const buyer = await prisma.user.findUnique({ where: { id: buyerId }, select: { email: true } });
     if (!buyer) throw new AppError("Buyer not found", 404);
 
     // Create order + paystack transaction in a single DB transaction
-    const { orderId } = await prisma.$transaction(async (tx) => {
+    const { orderId } = await retryLostRace(() => prisma.$transaction(async (tx) => {
       // Reserve stock
       for (const item of pricedItems) {
-        const result = await tx.product.updateMany({
-          where: { id: item.productId, isActive: true, stock: { gte: item.quantity } },
-          data: { stock: { decrement: item.quantity }, stockVersion: { increment: 1 } },
-        });
-        if (result.count !== 1) {
+        const taken = await takeStock(tx, item, { id: buyerId, type: "user" });
+        if (!taken.ok) {
           throw new AppError(`Insufficient stock for "${item.productTitle}"`, 409);
         }
-        const stock = await tx.product.findUnique({ where: { id: item.productId }, select: { id: true, stock: true, stockVersion: true, status: true, isActive: true } });
-        if (stock) await enqueueProductStockDepleted(tx, { product: stock, stockDecrementedBy: item.quantity, actorId: buyerId, actorType: "user" });
+        item.kitParts = taken.kitParts;
       }
 
       const orderNumber = `Eki-${crypto.randomBytes(3).toString("hex").slice(0, 5).toUpperCase()}`;
@@ -167,8 +173,10 @@ export const paystackService = {
           currency,
           deliveryAddress: input.deliveryAddress,
           deliveryZoneId: zone?.id,
+          ...(business ? { businessBuyerId: business.id, businessBuyerName: business.name } : {}),
         },
       });
+      if (business) await linkShoppingLists(tx, business.id, order.id, cart.items.map((item) => item.shoppingListId));
 
       // Create order items
       await tx.orderItem.createMany({
@@ -183,6 +191,8 @@ export const paystackService = {
           costCurrency: item.costCurrency,
           currency: item.currency,
           productTitle: item.productTitle,
+          atTradePrice: item.atTradePrice,
+          kitParts: item.kitParts as Prisma.InputJsonValue | undefined,
         })),
       });
 
@@ -198,7 +208,7 @@ export const paystackService = {
       });
 
       return { orderId: order.id };
-    });
+    }));
 
     void dispatchNotificationsAfterCommit();
 
@@ -250,10 +260,15 @@ export const paystackService = {
     } catch (error: unknown) {
       // Unique constraint violation = duplicate webhook
       if ((error as any)?.code === "P2002") {
-        logger.info("Paystack webhook: duplicate (unique constraint)", { reference });
-        return;
+        // Written down but never finished means the save after it failed. Carry on, or the paid order stays unpaid for good.
+        const before = await prisma.webhookEvent.findUnique({ where: { stripeEventId: `paystack:${reference}` }, select: { status: true } });
+        if (before?.status !== "PROCESSING") {
+          logger.info("Paystack webhook: duplicate (unique constraint)", { reference });
+          return;
+        }
+      } else {
+        throw error;
       }
-      throw error;
     }
 
     // Amount-tampering guard — mirrors the equivalent check on the Stripe
@@ -274,7 +289,7 @@ export const paystackService = {
       return;
     }
 
-    await prisma.$transaction(async (db) => {
+    const firstTime = await retryLostRace(() => prisma.$transaction(async (db) => {
       // Mark transaction SUCCESS (conditional — mirrors the Stripe webhook's
       // updateMany guard so a replayed/out-of-order event can't reprocess).
       const txUpdate = await db.paystackTransaction.updateMany({
@@ -324,7 +339,9 @@ export const paystackService = {
         where: { stripeEventId: `paystack:${reference}` },
         data: { status: "PROCESSED", processedAt: new Date() },
       });
-    });
+      return txUpdate.count > 0;
+    }));
+    if (!firstTime) return;
 
     // Notify vendor
     const order = await prisma.order.findUnique({

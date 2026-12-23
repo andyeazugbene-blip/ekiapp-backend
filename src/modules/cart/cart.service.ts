@@ -12,7 +12,8 @@ type CartWithItems = Cart & { items: (CartItem & { product: Product })[] };
 function includeItems() {
   return {
     items: {
-      include: { product: true },
+      // The shop's name, so a basket with several sellers says whose items are whose.
+      include: { product: { include: { vendor: { select: { storeName: true } } } } },
       orderBy: { createdAt: "asc" as const },
     },
   };

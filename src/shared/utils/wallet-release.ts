@@ -1,3 +1,4 @@
+import { retryLostRace } from "../../lib/lost-race";
 import { PaymentStatus, WalletTransactionType } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../errors/app-error";
@@ -15,7 +16,7 @@ import { AppError } from "../errors/app-error";
  * The order status is NOT changed here — callers update status separately.
  */
 export async function releaseVendorEarnings(orderId: string): Promise<{ released: boolean; amount: number }> {
-  return prisma.$transaction(async (tx) => {
+  return retryLostRace(() => prisma.$transaction(async (tx) => {
     const order = await tx.order.findUnique({
       where: { id: orderId },
       include: {
@@ -73,5 +74,5 @@ export async function releaseVendorEarnings(orderId: string): Promise<{ released
     });
 
     return { released: true, amount: releaseAmount };
-  }, { isolationLevel: "Serializable" });
+  }, { isolationLevel: "Serializable" }));
 }

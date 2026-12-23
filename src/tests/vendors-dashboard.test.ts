@@ -346,6 +346,7 @@ describe("vendorDashboardService.getEarnings — self-heals a dispatch-release t
         status: { in: ["DISPATCHED", "IN_TRANSIT", "DELIVERED", "COMPLETED", "AUTO_RELEASED"] },
         payment: { status: "SUCCEEDED" },
         walletTransactions: { none: { type: "PENDING_TO_AVAILABLE" } },
+        OR: [{ fulfilment: null }, { earningsDueAt: { lte: expect.any(Date) } }],
       },
       select: { id: true },
     });

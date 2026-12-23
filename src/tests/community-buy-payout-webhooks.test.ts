@@ -10,6 +10,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("../lib/prisma", () => ({
   prisma: {
+    purchasedGiftCard: { findFirst: async () => null },
     webhookEvent: { create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
     checkout: { findUnique: vi.fn() },
     payment: { findFirst: vi.fn() },
@@ -214,6 +215,7 @@ describe("charge.dispute.created — Community Buy Direct Charge resolution", ()
     } as never);
     $transaction.mockImplementationOnce(async (cb: (tx: unknown) => unknown) => {
       const tx = {
+        purchasedGiftCard: { findFirst: async () => null },
         webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
         checkout: { findUnique: vi.fn().mockResolvedValue(null) },
         communityBuyPaymentAuthorisation: { findUnique: vi.fn().mockResolvedValue({ campaignId: "camp-1", contributionId: "con-1" }) },
@@ -239,6 +241,7 @@ describe("charge.dispute.created — Community Buy Direct Charge resolution", ()
     const createCase = vi.fn().mockResolvedValue({});
     $transaction.mockImplementationOnce(async (cb: (tx: unknown) => unknown) => {
       const tx = {
+        purchasedGiftCard: { findFirst: async () => null },
         webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
         checkout: { findUnique: vi.fn().mockResolvedValue(null) },
         communityBuyPaymentAuthorisation: { findUnique: vi.fn().mockResolvedValue(null) },
@@ -265,6 +268,7 @@ describe("charge.dispute.created — Community Buy Direct Charge resolution", ()
     } as never);
     $transaction.mockImplementationOnce(async (cb: (tx: unknown) => unknown) => {
       const tx = {
+        purchasedGiftCard: { findFirst: async () => null },
         webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
         checkout: { findUnique: vi.fn().mockResolvedValue(null) },
         communityBuyPaymentAuthorisation: { findUnique: vi.fn().mockResolvedValue({ campaignId: "camp-2", contributionId: "con-1" }) },
@@ -286,6 +290,7 @@ describe("charge.dispute.created — Community Buy Direct Charge resolution", ()
     } as never);
     $transaction.mockImplementationOnce(async (cb: (tx: unknown) => unknown) => {
       const tx = {
+        purchasedGiftCard: { findFirst: async () => null },
         webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
         checkout: { findUnique: vi.fn().mockResolvedValue({ id: "co_1", buyerId: "buyer-1" }) },
         stripeDispute: { upsert: vi.fn().mockResolvedValue({}) },
@@ -307,6 +312,7 @@ describe("charge.refunded — Community Buy Direct Charge resolution", () => {
     } as never);
     $transaction.mockImplementationOnce(async (cb: (tx: unknown) => unknown) => {
       const tx = {
+        purchasedGiftCard: { findFirst: async () => null },
         webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
         checkout: { findUnique: vi.fn().mockResolvedValue(null) },
         payment: { findFirst: vi.fn().mockResolvedValue(null) },
@@ -329,6 +335,7 @@ describe("charge.refunded — Community Buy Direct Charge resolution", () => {
     } as never);
     $transaction.mockImplementationOnce(async (cb: (tx: unknown) => unknown) => {
       const tx = {
+        purchasedGiftCard: { findFirst: async () => null },
         webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
         checkout: { findUnique: vi.fn().mockResolvedValue(null) },
         payment: { findFirst: vi.fn().mockResolvedValue(null) },

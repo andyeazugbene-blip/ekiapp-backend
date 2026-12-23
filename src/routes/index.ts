@@ -22,7 +22,7 @@ import { paymentsRouter } from "../modules/payments/payments.routes";
 import { payoutRequestsRouter } from "../modules/payouts/payouts.routes";
 import { productsRouter } from "../modules/products/products.routes";
 import { promosRouter, bundlesRouter, flashSalesRouter } from "../modules/promos/promos.routes";
-import { publicStoresRouter } from "../modules/public-stores/public-stores.routes";
+import { privateLinksRouter, publicStoresRouter } from "../modules/public-stores/public-stores.routes";
 import {
   adminRenewalsRouter,
   adminSubscriptionsRouter,
@@ -33,6 +33,11 @@ import {
   subscriptionOffersRouter,
 } from "../modules/regular-deliveries/regular-deliveries.routes";
 import { growthRouter } from "../modules/growth/growth.routes";
+import { appWelcomeSellerRouter, earlyAccessSellerRouter, loyaltyRouter, loyaltySellerRouter, newBuyerOfferSellerRouter, webOrdersRouter } from "../modules/growth/app-welcome.routes";
+import { followsRouter } from "../modules/follows/follows.routes";
+import { campaignsSellerRouter, reviewCardsSellerRouter, seasonsSellerRouter, storeMessagesRouter } from "../modules/growth/campaigns.routes";
+import { supplyRouter } from "../modules/supply/supply.routes";
+import { homeCookRouter } from "../modules/home-cook/home-cook.routes";
 import { communityBuyRouter, organiserRouter, supplierRouter } from "../modules/community-buy/community-buy.routes";
 import { paystackRouter } from "../modules/paystack/paystack.routes";
 import { pushTokensRouter } from "../modules/push-tokens/push-tokens.routes";
@@ -48,11 +53,15 @@ import { vendorAccountRouter } from "../modules/subscriptions/subscriptions.rout
 import { uploadsRouter } from "../modules/uploads/uploads.routes";
 import { vendorsRouter } from "../modules/vendors/vendors.routes";
 
+/** The full list of endpoints helps an attacker more than a visitor, so the live site keeps it closed. */
+export const docsOpen = (settings: NodeJS.ProcessEnv): boolean =>
+  settings.DISABLE_DOCS !== "true" && (settings.NODE_ENV !== "production" || settings.ENABLE_DOCS === "true");
+
 export const apiRouter = Router();
 
-// Swagger UI — enabled unless DISABLE_DOCS=true
+// Swagger UI: for developers. Closed on the live site unless ENABLE_DOCS=true, and anywhere with DISABLE_DOCS=true.
 // Serves a custom HTML page that loads Swagger UI from CDN (serverless-compatible)
-const enableDocs = process.env.DISABLE_DOCS !== "true";
+const enableDocs = docsOpen(process.env);
 if (enableDocs) {
   const serveSpec = (_req: import("express").Request, res: import("express").Response) => {
     res.json(swaggerSpec);
@@ -98,6 +107,7 @@ apiRouter.use("/auth", authRouter);
 apiRouter.use("/me", gdprRouter);
 apiRouter.use("/admin", adminRouter);
 apiRouter.use("/public/stores", publicStoresRouter);
+apiRouter.use("/public", privateLinksRouter);
 apiRouter.use("/vendors", vendorsRouter);
 apiRouter.use("/products", productsRouter);
 apiRouter.use("/cart", cartRouter);
@@ -121,7 +131,20 @@ apiRouter.use("/subscriptions", subscriptionsRouter);
 apiRouter.use("/vendor", vendorAccountRouter);
 apiRouter.use("/vendor", automationVendorRouter);
 apiRouter.use("/vendor", regularDeliveriesVendorRouter);
+apiRouter.use("/growth/app-welcome", appWelcomeSellerRouter);
+apiRouter.use("/growth/loyalty", loyaltySellerRouter);
+apiRouter.use("/growth/early-access", earlyAccessSellerRouter);
+apiRouter.use("/growth/new-buyer-offer", newBuyerOfferSellerRouter);
+apiRouter.use("/loyalty", loyaltyRouter);
+apiRouter.use("/growth/campaigns", campaignsSellerRouter);
+apiRouter.use("/growth/seasons", seasonsSellerRouter);
+apiRouter.use("/growth/review-cards", reviewCardsSellerRouter);
+apiRouter.use("/store-messages", storeMessagesRouter);
 apiRouter.use("/growth", growthRouter);
+apiRouter.use("/web-orders", webOrdersRouter);
+apiRouter.use("/follows", followsRouter);
+apiRouter.use("/home-cook", homeCookRouter);
+apiRouter.use("/supply", supplyRouter);
 apiRouter.use("/subscription-offers", subscriptionOffersRouter);
 apiRouter.use("/renewals", renewalsRouter);
 apiRouter.use("/buyer/payment-methods", buyerPaymentMethodsRouter);

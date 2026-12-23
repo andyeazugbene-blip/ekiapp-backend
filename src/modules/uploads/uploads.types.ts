@@ -1,4 +1,4 @@
-export type UploadCategory = "product" | "avatar" | "cover" | "verification" | "message" | "dispute_evidence" | "delivery_proof";
+export type UploadCategory = "product" | "avatar" | "cover" | "verification" | "message" | "dispute_evidence" | "delivery_proof" | "review";
 
 export interface RequestUploadInput {
   filename: string;

@@ -1,5 +1,19 @@
+import { prisma } from "./lib/prisma";
+import { getOrderAgainPage } from "./modules/public-stores/order-again";
+import { getQuestionPage } from "./modules/public-stores/ask-seller";
+import { getPublicPollPage } from "./modules/public-stores/poll-page";
+import { getReviewCardPage } from "./modules/growth/review-cards.service";
+import { getSupplierInvitePage } from "./modules/public-stores/supplier-page";
+import { getSeasonCardPage, getSeasonPage } from "./modules/public-stores/season-page";
+import { getCookingDayCardPage } from "./modules/public-stores/share-cards";
+import { getWrappedCardPage } from "./modules/home-cook/kitchen-wrapped";
+import { getProfitCalculatorPage, getSellStart } from "./modules/public-site/profit-calculator.page";
 import cors from "cors";
 import express from "express";
+import { trafficClock } from "./modules/internal/home-cook-tick";
+import { followCampaignLink } from "./modules/growth/campaigns.routes";
+import { getAppRedirect } from "./modules/public-stores/app-links";
+import { getRobotsTxt, getSitemap } from "./modules/public-stores/public-seo";
 import helmet from "helmet";
 import path from "path";
 import { bootstrapAdmin } from "./modules/admin/admin-bootstrap";
@@ -42,10 +56,24 @@ import {
   getPublicStoreCartPage,
   getPublicStoreConfirmedPage,
   getPublicStoreDirectoryPage,
+  getPublicStoreMealPage,
   getPublicStorePage,
   getPublicStoreProductPage,
-  getPublicStoreTrackedOrderPage,
+  getPrivateTrackPage,
+  redirectToFindOrder,
 } from "./modules/public-stores/public-stores.page";
+import { getEarningsStatement } from "./modules/vendors/earnings-statement.page";
+import { getKitchenSheets } from "./modules/home-cook/kitchen-sheets.page";
+import { getQrCardPage } from "./modules/public-stores/qr-card";
+import { rememberShare } from "./modules/public-stores/share-results";
+import { getPayPage } from "./modules/public-stores/pay-page";
+import { getGiftCardShop } from "./modules/public-stores/gift-card-shop";
+import { getGiftPage } from "./modules/public-stores/gift-page";
+import { getStallPage } from "./modules/public-stores/stall-page";
+import { getTogetherPage } from "./modules/public-stores/together-page";
+import { getMealBoxPage, getMealPlanPage } from "./modules/public-stores/meal-box-pages";
+import { getJoinGroupPage, getOrganiserPage, getPointPage, getStartGroupPage } from "./modules/public-stores/group-pages";
+import { getBookingPage, getExperiencePage, getInvitePage } from "./modules/public-stores/booking-pages";
 import { apiRouter } from "./routes";
 import { getReceiptPage } from "./modules/public-site/receipts-page";
 
@@ -55,24 +83,56 @@ export const app = express();
 app.set("trust proxy", 1);
 
 // Hide the default `X-Powered-By: Express` header on every response.
-// Helmet does this for routes it runs on, but the bypass below for
-// /api/docs and public HTML pages skips the default CSP path, so we set it
-// at the app level to cover both paths in one place.
+// Set once here, so it doesn't depend on which security header rules a page gets below.
 app.disable("x-powered-by");
 
-// Security headers. CSP must be relaxed on /api/docs and server-rendered
-// public HTML pages that use inline scripts.
-const publicHtmlPaths = new Set(["/", "/sell", "/find-order", "/help", "/support", "/privacy", "/terms", "/account-deletion", "/refund-policy", "/cookie-policy", "/subscription-policy", "/acceptable-use", "/vendor-agreement", "/vendor/subscription", "/vendor", "/cart", "/checkout", "/business-portal"]);
-const swaggerAndPublicPagePaths = (req: { path: string }) =>
-  req.path === "/api/docs" || req.path.startsWith("/store") || req.path.startsWith("/invite/") || req.path.startsWith("/community-buy/") || req.path.startsWith("/receipt/") || publicHtmlPaths.has(req.path);
+// Security headers. The API's own pages (/api/docs) bring their own scripts, and
+// server-rendered public pages use inline scripts, so each has its own rules.
+const publicHtmlPaths = new Set(["/", "/sell", "/sell/profit-calculator", "/find-order", "/help", "/support", "/privacy", "/terms", "/account-deletion", "/refund-policy", "/cookie-policy", "/subscription-policy", "/acceptable-use", "/vendor-agreement", "/vendor/subscription", "/vendor", "/cart", "/checkout", "/business-portal"]);
+const isPublicPage = (req: { path: string }) =>
+  req.path.startsWith("/store") || req.path.startsWith("/invite/") || req.path.startsWith("/community-buy/") || req.path.startsWith("/receipt/") || publicHtmlPaths.has(req.path);
+
+// Stores and site pages show text that sellers wrote. If a mistake ever let some
+// of it run as code, it still couldn't load an outside script, call another site,
+// or put the page inside someone else's.
+const publicPageHelmet = helmet({
+  contentSecurityPolicy: {
+    directives: {
+      "script-src": ["'self'", "'unsafe-inline'"],
+      "script-src-attr": ["'unsafe-inline'"],
+      "style-src": ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+      "font-src": ["'self'", "data:", "https://fonts.gstatic.com"],
+      "img-src": ["'self'", "data:", "blob:", "https:"],
+      "connect-src": ["'self'"],
+    },
+  },
+  crossOriginEmbedderPolicy: false,
+  crossOriginResourcePolicy: false,
+});
+
+// Private pages opened from a signed link run their own inline scripts and show
+// uploaded photos. They hold order details, so everything else stays closed:
+// no outside scripts, and nothing on the page can send data to another site.
+const PRIVATE_LINK_PAGES = ["/track/", "/gift/", "/gift-cards", "/group/", "/group-organiser/", "/meal-box/", "/stall/", "/together/", "/pay/", "/booking/", "/kitchen-sheets/", "/statement/", "/question/", "/order-again/"];
+const privateLinkHelmet = helmet({
+  contentSecurityPolicy: { directives: { "script-src": ["'self'", "'unsafe-inline'"], "script-src-attr": ["'unsafe-inline'"], "img-src": ["'self'", "data:", "https:"], "connect-src": ["'self'"] } },
+});
 
 app.use((req, res, next) => {
-  if (swaggerAndPublicPagePaths(req)) {
+  if (isPublicPage(req)) {
+    publicPageHelmet(req, res, next);
+    return;
+  }
+  if (req.path === "/api/docs") {
     helmet({
       contentSecurityPolicy: false,
       crossOriginEmbedderPolicy: false,
       crossOriginResourcePolicy: false,
     })(req, res, next);
+    return;
+  }
+  if (PRIVATE_LINK_PAGES.some((start) => req.path.startsWith(start))) {
+    privateLinkHelmet(req, res, next);
     return;
   }
   helmet()(req, res, next);
@@ -114,6 +174,8 @@ app.use(
 
 // Request logging
 app.use(requestLogger);
+// Ordinary visits keep timed jobs on time between the scheduled runs.
+app.use(trafficClock);
 
 // Body parsing (Stripe webhook needs raw body BEFORE json parser)
 app.use("/api/stripe/webhook", express.raw({ type: "application/json" }));
@@ -222,8 +284,65 @@ app.get("/cart", (req, res, next) => {
 app.get("/store", (req, res, next) => {
   Promise.resolve(getPublicStoreDirectoryPage(req, res)).catch(next);
 });
+app.use((req, res, next) => { void rememberShare(req, res, next); });
 app.get("/store/:slug/product/:productId", (req, res, next) => {
   Promise.resolve(getPublicStoreProductPage(req, res)).catch(next);
+});
+app.get("/store/:slug/meal/:mealId", (req, res, next) => {
+  Promise.resolve(getPublicStoreMealPage(req, res)).catch(next);
+});
+app.get("/sell/profit-calculator", (req, res, next) => {
+  Promise.resolve(getProfitCalculatorPage(req, res)).catch(next);
+});
+app.get("/sell/start", (req, res, next) => {
+  Promise.resolve(getSellStart(req, res)).catch(next);
+});
+// GL05: "Sell your own cooking" from a seller's page opens the invite with their own referral code.
+app.get("/sell/from/:slug", (req, res, next) => {
+  Promise.resolve((async () => {
+    const vendor = await prisma.vendor.findUnique({ where: { storeSlug: String(req.params.slug).slice(0, 120) }, select: { storeSlug: true, isSuspended: true, isTest: true, user: { select: { referralCode: true } } } });
+    const code = vendor && !vendor.isSuspended && !vendor.isTest ? vendor.user.referralCode : null;
+    res.redirect(302, code ? `/invite/${encodeURIComponent(code)}?intent=sell&ref=1&from=${encodeURIComponent(vendor!.storeSlug)}` : "/sell");
+  })()).catch(next);
+});
+app.get("/store/:slug/card/qr", (req, res, next) => {
+  Promise.resolve(getQrCardPage(req, res)).catch(next);
+});
+app.get("/store/:slug/card/wrapped", (req, res, next) => {
+  Promise.resolve(getWrappedCardPage(req, res)).catch(next);
+});
+app.get("/store/:slug/card/day/:dayId", (req, res, next) => {
+  Promise.resolve(getCookingDayCardPage(req, res)).catch(next);
+});
+app.get("/store/:slug/card/review/:reviewId", (req, res, next) => {
+  Promise.resolve(getReviewCardPage(req, res)).catch(next);
+});
+app.get("/store/:slug/card/season/:id", (req, res, next) => {
+  Promise.resolve(getSeasonCardPage(req, res)).catch(next);
+});
+app.get("/store/:slug/season/:id", (req, res, next) => {
+  Promise.resolve(getSeasonPage(req, res)).catch(next);
+});
+app.get("/store/:slug/group", (req, res, next) => {
+  Promise.resolve(getStartGroupPage(req, res)).catch(next);
+});
+app.get("/store/:slug/box/:boxId", (req, res, next) => {
+  Promise.resolve(getMealBoxPage(req, res)).catch(next);
+});
+app.get("/stall/:id", (req, res, next) => {
+  Promise.resolve(getStallPage(req, res)).catch(next);
+});
+app.get("/together/:id", (req, res, next) => {
+  Promise.resolve(getTogetherPage(req, res)).catch(next);
+});
+app.get("/meal-box/:token", (req, res, next) => {
+  Promise.resolve(getMealPlanPage(req, res)).catch(next);
+});
+app.get("/store/:slug/collect/:pointId", (req, res, next) => {
+  Promise.resolve(getPointPage(req, res)).catch(next);
+});
+app.get("/store/:slug/poll/:pollId", (req, res, next) => {
+  Promise.resolve(getPublicPollPage(req, res)).catch(next);
 });
 app.get("/store/:slug/checkout", (req, res, next) => {
   Promise.resolve(getPublicStoreCheckoutPage(req, res)).catch(next);
@@ -234,11 +353,61 @@ app.get("/store/:slug/cart", (req, res, next) => {
 app.get("/store/:slug/confirmed", (req, res, next) => {
   Promise.resolve(getPublicStoreConfirmedPage(req, res)).catch(next);
 });
-app.get("/store/:slug/order/:orderNumber", (req, res, next) => {
-  Promise.resolve(getPublicStoreTrackedOrderPage(req, res)).catch(next);
+app.get("/store/:slug/order/:orderNumber", (req, res) => {
+  redirectToFindOrder(req, res);
 });
-app.get("/store/:slug/track/:orderNumber", (req, res, next) => {
-  Promise.resolve(getPublicStoreTrackedOrderPage(req, res)).catch(next);
+app.get("/store/:slug/track/:orderNumber", (req, res) => {
+  redirectToFindOrder(req, res);
+});
+app.get("/track/:token", (req, res, next) => {
+  Promise.resolve(getPrivateTrackPage(req, res)).catch(next);
+});
+app.get("/order-again/:token", (req, res, next) => {
+  Promise.resolve(getOrderAgainPage(req, res)).catch(next);
+});
+app.get("/question/:token", (req, res, next) => {
+  Promise.resolve(getQuestionPage(req, res)).catch(next);
+});
+app.get("/gift/:token", (req, res, next) => {
+  Promise.resolve(getGiftPage(req, res)).catch(next);
+});
+app.get("/gift-cards", (req, res, next) => {
+  Promise.resolve(getGiftCardShop(req, res)).catch(next);
+});
+app.get("/group/:token", (req, res, next) => {
+  Promise.resolve(getJoinGroupPage(req, res)).catch(next);
+});
+app.get("/group-organiser/:token", (req, res, next) => {
+  Promise.resolve(getOrganiserPage(req, res)).catch(next);
+});
+app.get("/pay/:token", (req, res, next) => {
+  Promise.resolve(getPayPage(req, res)).catch(next);
+});
+app.get("/booking/:token", (req, res, next) => {
+  Promise.resolve(getBookingPage(req, res)).catch(next);
+});
+app.get("/supplier/:code", (req, res, next) => {
+  Promise.resolve(getSupplierInvitePage(req, res)).catch(next);
+});
+app.get("/invite/:token", (req, res, next) => {
+  Promise.resolve(getInvitePage(req, res)).catch(next);
+});
+app.get("/store/:slug/experience/:id", (req, res, next) => {
+  Promise.resolve(getExperiencePage(req, res)).catch(next);
+});
+app.get("/statement/:token", (req, res, next) => {
+  Promise.resolve(getEarningsStatement(req, res)).catch(next);
+});
+app.get("/kitchen-sheets/:token", (req, res, next) => {
+  Promise.resolve(getKitchenSheets(req, res)).catch(next);
+});
+app.get("/get-app", getAppRedirect);
+app.get("/c/:token", (req, res, next) => {
+  Promise.resolve(followCampaignLink(req, res)).catch(next);
+});
+app.get("/robots.txt", getRobotsTxt);
+app.get("/sitemap.xml", (req, res, next) => {
+  Promise.resolve(getSitemap(req, res)).catch(next);
 });
 app.get("/store/:slug", (req, res, next) => {
   Promise.resolve(getPublicStorePage(req, res)).catch(next);

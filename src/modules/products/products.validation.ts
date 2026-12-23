@@ -107,6 +107,7 @@ export function validateCreateProductInput(input: unknown): CreateProductInput {
     weightGrams:
       raw.weightGrams === undefined ? undefined : nonNegativeInt(raw.weightGrams, "weightGrams"),
     weightUnit: optionalWeightUnit(raw.weightUnit),
+    ...(raw.asDraft === true ? { asDraft: true } : {}),
   };
 }
 
@@ -144,6 +145,7 @@ export function validateUpdateProductInput(input: unknown): UpdateProductInput {
     const unit = optionalWeightUnit(raw.weightUnit);
     if (unit !== undefined) update.weightUnit = unit;
   }
+  if (raw.asDraft === true) update.asDraft = true;
   // `currency` is intentionally NOT vendor-editable, same as `isActive` below —
   // product currency always inherits from the vendor (see products.service.ts
   // createProduct) and must never drift from it post-creation.

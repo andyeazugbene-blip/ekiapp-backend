@@ -4,9 +4,11 @@ import crypto from "crypto";
 import type { Prisma } from "@prisma/client";
 
 import { logger } from "../../lib/logger";
+import { lostRace, retryLostRace } from "../../lib/lost-race";
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
 import { AppError } from "../../shared/errors/app-error";
+import { CARD_DECLINED_MESSAGE } from "../../shared/errors/messages";
 import { calculatePlatformFee as calcPlatformFee } from "../../shared/pricing";
 import { referralsService } from "../referrals/referrals.service";
 import { rewardsService } from "../rewards/rewards.service";
@@ -24,10 +26,36 @@ import { enqueueEmail } from "../../lib/email-queue";
 import { emailTemplates } from "../../lib/email-templates";
 import { notificationsService } from "../notifications/notifications.service";
 import { communicationService } from "../communications/communication.service";
+import { assertGiftsOn, saveGift } from "../public-stores/gifts";
 import { assertVendorsPurchasable } from "../products/seller-readiness";
-import { enqueueProductStockDepleted } from "../products/product-stock-events";
+import { takeStock, returnStock } from "../products/kit-stock";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
+import { assertShownTradePrices, businessBuyer, linkShoppingLists, priceBasket } from "../supply/trade-prices";
 import { assertCardAllowedForAccount, assertSameAccountWorld, viewerIsTest } from "../../shared/test-accounts";
+import { appWelcomeService } from "../growth/app-welcome.service";
+import { coveredBase, newBuyerOfferService } from "../growth/new-buyer-offer.service";
+import { discountOn, holdSellerDiscount, markSellerDiscountsUsed, type SellerDiscountPick } from "../growth/seller-discounts";
+
+/**
+ * Takes a seller-paid discount off one store's part of the cart: fees and
+ * earnings are worked out again on the lower subtotal, and the checkout
+ * currency amount reuses the rate already taken for this group.
+ */
+async function takeOffVendorGroup(group: VendorGroup, off: number, checkoutCurrency: string): Promise<void> {
+  group.discountAmount = off;
+  group.subtotalAmount = Math.max(0, group.subtotalAmount - off);
+  const commission = await resolveVendorCommission(group.vendorId, group.subtotalAmount);
+  group.platformFeeAmount = calcPlatformFee(group.subtotalAmount, commission.platformFeeBps);
+  group.totalAmount = group.subtotalAmount + group.deliveryFeeAmount;
+  group.vendorEarningsAmount = group.totalAmount - group.platformFeeAmount;
+  group.normalizedTotalAmount = group.exchangeRate
+    ? normalizeMoneyMinor(group.totalAmount, group.currency, checkoutCurrency, {
+        rate: group.exchangeRate,
+        timestamp: group.exchangeRateTimestamp ?? new Date(),
+        source: group.exchangeRateSource ?? "eki_static_reference_v1",
+      })
+    : group.totalAmount;
+}
 
 interface VendorGroup {
   vendorId: string;
@@ -50,6 +78,9 @@ interface VendorGroup {
   withdrawalFeeBps: number;
   deliveryZoneId: string;
   discountAmount: number;
+  /** The part of discountAmount an app welcome offer or loyalty reward gave. The seller pays it. */
+  welcomeDiscountAmount?: number;
+  welcomeDiscountLabel?: string;
   /** This order's totalAmount converted into the checkout currency — the
    * amount that actually contributes to the single Stripe charge. Equal to
    * totalAmount when currency === checkoutCurrency. */
@@ -106,17 +137,22 @@ class PaymentsService {
 
     // ─── Step 2: Group by vendor ───────────────────────────────────────────
 
+    const prices = await priceBasket(authenticatedBuyerId, cart.items);
+    assertShownTradePrices(payload.shownTradePrices, prices);
     const pricedItems: PricedOrderItem[] = cart.items.map((item) => ({
       productId: item.productId,
       vendorId: item.product.vendorId,
       quantity: item.quantity,
-      unitAmount: item.product.priceInCents,
-      totalAmount: item.product.priceInCents * item.quantity,
+      unitAmount: prices.get(item.productId)!.unitMinor,
+      totalAmount: prices.get(item.productId)!.unitMinor * item.quantity,
+      atTradePrice: prices.get(item.productId)!.atTrade,
+      shoppingListId: item.shoppingListId,
       costAmount: item.product.costAmount,
       costCurrency: item.product.costCurrency ?? item.product.currency,
       currency: item.product.currency,
       productTitle: item.product.title,
       weightGrams: (item.product.weightGrams ?? 0) * item.quantity,
+      isKit: item.product.isKit,
     }));
 
     // A cart may hold products in different native currencies. The
@@ -301,6 +337,7 @@ class PaymentsService {
       if (!targetGroup) {
         throw new AppError("Promo code vendor is not in this cart", 400);
       }
+      if (targetGroup.items.some((item) => item.atTradePrice)) throw new AppError("Codes don't work with trade prices. Remove the code to pay.", 400, undefined, "CODE_WITH_TRADE_PRICES");
       const orderAmountCents = targetGroup.subtotalAmount;
       const validation = await promosService.validatePromo(buyerId, {
         code: promoCodeInput,
@@ -315,33 +352,42 @@ class PaymentsService {
       promoCodeApplied = promoCodeInput;
 
       // Apply discount to the target vendor group (native currency, unchanged)
-      targetGroup.discountAmount = promoDiscount;
-      targetGroup.subtotalAmount = Math.max(0, targetGroup.subtotalAmount - promoDiscount);
-      // Recalculate platform fee and earnings on discounted subtotal
-      const commission = await resolveVendorCommission(targetGroup.vendorId, targetGroup.subtotalAmount);
-      targetGroup.platformFeeAmount = calcPlatformFee(targetGroup.subtotalAmount, commission.platformFeeBps);
-      targetGroup.totalAmount = targetGroup.subtotalAmount + targetGroup.deliveryFeeAmount;
-      targetGroup.vendorEarningsAmount = targetGroup.totalAmount - targetGroup.platformFeeAmount;
-      // Re-derive the checkout-currency contribution from the discounted
-      // native total using the SAME rate snapshot already taken for this
-      // group — never re-fetch a fresh rate mid-calculation.
-      targetGroup.normalizedTotalAmount = targetGroup.exchangeRate
-        ? normalizeMoneyMinor(targetGroup.totalAmount, targetGroup.currency, checkoutCurrency, {
-            rate: targetGroup.exchangeRate,
-            timestamp: targetGroup.exchangeRateTimestamp ?? new Date(),
-            source: targetGroup.exchangeRateSource ?? "eki_static_reference_v1",
-          })
-        : targetGroup.totalAmount;
+      await takeOffVendorGroup(targetGroup, promoDiscount, checkoutCurrency);
       grandTotal = vendorGroups.reduce((sum, group) => sum + group.normalizedTotalAmount, 0);
     }
 
+    // ─── App welcome offer (Home Cook handbook AD07) ──
+    // The seller pays it, like a promo code, and the two don't stack.
+    const welcomeHolds = new Map<string, SellerDiscountPick>();
+    if (!promoCodeApplied) {
+      for (const group of vendorGroups) {
+        // Trade prices are already the seller's lower price, so nothing else comes off.
+        if (group.items.some((item) => item.atTradePrice)) continue;
+        const earned = await appWelcomeService.pick(buyerId, group.vendorId, group.currency);
+        const newBuyer = earned ? null : await newBuyerOfferService.pickForAccount(buyerId, group.vendorId, group.currency);
+        const grant: SellerDiscountPick | null = earned ?? newBuyer;
+        const base = newBuyer ? coveredBase(newBuyer, { cookingDayId: null, lines: group.items.map((item) => ({ productId: item.productId, totalMinor: item.totalAmount })) }) : group.subtotalAmount;
+        const off = grant ? discountOn(grant.terms, base) : 0;
+        if (!grant || off <= 0) continue;
+        await takeOffVendorGroup(group, off, checkoutCurrency);
+        group.welcomeDiscountAmount = off;
+        group.welcomeDiscountLabel = grant.label;
+        welcomeHolds.set(group.vendorId, grant);
+      }
+      if (payload.sellerDiscountStores?.some((vendorId) => vendorGroups.some((group) => group.vendorId === vendorId) && !welcomeHolds.has(vendorId))) {
+        throw new AppError("A discount in your total has ended. Check the new total, then pay.", 409, undefined, "SELLER_DISCOUNT_GONE");
+      }
+      grandTotal = vendorGroups.reduce((sum, group) => sum + group.normalizedTotalAmount, 0);
+    }
+    const welcomeTotal = vendorGroups.reduce((sum, group) => sum + (group.welcomeDiscountAmount ?? 0), 0);
+
     // ─── Step 2e2: Hot Deal campaign auto-apply (platform-funded, vendor payout unaffected) ──
-    // Skips if a promo code was already applied — campaign and promo discounts do not stack.
+    // Skips if a promo code or an app welcome offer was already applied — they do not stack.
 
     let campaignDiscountAmount = 0;
     let appliedCampaignId: string | undefined;
     let appliedCampaignTitle: string | undefined;
-    if (!promoCodeApplied) {
+    if (!promoCodeApplied && welcomeTotal === 0) {
       const eligibleCampaigns = await campaignsService.listEligibleForUser(buyerId);
       const best = eligibleCampaigns.find(
         (c) => c.type === "HOT_DEAL" && c.discountType && c.discountValue != null && c.discountValue > 0,
@@ -405,20 +451,19 @@ class PaymentsService {
       );
     }
 
+    await assertGiftsOn(payload.gift);
+    const business = await businessBuyer(buyerId, vendorGroups.map((group) => group.vendorId));
+
     // ─── Step 3: Atomic DB transaction (stock + checkout + orders) ─────────
 
-    const { checkoutId, orderIds } = await prisma.$transaction(async (tx) => {
+    const { checkoutId, orderIds } = await retryLostRace(() => prisma.$transaction(async (tx) => {
       // Atomic guarded stock decrement for ALL items
       for (const item of pricedItems) {
-        const result = await tx.product.updateMany({
-          where: { id: item.productId, isActive: true, stock: { gte: item.quantity } },
-          data: { stock: { decrement: item.quantity }, stockVersion: { increment: 1 } },
-        });
-        if (result.count !== 1) {
+        const taken = await takeStock(tx, item, { id: buyerId, type: "user" });
+        if (!taken.ok) {
           throw new AppError(`Insufficient stock for "${item.productTitle}"`, 409);
         }
-        const stock = await tx.product.findUnique({ where: { id: item.productId }, select: { id: true, stock: true, stockVersion: true, status: true, isActive: true } });
-        if (stock) await enqueueProductStockDepleted(tx, { product: stock, stockDecrementedBy: item.quantity, actorId: buyerId, actorType: "user" });
+        item.kitParts = taken.kitParts;
       }
 
       // Debit buyer wallet if applicable
@@ -486,6 +531,7 @@ class PaymentsService {
         },
         select: { id: true },
       });
+      await saveGift(tx, checkout.id, payload.gift);
 
       // Create one Order per vendor
       const orderIds: string[] = [];
@@ -510,6 +556,8 @@ class PaymentsService {
             commissionBps: group.commissionBps,
             withdrawalFeeBps: group.withdrawalFeeBps,
             totalAmount: group.totalAmount,
+            sellerDiscountAmount: group.welcomeDiscountAmount ?? 0,
+            sellerDiscountLabel: group.welcomeDiscountAmount ? group.welcomeDiscountLabel ?? null : null,
             currency: group.currency,
             checkoutCurrency: group.currency !== checkoutCurrency ? checkoutCurrency : null,
             normalizedTotalAmount: group.currency !== checkoutCurrency ? group.normalizedTotalAmount : null,
@@ -518,9 +566,11 @@ class PaymentsService {
             exchangeRateSource: group.exchangeRateSource,
             deliveryZoneId: group.deliveryZoneId,
             deliveryAddress: payload.deliveryAddress ?? null,
+            ...(business?.suppliers.has(group.vendorId) ? { businessBuyerId: business.id, businessBuyerName: business.name } : {}),
           },
           select: { id: true },
         });
+        if (business) await linkShoppingLists(tx, business.id, order.id, group.items.map((item) => item.shoppingListId));
 
         await tx.orderItem.createMany({
           data: group.items.map((item) => ({
@@ -534,6 +584,8 @@ class PaymentsService {
             costCurrency: item.costCurrency,
             currency: item.currency,
             productTitle: item.productTitle,
+            atTradePrice: item.atTradePrice,
+            kitParts: item.kitParts as Prisma.InputJsonValue | undefined,
           })),
         });
 
@@ -588,6 +640,12 @@ class PaymentsService {
           });
         }
 
+        const welcomeGrant = welcomeHolds.get(group.vendorId);
+        if (welcomeGrant && group.welcomeDiscountAmount) {
+          await holdSellerDiscount(tx, welcomeGrant, order.id, group.welcomeDiscountAmount, false);
+          if (stripeAmount === 0) await markSellerDiscountsUsed(tx, order.id);
+        }
+
         // Redeem promo code if applicable for this vendor
         if (promoCodeApplied && group.discountAmount > 0 && group.vendorId === promoVendorId) {
           const promo = await tx.promoCode.findFirst({
@@ -632,7 +690,10 @@ class PaymentsService {
       }
 
       return { checkoutId: checkout.id, orderIds };
-    }, { isolationLevel: "Serializable" });
+    }, { isolationLevel: "Serializable" })).catch((error: unknown) => {
+      if (lostRace(error)) throw new AppError("Lots of people are ordering right now. Please try again.", 409, undefined, "TRY_AGAIN");
+      throw error;
+    });
 
     // Canonical events - emitted only after the checkout transaction committed.
     eventsService.emit({
@@ -689,11 +750,12 @@ class PaymentsService {
         orderIds,
         amount: grandTotal,
         currency: checkoutCurrency,
-        discountAmount: promoDiscount + campaignDiscountAmount,
+        discountAmount: promoDiscount + campaignDiscountAmount + welcomeTotal,
         promoCode: promoCodeApplied,
         campaignId: appliedCampaignId,
         campaignTitle: appliedCampaignTitle,
         campaignDiscount: campaignDiscountAmount || undefined,
+        welcomeDiscount: welcomeTotal || undefined,
         conversionApplied: vendorGroups.some((g) => g.currency !== checkoutCurrency),
       };
     }
@@ -743,7 +805,7 @@ class PaymentsService {
 
       // Card-declined or invalid request → client error
       if (stripeErr.type === "StripeCardError") {
-        throw new AppError(stripeErr.message ?? "Card declined", 400, undefined, "CARD_DECLINED");
+        throw new AppError(CARD_DECLINED_MESSAGE, 400, undefined, "CARD_DECLINED");
       }
       if (stripeErr.type === "StripeInvalidRequestError") {
         throw new AppError("Payment request invalid", 400, undefined, "STRIPE_INVALID_REQUEST");
@@ -771,11 +833,12 @@ class PaymentsService {
       orderIds,
       amount: grandTotal,
       currency: checkoutCurrency,
-      discountAmount: promoDiscount + campaignDiscountAmount,
+      discountAmount: promoDiscount + campaignDiscountAmount + welcomeTotal,
       promoCode: promoCodeApplied,
       campaignId: appliedCampaignId,
       campaignTitle: appliedCampaignTitle,
       campaignDiscount: campaignDiscountAmount || undefined,
+      welcomeDiscount: welcomeTotal || undefined,
       conversionApplied: vendorGroups.some((g) => g.currency !== checkoutCurrency),
     };
   }
@@ -799,10 +862,7 @@ class PaymentsService {
     try {
       await prisma.$transaction(async (tx) => {
         for (const item of pricedItems) {
-          await tx.product.update({
-            where: { id: item.productId },
-            data: { stock: { increment: item.quantity }, stockVersion: { increment: 1 } },
-          });
+          await returnStock(tx, { ...item, kitParts: item.kitParts });
         }
 
         if (walletDeduction > 0) {

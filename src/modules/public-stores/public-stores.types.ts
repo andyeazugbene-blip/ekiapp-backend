@@ -1,3 +1,4 @@
+import type { KitContents } from "../products/kit-contents";
 /**
  * Shape of a publicly-exposed vendor storefront. Strictly excludes any
  * private/PII data: no email, phone, wallet, payouts, KYC documents, Stripe
@@ -14,10 +15,18 @@ export interface PublicStore {
   city: string | null;
   country: string | null;
   verificationStatus: "PENDING" | "VERIFIED" | "REJECTED";
+  /** Average of approved reviews, or null while there are none. */
   rating: number | null;
+  reviewCount: number;
   totalProducts: number;
   deliveryCountries: string[];
   createdAt: Date;
+  /** Said to buyers while the seller is on a break; null when the store is open. */
+  awayText?: string | null;
+  /** The section the seller wants a shared link to open on: meals or foodstuffs. */
+  firstSection?: string | null;
+  /** Set only for demo stores, which stay out of search engines. */
+  isTest?: true;
 }
 
 /**
@@ -36,6 +45,8 @@ export interface PublicProduct {
   stock: number;
   weightGrams: number | null;
   createdAt: Date;
+  /** Set when the listing is an ingredient kit. */
+  kit?: KitContents | null;
 }
 
 export interface PublicStorePromo {
@@ -159,6 +170,8 @@ export interface PublicStoreTrackedOrderContact {
 }
 
 export interface PublicStoreTrackedOrder {
+  /** Home Cook: when and where the food changes hands. Null for foodstuffs. */
+  handover: import("../home-cook/meal-handover").BuyerHandover | null;
   id: string;
   orderNumber: string;
   vendorId: string;
@@ -170,12 +183,16 @@ export interface PublicStoreTrackedOrder {
   delivery: number;
   platformFee: number;
   total: number;
+  /** The part of the total a gift card paid. */
+  giftCardPaid?: number;
   createdAt: string;
   estimatedDeliveryLabel: string;
   items: PublicStoreEventItemInput[];
   contact: PublicStoreTrackedOrderContact;
   status: PublicStoreTrackedOrderStatus;
   source: "backend";
+  /** Private tracking page. Only given to someone who has proved the order is theirs. */
+  trackUrl?: string;
   backendOrderId: string;
   backendOrderIds: string[];
 }

@@ -34,7 +34,7 @@ async function gatherStripeLocalRecords(periodStart: Date, periodEnd: Date): Pro
   const [checkouts, contributions, giftCards, renewalAttempts, walletTopUps] = await Promise.all([
     prisma.checkout.findMany({
       where: { stripePaymentIntentId: { not: null }, status: "SUCCEEDED", createdAt: { gte: periodStart, lte: periodEnd } },
-      select: { id: true, stripePaymentIntentId: true, totalAmount: true, metadata: true },
+      select: { id: true, stripePaymentIntentId: true, totalAmount: true, metadata: true, giftCardPayments: { select: { amountMinor: true } } },
     }),
     prisma.campaignContribution.findMany({
       where: { stripePaymentIntentId: { not: null }, status: "PAID", createdAt: { gte: periodStart, lte: periodEnd } },
@@ -58,7 +58,8 @@ async function gatherStripeLocalRecords(periodStart: Date, periodEnd: Date): Pro
   for (const c of checkouts) {
     const meta = c.metadata as { walletDeduction?: unknown } | null;
     const walletDeduction = Number(meta?.walletDeduction ?? 0);
-    const expected = c.totalAmount - (Number.isFinite(walletDeduction) ? walletDeduction : 0);
+    const giftCard = (c.giftCardPayments ?? []).reduce((sum, row) => sum + row.amountMinor, 0);
+    const expected = c.totalAmount - giftCard - (Number.isFinite(walletDeduction) ? walletDeduction : 0);
     records.push({ ref: c.stripePaymentIntentId!, amount: expected, businessRefType: "Checkout", businessRefId: c.id });
   }
   for (const contribution of contributions) {

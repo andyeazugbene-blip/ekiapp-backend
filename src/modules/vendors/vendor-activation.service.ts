@@ -43,7 +43,7 @@ export const vendorActivationService = {
       }
 
       const eligible = await prisma.product.findMany({
-        where: { vendorId, status: "PENDING_ACTIVATION" },
+        where: { vendorId, status: "PENDING_ACTIVATION", offerType: "FOODSTUFF" },
         select: { id: true, title: true, images: true, priceInCents: true },
       });
       if (eligible.length === 0) {

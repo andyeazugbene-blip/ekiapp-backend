@@ -33,6 +33,8 @@ export function validateCreateReviewInput(input: unknown): CreateReviewInput {
     productId: typeof raw.productId === "string" && raw.productId.trim() ? raw.productId.trim() : undefined,
     rating,
     comment: typeof raw.comment === "string" && raw.comment.trim() ? raw.comment.trim() : undefined,
+    shareOk: raw.shareOk === true,
+    photoIds: Array.isArray(raw.photoIds) ? raw.photoIds.filter((id): id is string => typeof id === "string" && id.length < 64).slice(0, 20) : [],
   };
 }
 

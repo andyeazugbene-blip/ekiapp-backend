@@ -11,6 +11,7 @@ import { OrderStatus, Prisma } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
 import { logger } from "../../lib/logger";
 import { notTest, notTestOf, runWithTestScope } from "../../shared/utils/test-records";
+import { homeCookQueues } from "../home-cook/admin-numbers.service";
 import { adminRolesService, permissionMatches } from "./admin-roles.service";
 
 /** Follows the same test-record setting as the rest of the Overview. */
@@ -101,6 +102,9 @@ export const SECTION_PERMISSIONS: Record<string, string[]> = {
   communications: ["communications.read", "communications.send"],
   conversations: ["support.read"],
   systemHealth: ["settings.read"],
+  kitchens: ["verification.read"],
+  foodReports: ["verification.read"],
+  expiringPapers: ["verification.read"],
 };
 
 function can(perms: string[], anyOf: string[]): boolean {
@@ -121,10 +125,12 @@ export function mergeMoney(...lists: MoneyByCurrency[][]): MoneyByCurrency[] {
   const map = new Map<string, MoneyByCurrency>();
   for (const list of lists) {
     for (const row of list) {
-      const cur = map.get(row.currency) ?? { currency: row.currency, amountMinor: 0, count: 0 };
+      // Older rows hold "gbp" and newer ones "GBP". They are the same money.
+      const currency = row.currency.toUpperCase();
+      const cur = map.get(currency) ?? { currency, amountMinor: 0, count: 0 };
       cur.amountMinor += row.amountMinor;
       cur.count += row.count;
-      map.set(row.currency, cur);
+      map.set(currency, cur);
     }
   }
   return [...map.values()].sort((a, b) => b.amountMinor - a.amountMinor);
@@ -157,7 +163,7 @@ async function paymentFailures(): Promise<ActionSection> {
     }),
   ]);
   const s = base("paymentFailures", "Payment failures", "Payments that FAILED in the last 7 days.", "/payments?status=FAILED");
-  s.values = groups.map((g) => ({ currency: g.currency, amountMinor: g._sum.amount ?? 0, count: g._count._all }));
+  s.values = mergeMoney(groups.map((g) => ({ currency: g.currency, amountMinor: g._sum.amount ?? 0, count: g._count._all })));
   s.count = groups.reduce((n, g) => n + g._count._all, 0);
   s.oldestAt = iso(minDate(...groups.map((g) => g._min.createdAt)));
   s.severity = sev(s.count, s.count >= 10 ? "critical" : "high");
@@ -262,7 +268,7 @@ async function disputes(): Promise<ActionSection> {
   ]);
   const s = base("disputes", "Disputes needing action", "Open buyer/vendor disputes awaiting a decision.", "/disputes?status=OPEN");
   s.count = count;
-  s.values = orders.map((g) => ({ currency: g.currency, amountMinor: g._sum.totalAmount ?? 0, count: g._count._all }));
+  s.values = mergeMoney(orders.map((g) => ({ currency: g.currency, amountMinor: g._sum.totalAmount ?? 0, count: g._count._all })));
   s.oldestAt = iso(oldest._min.createdAt);
   s.severity = sev(count, "high");
   s.items = recent.map((d) => ({
@@ -357,7 +363,7 @@ async function communityBuy(): Promise<ActionSection> {
   const refundCount = refunds.reduce((n, g) => n + g._count._all, 0);
   const s = base("communityBuy", "Community Buy risk", "Campaigns closing soon, below target, late fulfilment and pending refunds.", "/community-campaigns");
   s.count = closingSoon + belowTarget + fulfilmentLate + refundCount;
-  s.values = refunds.map((g) => ({ currency: g.currency, amountMinor: g._sum.amount ?? 0, count: g._count._all }));
+  s.values = mergeMoney(refunds.map((g) => ({ currency: g.currency, amountMinor: g._sum.amount ?? 0, count: g._count._all })));
   s.oldestAt = iso(minDate(...refunds.map((g) => g._min.createdAt)));
   s.breakdown = [
     { label: `Closing within ${ACTION_CENTRE_THRESHOLDS.campaignClosingSoonHours}h`, count: closingSoon, href: "/community-campaigns" },
@@ -459,6 +465,45 @@ async function conversations(): Promise<ActionSection> {
   return s;
 }
 
+async function kitchensToReview(): Promise<ActionSection> {
+  const q = await homeCookQueues();
+  const s = base("kitchens", "Kitchens to review", "Home Cook sellers, renewed documents and event venues waiting for a decision.", "/kitchens");
+  s.count = q.kitchens + q.renewals + q.venues;
+  s.oldestAt = iso(q.oldestKitchen);
+  s.breakdown = [
+    { label: "New kitchens", count: q.kitchens, href: "/kitchens" },
+    { label: "New documents from approved kitchens", count: q.renewals, href: "/kitchens" },
+    { label: "Event venues", count: q.venues, href: "/home-cook-bookings?tab=venues" },
+  ];
+  s.severity = sev(s.count, "medium");
+  return s;
+}
+
+async function foodReports(): Promise<ActionSection> {
+  const q = await homeCookQueues();
+  const s = base("foodReports", "Food safety reports", "Open reports from buyers and cooks. Illness and allergens come first.", "/food-safety");
+  s.count = q.reports;
+  s.oldestAt = iso(q.oldestReport);
+  s.breakdown = [
+    { label: "Illness or allergen", count: q.urgent, href: "/food-safety" },
+    { label: "Other", count: q.reports - q.urgent, href: "/food-safety" },
+  ];
+  s.severity = sev(s.count, q.urgent > 0 ? "critical" : "high");
+  return s;
+}
+
+async function expiringPapers(): Promise<ActionSection> {
+  const q = await homeCookQueues();
+  const s = base("expiringPapers", "Documents running out", "Approved kitchen and venue documents that end in the next 30 days or already ended. Sellers are reminded 30 and 7 days before.", "/kitchens");
+  s.count = q.papers + q.places;
+  s.breakdown = [
+    { label: "Kitchen documents", count: q.papers, href: "/kitchens" },
+    { label: "Event venues", count: q.places, href: "/home-cook-bookings?tab=venues" },
+  ];
+  s.severity = sev(s.count, "low");
+  return s;
+}
+
 async function systemHealth(): Promise<ActionSection> {
   const since = new Date(Date.now() - DAY);
   const stuckBefore = new Date(Date.now() - ACTION_CENTRE_THRESHOLDS.webhookStuckMinutes * 60 * 1000);
@@ -493,7 +538,7 @@ async function computeKpis(): Promise<ActionCentreKpis> {
     prisma.user.count({ where: { role: "BUYER", ...notTest() } }),
   ]);
   return {
-    gmv: gmv.map((g) => ({ currency: g.currency, amountMinor: g._sum.totalAmount ?? 0, count: g._count._all })),
+    gmv: mergeMoney(gmv.map((g) => ({ currency: g.currency, amountMinor: g._sum.totalAmount ?? 0, count: g._count._all }))),
     paidOrders: gmv.reduce((n, g) => n + g._count._all, 0),
     totalOrders,
     activeVendors30d: active.length,
@@ -515,6 +560,9 @@ const BUILDERS: Record<string, { title: string; run: () => Promise<ActionSection
   communications: { title: "Communications", run: communicationsHealth },
   conversations: { title: "Conversations", run: conversations },
   systemHealth: { title: "System health", run: systemHealth },
+  kitchens: { title: "Kitchens to review", run: kitchensToReview },
+  foodReports: { title: "Food safety reports", run: foodReports },
+  expiringPapers: { title: "Documents running out", run: expiringPapers },
 };
 
 export async function getActionCentre(

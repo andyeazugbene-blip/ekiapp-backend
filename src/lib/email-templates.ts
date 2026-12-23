@@ -69,6 +69,113 @@ export const emailTemplates = {
     };
   },
 
+  /** Something changed on a buyer's order. Everything here can hold a seller's own words, so all of it is escaped. */
+  /** A plain note to a seller about their own store, with no link to follow. */
+  sellerNotice(params: { title: string; body: string; storeName: string }): { subject: string; html: string } {
+    return {
+      subject: params.title.replace(/[\r\n]+/g, " "),
+      html: baseLayout(`
+        <h2 style="color: #111827; margin: 0 0 16px;">${escapeHtml(params.title)}</h2>
+        <p style="color: #374151; white-space: pre-wrap;">${escapeHtml(params.body)}</p>
+        <p style="color: #374151;">Open the Eki app and go to Membership to see the details.</p>
+        <p style="font-size: 12px; color: #6b7280;">About your store ${escapeHtml(params.storeName)} on Eki.</p>
+      `),
+    };
+  },
+
+  /** A message the buyer asked for once. It says so, and offers no further marketing. */
+  oneTimeAlert(params: { title: string; body: string; storeName: string; url: string; button: string; withdrawUrl: string }): { subject: string; html: string } {
+    return {
+      subject: `${params.storeName}: ${params.title}`.replace(/[\r\n]+/g, " "),
+      html: baseLayout(`
+        <h2 style="color: #111827; margin: 0 0 16px;">${escapeHtml(params.title)}</h2>
+        <p style="color: #374151; white-space: pre-wrap;">${escapeHtml(params.body)}</p>
+        <a href="${escapeHtml(params.url)}" style="display: inline-block; background: #2D6654; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; margin: 16px 0;">${escapeHtml(params.button)}</a>
+        <p style="font-size: 12px; color: #6b7280;">Sent by Eki on behalf of ${escapeHtml(params.storeName)}, because you asked for this one email. We won't send more unless you choose to follow the store. <a href="${escapeHtml(params.withdrawUrl)}" style="color: #6b7280;">Didn't ask for this?</a></p>
+      `),
+    };
+  },
+
+  orderUpdate(params: { title: string; body: string; orderNumber: string; storeName: string; url: string; button: string; what?: "Order" | "Booking" }): { subject: string; html: string } {
+    return {
+      subject: `${params.title} (${params.orderNumber})`.replace(/[\r\n]+/g, " "),
+      html: baseLayout(`
+        <h2 style="color: #111827; margin: 0 0 16px;">${escapeHtml(params.title)}</h2>
+        <p style="color: #374151; white-space: pre-wrap;">${escapeHtml(params.body)}</p>
+        <a href="${escapeHtml(params.url)}" style="display: inline-block; background: #2D6654; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; margin: 16px 0;">${escapeHtml(params.button)}</a>
+        <p style="font-size: 12px; color: #6b7280;">${params.what ?? "Order"} ${escapeHtml(params.orderNumber)} with ${escapeHtml(params.storeName)}. This link is private. Anyone who has it can see this ${(params.what ?? "Order").toLowerCase()}.</p>
+      `),
+    };
+  },
+
+  storeAnswer(params: { storeName: string; text: string; url: string }): { subject: string; html: string } {
+    return {
+      subject: `${params.storeName} answered you`.replace(/[\r\n]+/g, " "),
+      html: baseLayout(`
+        <h2 style="color: #111827; margin: 0 0 16px;">${escapeHtml(params.storeName)} answered you</h2>
+        <p style="color: #374151; white-space: pre-wrap;">${escapeHtml(params.text)}</p>
+        <a href="${escapeHtml(params.url)}" style="display: inline-block; background: #2D6654; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; margin: 16px 0;">Write back</a>
+        <p style="font-size: 12px; color: #6b7280;">You asked ${escapeHtml(params.storeName)} a question on Eki. This link is private. Anyone who has it can read these messages.</p>
+      `),
+    };
+  },
+
+  mealBox(params: { title: string; body: string; boxName: string; storeName: string; url: string; button: string }): { subject: string; html: string } {
+    return {
+      subject: params.title.replace(/[\r\n]+/g, " "),
+      html: baseLayout(`
+        <h2 style="color: #111827; margin: 0 0 16px;">${escapeHtml(params.title)}</h2>
+        <p style="color: #374151; white-space: pre-wrap;">${escapeHtml(params.body)}</p>
+        <a href="${escapeHtml(params.url)}" style="display: inline-block; background: #2D6654; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; margin: 16px 0;">${escapeHtml(params.button)}</a>
+        <p style="font-size: 12px; color: #6b7280;">${escapeHtml(params.boxName)} from ${escapeHtml(params.storeName)}. Skip, pause or cancel with this link. It is private: anyone who has it can change this meal box.</p>
+      `),
+    };
+  },
+
+  sellerOffer(params: { storeName: string; storeUrl: string; message: string; unsubscribeUrl: string }): { subject: string; html: string } {
+    return {
+      subject: `An offer from ${params.storeName.replace(/[\r\n]+/g, " ")}`,
+      html: baseLayout(`
+        <h2 style="color: #111827; margin: 0 0 16px;">An offer from ${escapeHtml(params.storeName)}</h2>
+        <p style="color: #374151; white-space: pre-wrap;">${escapeHtml(params.message)}</p>
+        <a href="${escapeHtml(params.storeUrl)}" style="display: inline-block; background: #2D6654; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; margin: 16px 0;">Visit the store</a>
+        <p style="font-size: 12px; color: #6b7280;">You ticked a box at checkout to get emails from ${escapeHtml(params.storeName)}. <a href="${escapeHtml(params.unsubscribeUrl)}" style="color: #6b7280;">Unsubscribe from this store</a></p>
+      `),
+    };
+  },
+
+  /** A seller's campaign, with live facts added by Eki. */
+  sellerCampaign(params: { storeName: string; title: string; message: string; fact: string | null; codeLine: string | null; button: string; url: string; unsubscribeUrl: string }): { subject: string; html: string } {
+    const store = params.storeName.replace(/[\r\n]+/g, " ");
+    return {
+      subject: `${store}: ${params.title.replace(/[\r\n]+/g, " ")}`,
+      html: baseLayout(`
+        <p style="color: #6b7280; margin: 0 0 4px;">From ${escapeHtml(params.storeName)}</p>
+        <h2 style="color: #111827; margin: 0 0 16px;">${escapeHtml(params.title)}</h2>
+        <p style="color: #374151; white-space: pre-wrap;">${escapeHtml(params.message)}</p>
+        ${params.fact ? `<p style="color: #111827; font-weight: 600;">${escapeHtml(params.fact)}</p>` : ""}
+        ${params.codeLine ? `<p style="color: #111827; font-weight: 600;">${escapeHtml(params.codeLine)}</p>` : ""}
+        <a href="${escapeHtml(params.url)}" style="display: inline-block; background: #2D6654; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; margin: 16px 0;">${escapeHtml(params.button)}</a>
+        <p style="font-size: 12px; color: #6b7280;">You ticked a box at checkout to get emails from ${escapeHtml(params.storeName)}. <a href="${escapeHtml(params.unsubscribeUrl)}" style="color: #6b7280;">Unsubscribe from this store</a></p>
+      `),
+    };
+  },
+
+  /** Handbook: the one reminder, day 7 after a web order, only to buyers who ticked that store's email box. */
+  appWelcomeReminder(params: { storeName: string; offer: string | null; until: string; getAppUrl: string; unsubscribeUrl: string }): { subject: string; html: string } {
+    const store = params.storeName.replace(/[\r\n]+/g, " ");
+    return {
+      subject: params.offer ? `${params.offer} your next order from ${store}` : `Follow ${store} in the Eki app`,
+      html: baseLayout(`
+        <h2 style="color: #111827; margin: 0 0 16px;">Get more from ${escapeHtml(params.storeName)}</h2>
+        ${params.offer ? `<p style="color: #374151;">${escapeHtml(params.storeName)} is giving you <strong>${escapeHtml(params.offer)}</strong> your next order in the Eki app, until ${escapeHtml(params.until)}.</p>` : ""}
+        <p style="color: #374151;">In the app you get live updates at every step, hear first about new cooking days and can reorder in one tap. Choose "Ordered on the web?" and use this email address to bring your order in.</p>
+        <a href="${escapeHtml(params.getAppUrl)}" style="display: inline-block; background: #2D6654; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; margin: 16px 0;">Get the Eki app</a>
+        <p style="font-size: 12px; color: #6b7280;">You ticked a box at checkout to get emails from ${escapeHtml(params.storeName)}. This is the only reminder. <a href="${escapeHtml(params.unsubscribeUrl)}" style="color: #6b7280;">Unsubscribe from this store</a></p>
+      `),
+    };
+  },
+
   passwordReset(params: { name: string; resetUrl: string }): { subject: string; html: string } {
     return {
       subject: "Reset your password",
@@ -113,7 +220,16 @@ export const emailTemplates = {
     itemCount: number;
     storeName: string;
     storeSupportEmail?: string;
+    /** Private tracking page, for orders placed on the website. */
+    trackUrl?: string;
+    /** Web orders only: one line inviting to the app, with the seller's welcome offer when on. */
+    appInvite?: { offer: string | null; url: string };
+    /** Home Cook: when and where the food changes hands. */
+    handover?: { label: string; when: string; address: string | null; place?: string | null; group?: string | null; note: string | null } | null;
+    /** The food is for someone else: the page the payer sends them. It has no prices. */
+    gift?: { recipientName: string; url: string } | null;
   }): { subject: string; html: string } {
+    const { handover, gift } = params;
     return {
       subject: `🧾 Payment received — ${params.orderNumber}`,
       html: baseLayout(`
@@ -127,7 +243,22 @@ export const emailTemplates = {
             <tr><td style="padding: 6px 0; border-top: 1px solid #e5e7eb; color: #6b7280;">Amount paid</td><td style="padding: 6px 0; border-top: 1px solid #e5e7eb; text-align: right; font-weight: 700; font-size: 18px; color: #059669;">${formatAmount(params.totalAmount, params.currency)}</td></tr>
           </table>
         </div>
-        <p style="color: #6b7280; font-size: 14px;">The vendor will prepare your order and notify you when it ships. You can track your order status in the app.</p>
+        ${handover ? `<div style="border: 1px solid #e5e7eb; border-radius: 12px; padding: 20px; margin: 16px 0;">
+          <p style="color: #111827; font-weight: 700; margin: 0 0 6px;">${escapeHtml(handover.label)}: ${escapeHtml(handover.when)}</p>
+          ${handover.group ? `<p style="color: #374151; margin: 0 0 6px;">Part of ${escapeHtml(handover.group)}</p>` : ""}
+          ${handover.place ? `<p style="color: #374151; font-weight: 600; margin: 0 0 6px;">${escapeHtml(handover.place)}</p>` : ""}
+          ${handover.address ? `<p style="color: #374151; margin: 0 0 6px;">${escapeHtml(handover.address)}</p>` : ""}
+          ${handover.note ? `<p style="color: #374151; margin: 0; white-space: pre-wrap;">${escapeHtml(handover.note)}</p>` : ""}
+        </div>` : ""}
+        ${gift ? `<div style="border: 1px solid #2D6654; border-radius: 12px; padding: 20px; margin: 16px 0;">
+          <p style="color: #111827; font-weight: 700; margin: 0 0 6px;">Your gift for ${escapeHtml(gift.recipientName)}</p>
+          <p style="color: #374151; margin: 0 0 6px;">Send them this page. It shows the food, allergens, time and code, and no prices. We don't contact them.</p>
+          <p style="margin: 0; overflow-wrap: anywhere;"><a href="${gift.url}" style="color: #2D6654; font-weight: 600;">${gift.url}</a></p>
+        </div>` : ""}
+        <p style="color: #6b7280; font-size: 14px;">${handover ? "The cook is getting your food ready." : "The vendor will prepare your order and notify you when it ships."}${params.trackUrl ? "" : " You can track your order status in the app."}</p>
+        ${params.trackUrl ? `<a href="${params.trackUrl}" style="display: inline-block; background: #2D6654; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; margin: 8px 0 16px;">Track my order</a>
+        <p style="color: #6b7280; font-size: 13px;">This link is private. Anyone who has it can see this order.</p>` : ""}
+        ${params.appInvite ? `<p style="color: #374151; font-size: 14px;"><a href="${params.appInvite.url}" style="color: #2D6654; font-weight: 600;">${params.appInvite.offer ? `Track live and get ${escapeHtml(params.appInvite.offer)} your next order in the Eki app.` : "Track live in the Eki app."}</a></p>` : ""}
         ${params.storeSupportEmail ? `<p style="color: #6b7280; font-size: 14px;">For questions about this order, contact <a href="mailto:${params.storeSupportEmail}" style="color: #2D6654;">${params.storeSupportEmail}</a>.</p>` : ""}
       `),
     };

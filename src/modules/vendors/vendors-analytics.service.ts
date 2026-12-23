@@ -237,7 +237,7 @@ export const vendorAnalyticsService = {
       }),
       publicStoresService.getDetailedAnalyticsForUser(userId).catch(() => null),
       prisma.product.findFirst({
-        where: { vendorId: vendor.id, isActive: true, stock: { gt: 0, lte: 5 } },
+        where: { vendorId: vendor.id, isActive: true, isKit: false, stock: { gt: 0, lte: 5 } },
         select: { id: true, title: true, stock: true },
         orderBy: { stock: "asc" },
       }),

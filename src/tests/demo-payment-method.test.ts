@@ -20,6 +20,7 @@ vi.mock("../lib/prisma", () => ({
     user: { findUnique: m.userFindUnique },
     buyerPaymentMethod: { findFirst: m.pmFindFirst, findUnique: m.pmFindUnique, create: m.pmCreate, delete: m.pmDelete },
     buyerSubscription: { count: m.subscriptionCount },
+    campaignContribution: { count: async () => 0 },
   },
 }));
 vi.mock("../lib/stripe", () => ({ stripe: { paymentMethods: { detach: m.detach } } }));

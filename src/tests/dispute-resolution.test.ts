@@ -7,6 +7,7 @@ vi.mock("../lib/prisma", () => ({
     user: { update: vi.fn() },
     vendor: { findUnique: vi.fn() },
     auditLog: { create: vi.fn().mockResolvedValue({}) },
+    giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
     refund: {
       aggregate: vi.fn().mockResolvedValue({ _sum: { amountMinor: 0 } }),
       count: vi.fn().mockResolvedValue(0),

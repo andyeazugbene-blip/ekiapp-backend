@@ -69,6 +69,27 @@ export const publicInterestRateLimiter = createRateLimiter({
   message: { error: "Too many requests. Please try again later." },
 });
 
+/** Requests that send or check an emailed code, away from the sign-in limit. */
+export const emailCodeRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: process.env.NODE_ENV === "test" ? 100_000 : 20,
+  message: { error: "Too many attempts. Please try again later." },
+});
+
+/** Pages the Eki app opens, checking the app's signed pass. Its own count: opening a checkout must not use up a network's sign-in attempts. */
+export const appPassRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: process.env.NODE_ENV === "test" ? 100_000 : 60,
+  message: { error: "Too many requests. Please try again in a minute." },
+});
+
+/** Poll votes from the web. Anonymous votes count as interest only, but stop one person flooding a poll. */
+export const pollVoteRateLimiter = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  max: process.env.NODE_ENV === "test" ? 100_000 : 30,
+  message: { error: "Too many votes from here. Please try again later." },
+});
+
 export const paymentsRateLimiter = createRateLimiter({
   windowMs: 60 * 1000,
   max: 20,

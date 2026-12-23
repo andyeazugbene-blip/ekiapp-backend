@@ -109,10 +109,7 @@ export async function getVendorAccount(request: Request, response: Response): Pr
 }
 
 export async function createBillingPortalSession(request: Request, response: Response): Promise<void> {
-  const email = request.body?.email;
-  if (!email || typeof email !== "string") {
-    throw new AppError("Email is required", 400);
-  }
-  const result = await subscriptionsService.createBillingPortalSession(email);
+  // Always the signed-in seller's own account, never one named in the request.
+  const result = await subscriptionsService.createBillingPortalSession(requireUserId(request));
   response.status(200).json(result);
 }

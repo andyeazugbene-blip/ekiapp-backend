@@ -107,7 +107,7 @@ export const orderAcceptanceNotificationsService = {
     const reminderFrom = new Date(Date.now() - (dispatchDueHours - reminderHoursBefore) * HOUR_MS);
 
     const orders = await prisma.order.findMany({
-      where: { status: { in: [...AWAITING_DISPATCH_STATUSES] }, vendorConfirmedAt: { not: null, lt: reminderFrom }, vendorId: { not: null } },
+      where: { status: { in: [...AWAITING_DISPATCH_STATUSES] }, vendorConfirmedAt: { not: null, lt: reminderFrom }, vendorId: { not: null }, fulfilment: null },
       select: { id: true, orderNumber: true, vendorConfirmedAt: true, vendorId: true },
       take: 500,
     });

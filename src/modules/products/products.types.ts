@@ -10,6 +10,8 @@ export interface CreateProductInput {
   stock?: number;
   weightGrams?: number;
   weightUnit?: string;
+  /** The seller asked to keep it as a draft, even if it is complete. */
+  asDraft?: boolean;
 }
 
 export interface UpdateProductInput {
@@ -23,6 +25,8 @@ export interface UpdateProductInput {
   stock?: number;
   weightGrams?: number | null;
   weightUnit?: string;
+  /** Saves a draft without publishing it. No effect on a listing that is already live. */
+  asDraft?: boolean;
 }
 
 export interface ListProductsQuery {

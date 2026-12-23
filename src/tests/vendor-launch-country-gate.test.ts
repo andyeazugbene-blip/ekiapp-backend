@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("../lib/prisma", () => ({
   prisma: {
     vendor: { findUnique: vi.fn(), update: vi.fn() },
+    homeCookProfile: { count: vi.fn(async () => 0) },
   },
 }));
 

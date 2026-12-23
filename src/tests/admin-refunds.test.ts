@@ -11,6 +11,7 @@ vi.mock("../lib/prisma", () => ({
     order: { findUnique: vi.fn(), update: vi.fn() },
     paystackTransaction: { update: vi.fn() },
     auditLog: { create: vi.fn() },
+    giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
     refund: {
       aggregate: vi.fn().mockResolvedValue({ _sum: { amountMinor: 0 } }),
       count: vi.fn().mockResolvedValue(0),
@@ -94,6 +95,19 @@ beforeEach(() => {
 });
 
 describe("adminRefundOrder — provider branching", () => {
+  it("STRIPE: a refund Stripe accepted is never recorded as failed when saving afterwards breaks", async () => {
+    mockedPrisma.order.findUnique.mockResolvedValue({
+      id: "ord-9", status: "PAID", totalAmount: 10000, currency: "gbp", checkoutCurrency: null, exchangeRate: null, paystackTransaction: null,
+      payment: { id: "pay-9", stripePaymentIntentId: "pi_9", status: "SUCCEEDED", amount: 10000, provider: "stripe" },
+    } as never);
+    mockedStripeRefundCreate.mockResolvedValue({ id: "re_9", amount: 10000, status: "succeeded" } as never);
+    mockedPrisma.order.update.mockRejectedValueOnce(new Error("database went away"));
+
+    await expect(adminRefundOrder(createMockReq("ord-9", { amount: 10000 }), createMockRes() as unknown as Response)).rejects.toMatchObject({ code: "REFUND_SENT" });
+    const saved = mockedPrisma.refund.update.mock.calls.map(([call]) => (call as { data: { status: string } }).data.status);
+    expect(saved).toEqual(["COMPLETED"]);
+  });
+
   it("STRIPE: calls stripe.refunds.create with idempotencyKey and marks order REFUNDED", async () => {
     mockedPrisma.order.findUnique.mockResolvedValue({
       id: "ord-1",

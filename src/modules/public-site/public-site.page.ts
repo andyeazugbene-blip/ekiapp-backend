@@ -1,3 +1,4 @@
+import { prisma } from "../../lib/prisma";
 import type { Request, Response } from "express";
 
 import { authService } from "../auth/auth.service";
@@ -30,7 +31,7 @@ async function isVendorSession(token: string | undefined): Promise<boolean> {
     const payload = authService.verifyToken(token);
     const check = await authService.verifyTokenVersion(payload.sub, payload.tv ?? 0);
     const role = check.role ?? payload.role;
-    return check.valid && !check.suspended && role === "VENDOR";
+    return check.valid && !check.suspended && (role === "VENDOR" || await authService.ownsStore(payload.sub));
   } catch {
     return false;
   }
@@ -456,7 +457,7 @@ function renderHomeLayout(page: PageDefinition): string {
     .pricing-header{text-align:center;margin-bottom:48px}
     .pricing-header h2{margin:0;font-size:clamp(26px,4vw,38px);font-weight:800;letter-spacing:-.03em;line-height:1.12;color:#111}
     .pricing-header p{margin:14px auto 0;color:#6b7280;font-size:16px;max-width:560px}
-    .pricing-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;max-width:960px;margin:0 auto}
+    .pricing-grid{display:grid;grid-template-columns:repeat(var(--plans,3),minmax(0,1fr));gap:20px;max-width:960px;margin:0 auto}
     .pricing-card{background:#fff;border:1px solid #e5e7eb;border-radius:20px;padding:32px 28px;display:flex;flex-direction:column;transition:transform .2s ease,box-shadow .2s ease}
     .pricing-card:hover{transform:translateY(-4px);box-shadow:0 16px 36px rgba(19,79,59,.1)}
     .pricing-card.popular{border-color:#076b51;box-shadow:0 0 0 2px #076b51}
@@ -513,6 +514,7 @@ function renderHomeLayout(page: PageDefinition): string {
     }
     @media(max-width:600px){
       .shell{width:min(100% - 24px,1200px)}
+      .pricing-card{padding:26px 20px}
       .topnav{gap:16px}
       .topnav a:not(.nav-cta){display:none}
       .hero{padding:32px 0 40px}
@@ -520,12 +522,17 @@ function renderHomeLayout(page: PageDefinition): string {
       .hero-intro{font-size:15px}
       .hero-actions{gap:10px}
       .btn-app{min-width:0;flex:1;height:50px;padding:0 14px}
+      .btn-main{white-space:nowrap}
       .features-grid{grid-template-columns:1fr}
       .features-header h2{font-size:26px}
       .footer-grid{grid-template-columns:1fr}
       .footer-bottom{flex-direction:column;text-align:center}
       .order-form{flex-direction:column}
       .order-form button{width:100%}
+    }
+    @media(max-width:359px){
+      .hero-actions{flex-direction:column}
+      .btn-app{flex:none;width:100%}
     }
   </style>
 </head>
@@ -736,7 +743,7 @@ function renderHomeLayout(page: PageDefinition): string {
       plans.sort(function(a,b){return(a.displayOrder||0)-(b.displayOrder||0)});
       if(!plans.length){fallback();return}
       grid.innerHTML='';
-      grid.style.gridTemplateColumns='repeat('+Math.min(plans.length,3)+',minmax(0,1fr))';
+      grid.style.setProperty('--plans',String(Math.min(plans.length,3)));
       plans.forEach(function(p){
         var k=String(p.plan||p.id||'').toUpperCase();
         var isFree=!p.monthlyPriceCents;
@@ -1588,7 +1595,7 @@ function renderFindOrderLayout(): string {
     otpInputs.forEach((input,index)=>{input.addEventListener('input',()=>{input.value=input.value.replace(/\\D/g,'').slice(0,1);if(input.value&&otpInputs[index+1])otpInputs[index+1].focus()});input.addEventListener('keydown',(event)=>{if(event.key==='Backspace'&&!input.value&&otpInputs[index-1])otpInputs[index-1].focus()})});
     lookupForm.addEventListener('submit',async(event)=>{event.preventDefault();const contact=contactInput.value.trim().toLowerCase();if(!contact||!contact.includes('@')){setMessage(lookupMessage,'Enter the email address used at checkout.','error');return}lookupButton.disabled=true;setMessage(lookupMessage,'Checking for matching orders...','ok');try{const response=await fetch('/api/public/stores/order-lookup/request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:contact})});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.message||'Unable to check this order right now.');if(!data.found){setMessage(lookupMessage,data.message||'No order found for this email address.','error');return}activeContact=contact;otpInputs.forEach((input)=>{input.value=''});otpIntro.textContent='We sent a 6-digit code to '+(data.emailHint||'your checkout email')+'.';setMessage(otpMessage,'Check your email inbox for the latest code.','ok');show('otp');otpInputs[0].focus()}catch(error){setMessage(lookupMessage,error.message||'Unable to check this order right now.','error')}finally{lookupButton.disabled=false}});
     otpForm.addEventListener('submit',async(event)=>{event.preventDefault();const code=codeValue();if(code.length!==6){setMessage(otpMessage,'Enter the full 6-digit code from your email.','error');return}verifyButton.disabled=true;setMessage(otpMessage,'Verifying your code...','ok');try{const response=await fetch('/api/public/stores/order-lookup/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:activeContact,code})});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.message||'Invalid or expired code.');const orders=Array.isArray(data.orders)?data.orders:[];renderOrders(orders);resultSubtitle.textContent=orders.length+' order'+(orders.length===1?'':'s')+' found for your checkout email.';show('results')}catch(error){setMessage(otpMessage,error.message||'Invalid or expired code.','error')}finally{verifyButton.disabled=false}});
-    function renderOrders(orders){if(!orders.length){ordersList.innerHTML='<article class="order-card"><div><div class="order-number">No active order found</div><div class="order-meta">Please contact support if you believe this is a mistake.</div></div></article>';return}ordersList.innerHTML=orders.map((order)=>{const items=Array.isArray(order.items)?order.items.map((item)=>escapeHtml(item.name)+' x'+Number(item.quantity||0)).join(', '):'';const storeUrl='/store/'+encodeURIComponent(order.vendorSlug||'');return '<article class="order-card"><div><div class="order-number">'+escapeHtml(order.orderNumber||order.id)+'</div><div class="order-meta">'+escapeHtml(order.vendorName||'Vendor')+'<br />'+escapeHtml(items||'Order items')+'</div><span class="status">'+escapeHtml(order.status||'placed').replace(/_/g,' ')+'</span><br /><a class="track-link" href="'+storeUrl+'">Open vendor store</a></div><div class="order-total">'+escapeHtml(formatMoney(order))+'</div></article>'}).join('')}
+    function renderOrders(orders){if(!orders.length){ordersList.innerHTML='<article class="order-card"><div><div class="order-number">No active order found</div><div class="order-meta">Please contact support if you believe this is a mistake.</div></div></article>';return}ordersList.innerHTML=orders.map((order)=>{const items=Array.isArray(order.items)?order.items.map((item)=>escapeHtml(item.name)+' x'+Number(item.quantity||0)).join(', '):'';const storeUrl='/store/'+encodeURIComponent(order.vendorSlug||'');return '<article class="order-card"><div><div class="order-number">'+escapeHtml(order.orderNumber||order.id)+'</div><div class="order-meta">'+escapeHtml(order.vendorName||'Vendor')+'<br />'+escapeHtml(items||'Order items')+'</div><span class="status">'+escapeHtml(order.status||'placed').replace(/_/g,' ')+'</span><br /><a class="track-link" href="'+escapeHtml(order.trackUrl||storeUrl)+'">'+(order.trackUrl?'Track this order':'Open vendor store')+'</a></div><div class="order-total">'+escapeHtml(formatMoney(order))+'</div></article>'}).join('')}
     document.getElementById('changeContact').addEventListener('click',()=>show('lookup'));
     document.getElementById('findAnother').addEventListener('click',()=>show('lookup'));
   </script>
@@ -1997,7 +2004,7 @@ const cookiePolicyPage: PageDefinition = {
     { title: "1. About Us", body: ["Ehimare Co, 5 Marriott Street, Coundon, Coventry, CV6 1BB, United Kingdom. Email: info@culinarytales.app"] },
     { title: "2. What Are Cookies?", body: ["Cookies are small text files stored on your device when you visit a website or use an application. Cookies help websites and applications function properly, remember user preferences, improve security, understand how users interact with services, and deliver a better user experience."] },
     { title: "3. How Eki Uses Cookies", bullets: ["Keep users signed in", "Remember user preferences", "Improve platform performance", "Measure usage and engagement", "Detect suspicious or fraudulent activity", "Improve security", "Support customer experience"] },
-    { title: "4. Types Of Cookies We Use", bullets: ["Essential Cookies: necessary for authentication, secure sessions, fraud protection, and platform functionality", "Performance And Analytics Cookies: help understand how users interact with Eki, including pages visited, features used, and error reports", "Functionality Cookies: remember language preferences, device preferences, user settings, and personalisation options", "Security Cookies: detect suspicious activity, prevent unauthorised access, and support fraud prevention"] },
+    { title: "4. Types Of Cookies We Use", bullets: ["Essential Cookies: necessary for authentication, secure sessions, fraud protection, and platform functionality", "Performance And Analytics Cookies: help understand how users interact with Eki, including pages visited, features used, and error reports", "Shared Link Cookie: when you open a link or QR code a seller shared, remembers where it was shared (for example WhatsApp) and which store, so the seller can see which shares bring orders. It does not say who you are, and it is deleted when you close your browser", "Functionality Cookies: remember language preferences, device preferences, user settings, and personalisation options", "Security Cookies: detect suspicious activity, prevent unauthorised access, and support fraud prevention"] },
     { title: "5. Third-Party Cookies", body: ["Eki may use trusted third-party services that place cookies on your device, including analytics, authentication, payment processing, security, and customer support providers such as Google Analytics, Firebase Analytics, and Stripe."] },
     { title: "6. Mobile Application Technologies", body: ["Where Eki is used through a mobile application, similar technologies may be used instead of browser cookies, including device identifiers, SDKs, analytics technologies, and security technologies."] },
     { title: "7. Managing Cookies", body: ["Most web browsers allow users to view, delete, block, and control cookie preferences. Disabling certain cookies may affect the functionality of Eki."] },
@@ -2154,10 +2161,10 @@ function renderStripeConnectReturnLayout(kind: "refresh" | "success" | "identity
 }
 
 /** A partner's link. Without the app, the code has to travel by hand, so the page shows it. */
-function renderPartnerInviteLayout(code: string, intent: "sell" | "supply", isVendorReferral = false): string {
+function renderPartnerInviteLayout(code: string, intent: "sell" | "supply", isVendorReferral = false, fromStore: string | null = null): string {
   const codeName = isVendorReferral ? "referral code" : "partner code";
   const safeCode = escape(code.trim().toUpperCase());
-  const heading = intent === "sell" ? "Set up your store on Eki" : "Supply bulk orders on Eki";
+  const heading = intent === "sell" ? (fromStore ? `Start selling like ${escape(fromStore)}` : "Set up your store on Eki") : "Supply bulk orders on Eki";
   const body = intent === "sell"
     ? `Reach buyers looking for foodstuff. Get the app, then add this ${codeName} when you sign up.`
     : `Publish bulk offers that organisers can build Community Buys on. Get the app, then add this ${codeName} when you sign up.`;
@@ -2542,8 +2549,15 @@ function renderVendorSubscriptionLayout(): string {
     function switchView(view){document.querySelectorAll('[id^="view-"]').forEach(function(el){el.style.display='none'});$('view-'+view).style.display='';document.querySelectorAll('.nav-item').forEach(function(el){el.classList.remove('active')});var btn=document.querySelector('[data-view="'+view+'"]');if(btn)btn.classList.add('active');currentView=view;if(vendorEmail)$('email').value=vendorEmail;closeSidebar()}
 
     /* Logout */
-    function doLogout(){T='';vendorEmail='';$('portalScreen').classList.add('hidden');$('loginScreen').style.display='';$('loginEmail').value='';$('loginPass').value=''}
+    function doLogout(){T='';vendorEmail='';try{sessionStorage.removeItem('eki_vp')}catch(e){}$('portalScreen').classList.add('hidden');$('loginScreen').style.display='';$('loginEmail').value='';$('loginPass').value=''}
 
+    function enterPortal(token,email){
+      T=token;vendorEmail=email;try{sessionStorage.setItem('eki_vp',JSON.stringify({token:token,email:email}))}catch(e){}
+      $('loginScreen').style.display='none';$('portalScreen').classList.remove('hidden');
+      $('email').value=vendorEmail;
+      loadDashboardData();loadSubscriptionData();loadLimitsData();
+      switchView('manage-service');
+    }
     /* Login */
     $('loginForm').addEventListener('submit',async function(e){e.preventDefault();
       var btn=$('loginBtn');btn.disabled=true;btn.textContent='Signing in...';
@@ -2552,11 +2566,7 @@ function renderVendorSubscriptionLayout(): string {
         var r=await fetch(API+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:$('loginEmail').value.trim(),password:$('loginPass').value})});
         var d=await r.json();
         if(!r.ok||!d.token){msgEl.textContent=d.message||'Invalid email or password';msgEl.className='login-msg err';btn.disabled=false;btn.textContent='Sign In';return}
-        T=d.token;vendorEmail=$('loginEmail').value.trim();
-        $('loginScreen').style.display='none';$('portalScreen').classList.remove('hidden');
-        $('email').value=vendorEmail;
-        loadDashboardData();loadSubscriptionData();loadLimitsData();
-        switchView('manage-service');
+        enterPortal(d.token,$('loginEmail').value.trim());
       }catch(err){msgEl.textContent='Connection error. Please try again.';msgEl.className='login-msg err'}
       btn.disabled=false;btn.textContent='Sign In';
     });
@@ -2664,7 +2674,10 @@ function renderVendorSubscriptionLayout(): string {
     checkoutButton.addEventListener('click',async function(){clear(errorNode);if(!termsCheck.checked){show(errorNode,'You must agree to the Terms & Conditions and Billing Policy to continue.','error');return}var em=vendorEmail||emailInput.value.trim().toLowerCase();if(!em){show(errorNode,'Please sign in first to select a service.','error');return}checkoutButton.disabled=true;checkoutButton.textContent='Processing...';try{var r=await fetch('/api/subscriptions/web-checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:em,plan:selected})});var d=await r.json().catch(function(){return{}});if(!r.ok)throw new Error(d.message||'Could not proceed.');if(!d.checkoutUrl)throw new Error('Billing URL was not returned.');location.assign(d.checkoutUrl)}catch(e){show(errorNode,e.message||'Could not proceed.','error');checkoutButton.disabled=false;checkoutButton.innerHTML='Continue &#8594;'}});
 
     /* Manage Billing */
-    $('billing-button').addEventListener('click',async function(){var billingError=$('billing-error'),billingBtn=$('billing-button');clear(billingError);var em=vendorEmail||emailInput.value.trim().toLowerCase();if(!em){show(billingError,'Sign in first to manage billing.','error');return}billingBtn.disabled=true;billingBtn.textContent='Opening billing...';try{var r=await fetch('/api/subscriptions/billing-portal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:em})});var d=await r.json().catch(function(){return{}});if(!r.ok)throw new Error(d.message||'Could not open billing portal.');if(!d.portalUrl)throw new Error('Billing portal URL was not returned.');location.assign(d.portalUrl)}catch(e){show(billingError,e.message||'Could not open billing portal.','error');billingBtn.disabled=false;billingBtn.textContent='Manage Billing'}});
+    $('billing-button').addEventListener('click',async function(){var billingError=$('billing-error'),billingBtn=$('billing-button');clear(billingError);if(!T){show(billingError,'Sign in first to manage billing.','error');return}billingBtn.disabled=true;billingBtn.textContent='Opening billing...';try{var r=await fetch('/api/subscriptions/billing-portal',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+T},body:'{}'});var d=await r.json().catch(function(){return{}});if(!r.ok)throw new Error(d.message||'Could not open billing portal.');if(!d.portalUrl)throw new Error('Billing portal URL was not returned.');location.assign(d.portalUrl)}catch(e){show(billingError,e.message||'Could not open billing portal.','error');billingBtn.disabled=false;billingBtn.textContent='Manage Billing'}});
+
+    /* Signed in a moment ago on the first page */
+    try{var kept=JSON.parse(sessionStorage.getItem('eki_vp')||'null');if(kept&&kept.token)enterPortal(kept.token,kept.email)}catch(e){}
   </script>
 </body>
 </html>`;
@@ -2737,7 +2750,13 @@ export async function getPublicInvitePage(request: Request, response: Response):
   if (isVendorReferral) {
     eventsService.emit({ name: EVENT_NAMES.invitation_opened, actorType: "guest", entityType: "Referral", entityId: code.slice(0, 64), source: "web", payload: {} });
   }
-  response.status(200).send(intent === "sell" || intent === "supply" ? renderPartnerInviteLayout(code, intent, isVendorReferral) : renderReferralInviteLayout(code));
+  // GL06: "Start selling like [Kitchen]", only when the code really belongs to that store's owner.
+  let fromStore: string | null = null;
+  if (intent === "sell" && isVendorReferral && typeof request.query.from === "string" && request.query.from) {
+    const vendor = await prisma.vendor.findUnique({ where: { storeSlug: request.query.from.slice(0, 120) }, select: { storeName: true, isSuspended: true, user: { select: { referralCode: true } } } }).catch(() => null);
+    if (vendor && !vendor.isSuspended && vendor.user.referralCode && vendor.user.referralCode.toUpperCase() === code.trim().toUpperCase()) fromStore = vendor.storeName;
+  }
+  response.status(200).send(intent === "sell" || intent === "supply" ? renderPartnerInviteLayout(code, intent, isVendorReferral, fromStore) : renderReferralInviteLayout(code));
 }
 
 /** See renderStripeConnectReturnLayout's doc comment. Never cached: the ?success=/?refresh= query is Stripe's own callback state. */
@@ -2851,6 +2870,8 @@ function renderVendorPortalGate(): string {
           btn.disabled = false; btn.textContent = 'Sign In';
           return;
         }
+        // The next page picks this up, so nobody types their password twice. Gone when the tab closes.
+        try { sessionStorage.setItem('eki_vp', JSON.stringify({ token: d.token, email: document.getElementById('gateEmail').value.trim() })); } catch (err) {}
         window.location.reload();
       } catch (err) {
         msgEl.textContent = 'Connection error. Please try again.';
@@ -3044,7 +3065,7 @@ a{color:inherit;text-decoration:none}
   </main>
 </div></div>
 <script>
-const API='https://ekiapp-backend.vercel.app';let T='',storeSlug='',currency='EUR';
+const API='';let T='',storeSlug='',currency='EUR';
 const weekDays=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 
 function $(id){return document.getElementById(id)}
@@ -3079,8 +3100,8 @@ async function loadDashboard(){
     const d=await r.json();const data=d.dashboard||d||{};storeSlug=data.storeSlug||'';
     const e=data.earnings||{};currency=e.currency||'EUR';
     $('tabContentDashboard').innerHTML=
-      '<h2 class="greeting">'+(data.greeting||'Welcome back')+'</h2>'+
-      '<p class="greeting-store">'+(data.storeName||'Your store')+'</p>'+
+      '<h2 class="greeting">'+esc(data.greeting||'Welcome back')+'</h2>'+
+      '<p class="greeting-store">'+esc(data.storeName||'Your store')+'</p>'+
       renderAlerts(data.alerts)+
       '<div class="stats-grid">'+
         '<div class="stat-card"><div class="stat-label">Sales Today</div><div class="stat-value">'+(e.salesToday?fmt(e.salesToday,e.currency):'—')+'</div><div class="stat-sub">Live</div></div>'+
@@ -3093,7 +3114,7 @@ async function loadDashboard(){
         '<div class="insight-item"><div class="icon">📦</div><h4>'+data.insights.totalOrders+' Orders</h4><p>'+data.insights.totalProducts+' active products</p></div>'+
       '</div></div></div>':'');
     updatePhonePreview(data);
-  }catch(e){$('tabContentDashboard').innerHTML='<div class="msg err" style="display:block">'+e.message+'</div>'}
+  }catch(e){$('tabContentDashboard').innerHTML='<div class="msg err" style="display:block">'+esc(e.message)+'</div>'}
 }
 function updatePhonePreview(data){
   var name=data.storeName||'Your Store';var e=data.earnings||{};
@@ -3141,7 +3162,7 @@ async function loadAnalytics(){
       '</div></div></div>':'')+
       '<div style="text-align:center;padding:12px;color:#6b7280;font-size:11px">Data updates in real time as orders come in.</div>';
     updatePhoneAnalytics(s,f,c,tp);
-  }catch(e){$('tabContentAnalytics').innerHTML='<div class="msg err" style="display:block">'+e.message+'</div>'}
+  }catch(e){$('tabContentAnalytics').innerHTML='<div class="msg err" style="display:block">'+esc(e.message)+'</div>'}
 }
 
 function funnelStep(icon,label,value,max){
@@ -3252,15 +3273,16 @@ h2{font-size:16px;font-weight:800;margin:0 0 12px}.field{margin-bottom:12px}.fie
 <button class="btn" id="placeOrder">Place Order</button></div></div></div></div>
 <script>
 var cart=JSON.parse(localStorage.getItem('eki_cart')||'[]');
+function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]})}
 function loadCart(){var h='',s=0;if(!cart.length){document.getElementById('cartItems').innerHTML='<div style="color:#999;padding:16px 0;text-align:center">Cart empty — <a href="/store" style="color:#164F3F;font-weight:700">Browse stores</a></div>';document.getElementById('totalArea').innerHTML='';return}
-for(var i=0;i<cart.length;i++){var item=cart[i];h+='<div class="item"><div class="item-img"></div><div class="item-info"><div class="item-name">'+item.title+'</div><div class="item-qty">Qty: '+(item.qty||1)+'</div></div><div class="item-price">'+fmt((item.price||0)*(item.qty||1),item.currency)+'</div></div>';s+=(item.price||0)*(item.qty||1)}
+for(var i=0;i<cart.length;i++){var item=cart[i];h+='<div class="item"><div class="item-img"></div><div class="item-info"><div class="item-name">'+esc(item.title)+'</div><div class="item-qty">Qty: '+esc(item.qty||1)+'</div></div><div class="item-price">'+fmt((item.price||0)*(item.qty||1),item.currency)+'</div></div>';s+=(item.price||0)*(item.qty||1)}
 document.getElementById('cartItems').innerHTML=h;document.getElementById('totalArea').innerHTML='<div style="font-weight:800;font-size:18px;color:#164F3F;padding-top:10px;border-top:1px solid #eee;margin-top:6px">Total: '+fmt(s,cart[0]?cart[0].currency:'EUR')+'</div>'}
 function fmt(n,c){try{return new Intl.NumberFormat('en-GB',{style:'currency',currency:c||'EUR'}).format(n/100)}catch{return(c||'€')+' '+(n/100).toFixed(2)}}
 loadCart();
 function $(id){var e=document.getElementById(id);return e?e.value:''}
 document.getElementById('placeOrder').addEventListener('click',async function(){if(!cart.length)return;var data={items:cart.map(function(i){return{productId:i.id,quantity:i.qty||1,storeSlug:i.storeSlug}}),deliveryAddress:($('caddr')+', '+$('ccity')+', '+$('czip')+', '+$('ccountry')).trim(),deliveryCountry:$('ccountry'),email:$('cemail'),name:$('cfn')+' '+$('cln')};if(!data.email||!$('caddr').trim()){alert('Enter email and address');return}
 this.disabled=true;this.textContent='Processing...';var em=document.getElementById('errorMsg');em.style.display='none'
-try{var r=await fetch('https://ekiapp-backend.vercel.app/api/public/stores/guest-checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});var d=await r.json();if(!r.ok)throw new Error(d.message||'Checkout failed');
+try{var r=await fetch('/api/public/stores/guest-checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});var d=await r.json();if(!r.ok)throw new Error(d.message||'Checkout failed');
 if(d.checkoutUrl){window.location.assign(d.checkoutUrl);return}
 localStorage.removeItem('eki_cart');alert('Order placed!');cart.length=0;loadCart()}catch(err){em.textContent=err.message;em.style.display='block'}
 finally{this.disabled=false;this.textContent='Place Order'}

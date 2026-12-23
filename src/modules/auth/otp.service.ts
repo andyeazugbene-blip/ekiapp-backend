@@ -9,8 +9,14 @@ import { AppError } from "../../shared/errors/app-error";
 
 const OTP_EXPIRY_MINUTES = 10;
 const MAX_ATTEMPTS = 5;
-const VALID_PURPOSES = ["vendor_onboarding_email", "buyer_signup_email", "guest_order_lookup"] as const;
+const VALID_PURPOSES = ["vendor_onboarding_email", "buyer_signup_email", "guest_order_lookup", "guest_order_link", "store_follow", "store_question", "booking_request", "demand_alert", "app_order_claim", "new_buyer_offer"] as const;
 type OtpPurpose = (typeof VALID_PURPOSES)[number];
+/**
+ * Entered on the public website by someone who isn't signed in. They prove who
+ * is asking, not that whoever holds the account's password owns the email, so
+ * they must not mark the account as verified.
+ */
+const VISITOR_PURPOSES: readonly OtpPurpose[] = ["guest_order_lookup", "store_follow", "store_question", "booking_request", "demand_alert", "new_buyer_offer"];
 
 /**
  * Generate a cryptographically random 6-digit numeric OTP.
@@ -113,16 +119,15 @@ export const otpService = {
       throw new AppError("Verification code has expired. Please request a new one.", 400);
     }
 
-    // Check max attempts
-    if (otp.attempts >= MAX_ATTEMPTS) {
-      throw new AppError("Too many attempts. Please request a new code.", 429);
-    }
-
-    // Increment attempts
-    await prisma.emailOtp.update({
-      where: { id: otp.id },
+    // Take one try before comparing, in one step, so many guesses sent at the
+    // same moment can't all be read as the first.
+    const tried = await prisma.emailOtp.updateMany({
+      where: { id: otp.id, consumedAt: null, attempts: { lt: MAX_ATTEMPTS } },
       data: { attempts: { increment: 1 } },
     });
+    if (tried.count === 0) {
+      throw new AppError("Too many attempts. Please request a new code.", 429);
+    }
 
     // Verify hash
     const inputHash = hashCode(code);
@@ -130,11 +135,16 @@ export const otpService = {
       throw new AppError("Invalid verification code", 400);
     }
 
-    // Mark as consumed
-    await prisma.emailOtp.update({
-      where: { id: otp.id },
+    // Mark as consumed. A code works once, even when it is sent twice at the same moment.
+    const used = await prisma.emailOtp.updateMany({
+      where: { id: otp.id, consumedAt: null },
       data: { consumedAt: new Date() },
     });
+    if (used.count === 0) {
+      throw new AppError("No active verification code found. Please request a new one.", 400);
+    }
+
+    if (VISITOR_PURPOSES.includes(purpose)) return true;
 
     // Update user's emailVerifiedAt
     await prisma.user.updateMany({

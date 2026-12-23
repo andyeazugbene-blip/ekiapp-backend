@@ -10,7 +10,7 @@ export const inventoryCountsService = {
     const product = await prisma.product.findUnique({
       where: { id: productId }, include: { vendor: { select: { id: true, userId: true, isSuspended: true } } },
     });
-    if (!product || product.vendor.userId !== userId || product.vendor.isSuspended) throw new AppError("Product not found", 404);
+    if (!product || product.vendor.userId !== userId || product.vendor.isSuspended || product.offerType === "MEAL" || product.isKit) throw new AppError("Product not found", 404);
 
     const result = await prisma.$transaction(async (tx) => {
       const current = await tx.product.findUnique({ where: { id: productId }, select: { stock: true, stockVersion: true, vendorId: true } });

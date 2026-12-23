@@ -101,7 +101,8 @@ describe("env flag SELLER_PAYMENT_READINESS_GATE", () => {
     expect(isSellerReadinessGateEnabled()).toBe(false);
     m.vendorFindMany.mockResolvedValue([{ id: "v1", ...READY, stripeChargesEnabled: false }]);
     await expect(assertVendorsPurchasable(["v1"])).resolves.toBeUndefined();
-    expect(m.vendorFindMany).not.toHaveBeenCalled();
+    // A seller's own break counts whatever the gate says; payment readiness isn't read.
+    expect(m.vendorFindMany.mock.calls.map(([query]) => query.select)).toEqual([{ storeName: true, awaySince: true, awayUntil: true }]);
   });
 });
 

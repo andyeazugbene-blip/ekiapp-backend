@@ -92,6 +92,9 @@ describe("processStuckOrder — audit logging + idempotency", () => {
     m.order.findUnique.mockResolvedValue(pendingOrder());
     m.$transaction.mockImplementation(async (cb: any) =>
       cb({
+        appWelcomeGrant: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        loyaltyReward: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        newBuyerClaim: { findMany: vi.fn().mockResolvedValue([]) },
         payment: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
         order: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
         wallet: {

@@ -13,6 +13,7 @@ import { CURSOR_ORDER_BY } from "../../shared/constants";
 import { calculateWithdrawalFee } from "../../shared/pricing";
 import { notificationsService } from "../notifications/notifications.service";
 import { eventsService } from "../events/events.service";
+import { moneyText } from "../growth/seller-discounts";
 import { resolveVendorWithdrawalFeeBps } from "../subscriptions/subscription-plan-utils";
 import { AppError } from "../../shared/errors/app-error";
 import { emailTemplates } from "../../lib/email-templates";
@@ -103,7 +104,7 @@ async function sendPayoutPaidNotificationAndReceipt(payout: PayoutRequest): Prom
       userId: vendorUserId,
       type: NotificationType.PAYOUT_PAID,
       title: "Payout paid",
-      body: `Your payout of ${payout.netAmount ?? payout.amount} ${payout.currency} has been paid.`,
+      body: `Your payout of ${moneyText(payout.netAmount ?? payout.amount, payout.currency)} has been paid.`,
       // NAV-04 fix: data.type is what the frontend's notification tap-router
       // matches on — this payload previously had no type at all, so tapping
       // did nothing regardless of what the frontend supported.
@@ -182,7 +183,7 @@ export const payoutsService = {
       userId,
       type: NotificationType.PAYOUT_REQUESTED,
       title: "Payout requested",
-      body: `Your payout of ${created.netAmount ?? created.amount} ${created.currency} is pending review after withdrawal fees.`,
+      body: `Your payout of ${moneyText(created.netAmount ?? created.amount, created.currency)}, after the withdrawal fee, is being checked.`,
       // NAV-04 fix — see PAYOUT_PAID above for context.
       data: { type: "payout_requested", payoutRequestId: created.id, amount: created.amount, netAmount: created.netAmount, currency: created.currency },
     });
@@ -244,7 +245,7 @@ export const payoutsService = {
         userId: vendorUserId,
         type: NotificationType.PAYOUT_APPROVED,
         title: "Payout approved",
-        body: `Your payout of ${payout.netAmount ?? payout.amount} ${payout.currency} has been approved.`,
+        body: `Your payout of ${moneyText(payout.netAmount ?? payout.amount, payout.currency)} has been approved.`,
         // NAV-04 fix — see PAYOUT_PAID above for context.
         data: { type: "payout_approved", payoutRequestId: payout.id },
       });

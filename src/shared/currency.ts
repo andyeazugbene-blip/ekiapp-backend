@@ -4,7 +4,7 @@
  * Product.currency inherits from Vendor.currency.
  */
 
-export const SUPPORTED_CURRENCIES = ["GBP", "EUR", "USD", "NGN", "GHS", "KES", "ZAR"] as const;
+export const SUPPORTED_CURRENCIES = ["GBP", "EUR", "USD", "NGN", "GHS", "KES", "ZAR", "CAD", "AUD"] as const;
 export type SupportedCurrency = (typeof SUPPORTED_CURRENCIES)[number];
 
 /**
@@ -34,6 +34,12 @@ const COUNTRY_CURRENCY_MAP: Record<string, SupportedCurrency> = {
   us: "USD",
   usa: "USD",
   "united states": "USD",
+  // Canada
+  canada: "CAD",
+  ca: "CAD",
+  // Australia
+  australia: "AUD",
+  au: "AUD",
   // Nigeria
   nigeria: "NGN",
   ng: "NGN",

@@ -57,6 +57,13 @@ export const buyerPaymentMethodsService = {
     const paymentMethodId =
       typeof setupIntent.payment_method === "string" ? setupIntent.payment_method : setupIntent.payment_method.id;
 
+    // The app may send the same finished setup twice, for example after losing signal.
+    const already = await prisma.buyerPaymentMethod.findUnique({ where: { stripePaymentMethodId: paymentMethodId }, select: { id: true, buyerId: true } });
+    if (already) {
+      if (already.buyerId !== buyerId) throw new AppError("Forbidden", 403);
+      return { id: already.id };
+    }
+
     const pm = await stripe.paymentMethods.retrieve(paymentMethodId);
 
     const hasExisting = await prisma.buyerPaymentMethod.findFirst({ where: { buyerId }, select: { id: true } });
@@ -112,12 +119,21 @@ export const buyerPaymentMethodsService = {
     const pm = await prisma.buyerPaymentMethod.findUnique({ where: { id } });
     if (!pm || pm.buyerId !== buyerId) throw new AppError("Payment method not found", 404);
     const activeSubscriptions = await prisma.buyerSubscription.count({
-      where: { paymentMethodId: id, status: { in: ["ACTIVE", "PAYMENT_ATTENTION"] } },
+      where: { paymentMethodId: id, status: { in: ["ACTIVE", "PAUSED", "PAYMENT_ATTENTION"] } },
     });
     if (activeSubscriptions > 0) {
       throw new AppError("This card is in use by an active Foodstuff Subscription. Update the subscription first.", 409);
     }
+    const promised = await prisma.campaignContribution.count({
+      where: { paymentMethodId: id, status: { in: ["PLEDGED", "PAYMENT_PROCESSING"] } },
+    });
+    if (promised > 0) {
+      throw new AppError("This card is promised to a Community Buy that hasn't finished. You can remove it once that ends.", 409);
+    }
     if (!isDemoPaymentMethod(pm)) await stripe.paymentMethods.detach(pm.stripePaymentMethodId).catch(() => {});
     await prisma.buyerPaymentMethod.delete({ where: { id } });
+    if (!pm.isDefault) return;
+    const next = await prisma.buyerPaymentMethod.findFirst({ where: { buyerId }, orderBy: { createdAt: "desc" }, select: { id: true } });
+    if (next) await prisma.buyerPaymentMethod.update({ where: { id: next.id }, data: { isDefault: true } });
   },
 };

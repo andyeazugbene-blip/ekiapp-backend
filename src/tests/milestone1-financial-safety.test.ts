@@ -22,6 +22,7 @@ const paymentsServiceSource = fs.readFileSync(path.join(__dirname, "..", "module
 const stripeServiceSource = fs.readFileSync(path.join(__dirname, "..", "modules", "stripe", "stripe.service.ts"), "utf8");
 const payoutsServiceSource = fs.readFileSync(path.join(__dirname, "..", "modules", "payouts", "payouts.service.ts"), "utf8");
 const walletReleaseSource = fs.readFileSync(path.join(__dirname, "..", "shared", "utils", "wallet-release.ts"), "utf8");
+const kitStockSource = fs.readFileSync(path.join(__dirname, "..", "modules", "products", "kit-stock.ts"), "utf8");
 const cartServiceSource = fs.readFileSync(path.join(__dirname, "..", "modules", "cart", "cart.service.ts"), "utf8");
 
 function extractModel(source: string, modelName: string): string {
@@ -33,15 +34,15 @@ function extractModel(source: string, modelName: string): string {
 describe("Milestone 1: Payment Flow Safety", () => {
   describe("Stock decrement strategy", () => {
     it("uses guarded atomic decrement (stock >= quantity)", () => {
-      expect(paymentsServiceSource).toMatch(
-        /where: \{ id: item\.productId, isActive: true, stock: \{ gte: item\.quantity \} \}/,
-      );
-      expect(paymentsServiceSource).toMatch(/data: \{ stock: \{ decrement: item\.quantity \}, stockVersion: \{ increment: 1 \} \}/);
-      expect(paymentsServiceSource).toMatch(/if \(result\.count !== 1\)/);
+      expect(kitStockSource).toMatch(/where: \{ id: productId, isActive: true, stock: \{ gte: quantity \}, \.\.\.where \}/);
+      expect(kitStockSource).toMatch(/data: \{ stock: \{ decrement: quantity \}, stockVersion: \{ increment: 1 \} \}/);
+      expect(kitStockSource).toMatch(/if \(result\.count !== 1\) return false/);
+      expect(paymentsServiceSource).toMatch(/const taken = await takeStock\(tx, item[\s\S]*?if \(!taken\.ok\)/);
     });
 
     it("stock restoration on payment failure uses increment (not set) — real code in the payment_intent.payment_failed handler", () => {
-      expect(stripeServiceSource).toMatch(/stock: \{ increment: item\.quantity \}/);
+      expect(stripeServiceSource).toMatch(/await returnStock\(tx, item\)/);
+      expect(kitStockSource).toMatch(/stock: \{ increment: quantity \}/);
     });
   });
 
@@ -149,7 +150,7 @@ describe("Milestone 1: Payment Flow Safety", () => {
       const stockRecoverySource = fs.readFileSync(path.join(__dirname, "..", "modules", "orders", "pending-order-stock.service.ts"), "utf8");
       expect(internalRoutesSource).toMatch(/status: "PENDING", createdAt: \{ lt: cutoff \}/);
       expect(internalRoutesSource).toMatch(/failPendingOrderAndReleaseStock\(tx/);
-      expect(stockRecoverySource).toMatch(/stock: \{ increment: item\.quantity \}/);
+      expect(stockRecoverySource).toMatch(/await returnStock\(tx, item\)/);
     });
   });
 

@@ -5,6 +5,7 @@ import { getFxRate, normalizeMoneyMinor } from "../../shared/fx-normalizer";
 import { findGlobalDeliveryZone, resolveVendorDeliveryZone } from "../../shared/delivery-eligibility";
 import type { CalculateDeliveryInput, CalculateDeliveryResult, VendorDeliveryEligibility } from "./delivery.types";
 import { launchSettingsService } from "../admin/launch-settings.service";
+import { priceBasket } from "../supply/trade-prices";
 
 export const deliveryService = {
   async calculate(
@@ -60,6 +61,7 @@ export const deliveryService = {
     // country is resolved independently (see resolveVendorDeliveryZone): a
     // valid vendor stays valid even when another vendor in the same cart
     // cannot deliver here.
+    const prices = await priceBasket(buyerId, cart.items);
     const vendorGroups = new Map<string, typeof cart.items>();
     for (const item of cart.items) {
       const existing = vendorGroups.get(item.product.vendorId) ?? [];
@@ -81,7 +83,7 @@ export const deliveryService = {
     for (const [vendorId, items] of vendorGroups) {
       const vendorWeight = items.reduce((sum, i) => sum + (i.product.weightGrams ?? 0) * i.quantity, 0);
       const vendorCurrency = (items[0]?.product.currency ?? checkoutCurrency).toLowerCase();
-      const vendorSubtotalNative = items.reduce((sum, i) => sum + i.product.priceInCents * i.quantity, 0);
+      const vendorSubtotalNative = items.reduce((sum, i) => sum + prices.get(i.productId)!.unitMinor * i.quantity, 0);
       const productIds = items.map((i) => i.productId);
       const productTitles = items.map((i) => i.product.title);
 

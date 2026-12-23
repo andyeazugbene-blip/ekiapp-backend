@@ -4,6 +4,7 @@ import type { Prisma } from "@prisma/client";
 import { failPendingOrderAndReleaseStock } from "../modules/orders/pending-order-stock.service";
 
 const tx = {
+  giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
   order: { updateMany: vi.fn() },
   payment: { updateMany: vi.fn() },
   product: { update: vi.fn() },

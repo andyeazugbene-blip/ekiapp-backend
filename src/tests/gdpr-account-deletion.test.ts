@@ -12,6 +12,7 @@ vi.mock("../lib/prisma", () => ({
   prisma: {
     order: { count: vi.fn() },
     vendor: { findUnique: vi.fn(), update: vi.fn() },
+    homeCookCheck: { findMany: vi.fn(async () => []) },
     payoutRequest: { count: vi.fn() },
     organiserProfile: { findUnique: vi.fn() },
     communityCampaign: { count: vi.fn() },
@@ -23,6 +24,9 @@ vi.mock("../lib/prisma", () => ({
     user: { update: vi.fn() },
     notification: { deleteMany: vi.fn() },
     pushToken: { deleteMany: vi.fn() },
+    serviceBooking: { count: vi.fn() },
+    mealPlan: { findMany: vi.fn().mockResolvedValue([]), updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+    experienceSession: { count: vi.fn() },
     $transaction: vi.fn(),
   },
 }));
@@ -58,6 +62,8 @@ beforeEach(() => {
   m.organiserProfile.findUnique.mockResolvedValue(null);
   m.campaignContribution.count.mockResolvedValue(0);
   m.buyerPaymentMethod.findMany.mockResolvedValue([]);
+  m.serviceBooking.count.mockResolvedValue(0);
+  m.experienceSession.count.mockResolvedValue(0);
   vi.mocked(stripe.paymentMethods.detach).mockResolvedValue({} as never);
   m.$transaction.mockImplementation(async (cb: (tx: unknown) => unknown) => {
     const tx = {
@@ -69,6 +75,23 @@ beforeEach(() => {
       user: { update: vi.fn().mockResolvedValue({}) },
       notification: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       pushToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      homeCookMarketWaitlist: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      recipe: { deleteMany: vi.fn() }, shoppingList: { deleteMany: vi.fn() }, kitchenStock: { deleteMany: vi.fn() }, cookSupplier: { deleteMany: vi.fn() }, supplierLink: { deleteMany: vi.fn() }, tradePrice: { deleteMany: vi.fn() }, order: { updateMany: vi.fn() },
+      homeCookCheck: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      homeCookProfile: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      kitchenDeliveryArea: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      kitchenDateRule: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      kitchenSchedule: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      cookingDay: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      mealBox: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      stall: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      cookTogether: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      kitchenManualOrder: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      meal: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      vendorFollow: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      sellerPermission: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      $executeRaw: vi.fn(), review: { updateMany: vi.fn() },
+      serviceBooking: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
     };
     return cb(tx);
   });
@@ -77,6 +100,21 @@ beforeEach(() => {
 describe("deleteAccount — real blocking checks (never a cosmetic no-op)", () => {
   it("blocks deletion when a real order is still in flight", async () => {
     m.order.count.mockResolvedValue(1);
+    await expect(deleteAccount(createMockReq(), createMockRes())).rejects.toMatchObject({ statusCode: 400 });
+    expect(m.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("blocks deletion while the buyer has a booked party or chef still to come", async () => {
+    m.serviceBooking.count.mockResolvedValue(1);
+    await expect(deleteAccount(createMockReq(), createMockRes())).rejects.toMatchObject({ statusCode: 400 });
+    expect(m.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("blocks deletion while a host still has an open event date", async () => {
+    m.vendor.findUnique.mockResolvedValue({ id: "vendor-1" } as never);
+    m.payoutRequest.count.mockResolvedValue(0);
+    m.serviceBooking.count.mockResolvedValue(0);
+    m.experienceSession.count.mockResolvedValue(1);
     await expect(deleteAccount(createMockReq(), createMockRes())).rejects.toMatchObject({ statusCode: 400 });
     expect(m.$transaction).not.toHaveBeenCalled();
   });
@@ -129,6 +167,23 @@ describe("deleteAccount — real, non-cosmetic deletion", () => {
         product: { updateMany: vi.fn() },
         user: { update: vi.fn().mockResolvedValue({}) },
         notification: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        homeCookMarketWaitlist: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        recipe: { deleteMany: vi.fn() }, shoppingList: { deleteMany: vi.fn() }, kitchenStock: { deleteMany: vi.fn() }, cookSupplier: { deleteMany: vi.fn() }, supplierLink: { deleteMany: vi.fn() }, tradePrice: { deleteMany: vi.fn() }, order: { updateMany: vi.fn() },
+        homeCookCheck: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        homeCookProfile: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        kitchenDeliveryArea: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        kitchenDateRule: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        kitchenSchedule: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        cookingDay: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        mealBox: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        stall: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        cookTogether: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        kitchenManualOrder: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        meal: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        vendorFollow: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        sellerPermission: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        $executeRaw: vi.fn(), review: { updateMany: vi.fn() },
+      serviceBooking: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         pushToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       };
       return cb(tx);
@@ -158,6 +213,23 @@ describe("deleteAccount — real, non-cosmetic deletion", () => {
         product: { updateMany: productUpdateMany },
         user: { update: vi.fn().mockResolvedValue({}) },
         notification: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        homeCookMarketWaitlist: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        recipe: { deleteMany: vi.fn() }, shoppingList: { deleteMany: vi.fn() }, kitchenStock: { deleteMany: vi.fn() }, cookSupplier: { deleteMany: vi.fn() }, supplierLink: { deleteMany: vi.fn() }, tradePrice: { deleteMany: vi.fn() }, order: { updateMany: vi.fn() },
+        homeCookCheck: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        homeCookProfile: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        kitchenDeliveryArea: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        kitchenDateRule: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        kitchenSchedule: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        cookingDay: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        mealBox: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        stall: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        cookTogether: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        kitchenManualOrder: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        meal: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        vendorFollow: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        sellerPermission: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        $executeRaw: vi.fn(), review: { updateMany: vi.fn() },
+      serviceBooking: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         pushToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       };
       return cb(tx);
@@ -182,6 +254,23 @@ describe("deleteAccount — real, non-cosmetic deletion", () => {
         product: { updateMany: vi.fn() },
         user: { update: vi.fn().mockResolvedValue({}) },
         notification: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        homeCookMarketWaitlist: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        recipe: { deleteMany: vi.fn() }, shoppingList: { deleteMany: vi.fn() }, kitchenStock: { deleteMany: vi.fn() }, cookSupplier: { deleteMany: vi.fn() }, supplierLink: { deleteMany: vi.fn() }, tradePrice: { deleteMany: vi.fn() }, order: { updateMany: vi.fn() },
+        homeCookCheck: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        homeCookProfile: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        kitchenDeliveryArea: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        kitchenDateRule: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        kitchenSchedule: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        cookingDay: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        mealBox: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        stall: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        cookTogether: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        kitchenManualOrder: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        meal: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        vendorFollow: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        sellerPermission: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        $executeRaw: vi.fn(), review: { updateMany: vi.fn() },
+      serviceBooking: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         pushToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       };
       return cb(tx);
@@ -203,6 +292,23 @@ describe("deleteAccount — real, non-cosmetic deletion", () => {
         product: { updateMany: vi.fn() },
         user: { update: userUpdate },
         notification: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        homeCookMarketWaitlist: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        recipe: { deleteMany: vi.fn() }, shoppingList: { deleteMany: vi.fn() }, kitchenStock: { deleteMany: vi.fn() }, cookSupplier: { deleteMany: vi.fn() }, supplierLink: { deleteMany: vi.fn() }, tradePrice: { deleteMany: vi.fn() }, order: { updateMany: vi.fn() },
+        homeCookCheck: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        homeCookProfile: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        kitchenDeliveryArea: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        kitchenDateRule: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        kitchenSchedule: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        cookingDay: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        mealBox: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        stall: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        cookTogether: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        kitchenManualOrder: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        meal: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        vendorFollow: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        sellerPermission: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+        $executeRaw: vi.fn(), review: { updateMany: vi.fn() },
+      serviceBooking: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
         pushToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       };
       return cb(tx);

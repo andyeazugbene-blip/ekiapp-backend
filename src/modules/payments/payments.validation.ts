@@ -1,4 +1,5 @@
 import { AppError } from "../../shared/errors/app-error";
+import { readGift } from "../public-stores/gifts";
 import type { CreatePaymentIntentFromCartInput } from "./payments.types";
 
 export function validateCreatePaymentIntentFromCartInput(
@@ -41,6 +42,17 @@ export function validateCreatePaymentIntentFromCartInput(
     }
     result.walletAmount = walletAmount;
   }
+
+  if (Array.isArray(raw.sellerDiscountStores)) {
+    result.sellerDiscountStores = raw.sellerDiscountStores.filter((id): id is string => typeof id === "string").slice(0, 50);
+  }
+
+  // The trade prices on the buyer's screen, by product. A price that changed stops the payment.
+  if (raw.shownTradePrices && typeof raw.shownTradePrices === "object" && !Array.isArray(raw.shownTradePrices)) {
+    result.shownTradePrices = Object.fromEntries(Object.entries(raw.shownTradePrices).filter((entry): entry is [string, number] => Number.isInteger(entry[1])).slice(0, 200));
+  }
+
+  result.gift = readGift(raw.gift);
 
   // promoCode (optional)
   if (typeof raw.promoCode === "string" && raw.promoCode.trim().length > 0) {

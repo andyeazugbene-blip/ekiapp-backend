@@ -78,7 +78,7 @@ export const vendorReferralsService = {
       eventsService.emit({ name: EVENT_NAMES.referral_created, dedupeKey: createdKey, actorType: "vendor", actorId: vendorUserId, entityType: "Vendor", entityId: user.vendor.id, source: "vendor_app" });
     }
     const [referrals, credits, needed, months, completedSale] = await Promise.all([
-      prisma.referral.findMany({ where: { referrerId: vendorUserId }, orderBy: { createdAt: "desc" }, take: 100, select: { referredId: true, createdAt: true } }),
+      prisma.referral.findMany({ where: { referrerId: vendorUserId }, orderBy: { createdAt: "desc" }, take: 100, select: { id: true, referredId: true, createdAt: true } }),
       prisma.vendorReferralCredit.findMany({ where: { referrerId: vendorUserId }, select: { referredUserId: true, status: true } }),
       launchSettingsService.get("REFERRALS_FOR_FREE_MONTH"),
       adminPlatformSettingsService.getValue("VENDOR_REFERRAL_CREDIT_MONTHS"),
@@ -90,7 +90,9 @@ export const vendorReferralsService = {
     });
     const vendorByUser = new Map(referredVendors.map((v) => [v.userId, v]));
     const creditByUser = new Map(credits.map((c) => [c.referredUserId, c.status]));
-    const rows = referrals.map((r): { storeName: string | null; stage: ReferralStage; joinedAt: Date } => {
+    const { cookInvitesService } = await import("./cook-invites.service.js");
+    const invites = await cookInvitesService.forInviter(vendorUserId);
+    const rows = referrals.map((r): { storeName: string | null; stage: ReferralStage; joinedAt: Date; invite: string | null } => {
       const vendor = vendorByUser.get(r.referredId);
       const credit = creditByUser.get(r.referredId);
       const stage: ReferralStage = credit === "REVERSED" ? "Reversed"
@@ -98,7 +100,7 @@ export const vendorReferralsService = {
         : vendor && vendor._count.products > 0 ? "Store ready"
         : vendor?.verificationStatus === "VERIFIED" ? "Verified"
         : "Account created";
-      return { storeName: vendor?.storeName ?? null, stage, joinedAt: r.createdAt };
+      return { storeName: vendor?.storeName ?? null, stage, joinedAt: r.createdAt, invite: invites?.byReferral.get(r.id) ?? null };
     });
     const qualified = credits.filter((c) => c.status === "QUALIFIED").length;
     return {
@@ -110,6 +112,7 @@ export const vendorReferralsService = {
       monthsPerCredit: months ?? 0,
       creditsReadyForReview: Math.floor(qualified / needed),
       monthsReleased: credits.filter((c) => c.status === "RELEASED").length > 0 ? Math.floor(credits.filter((c) => c.status === "RELEASED").length / needed) * (months ?? 0) : 0,
+      cookInvites: invites ? { limit: invites.limit, used: invites.used } : null,
       referrals: rows,
     };
   },
@@ -141,7 +144,7 @@ export const vendorReferralsService = {
     const needed = await launchSettingsService.get("REFERRALS_FOR_FREE_MONTH");
     const months = (await adminPlatformSettingsService.getValue("VENDOR_REFERRAL_CREDIT_MONTHS")) ?? 0;
     if (months <= 0) throw new AppError("Set the referral credit months first.", 409, undefined, "CREDIT_MONTHS_NOT_SET");
-    const batch = await prisma.vendorReferralCredit.findMany({ where: { referrerId, status: "QUALIFIED" }, orderBy: { qualifiedAt: "asc" }, take: needed, select: { id: true } });
+    const batch = await prisma.vendorReferralCredit.findMany({ where: { referrerId, status: "QUALIFIED" }, orderBy: { qualifiedAt: "asc" }, take: needed, select: { id: true, referredVendorId: true } });
     if (batch.length < needed) throw new AppError(`This vendor needs ${needed} qualified referrals.`, 409, undefined, "NOT_ENOUGH_REFERRALS");
     const referrerUser = await prisma.user.findUnique({ where: { id: referrerId }, select: { isTest: true } });
     if (referrerUser?.isTest) throw new AppError("Demo accounts can't receive real credit.", 409, undefined, "DEMO_ACCOUNT");
@@ -150,6 +153,8 @@ export const vendorReferralsService = {
     const customer = subscription?.stripeCustomerId;
     const plan = subscription?.sellerPlan;
     if (!customer || !plan || plan.monthlyPriceCents <= 0) {
+      // Home Cook handbook 9b loop 3: a seller on the free plan gets the months as free membership instead.
+      if (vendor && (await launchSettingsService.isOn("HOME_COOK"))) return this.releaseAsMembership(adminId, referrerId, vendor.id, batch, months, reason);
       throw new AppError("This vendor has no paid plan to credit yet.", 409, undefined, "NO_BILLING_ACCOUNT");
     }
     const ids = batch.map((c) => c.id);
@@ -185,6 +190,45 @@ export const vendorReferralsService = {
       dedupeKey: `referral-release:${ids[0]}`,
     }).catch(() => undefined);
     return { released: ids.length, total, currency: plan.currency };
+  },
+
+  /**
+   * Free membership time instead of an invoice credit, for both cooks: the
+   * referrer gets the configured months and each invited cook on the free
+   * plan gets one month. Never cash.
+   */
+  async releaseAsMembership(adminId: string, referrerId: string, vendorId: string, batch: { id: string; referredVendorId: string }[], months: number, reason: string) {
+    const { membershipTrialService } = await import("../subscriptions/membership-trial.service.js");
+    const ids = batch.map((c) => c.id);
+    const claim = await prisma.vendorReferralCredit.updateMany({
+      where: { id: { in: ids }, status: "QUALIFIED" },
+      data: { status: "RELEASED", releasedAt: new Date(), releasedById: adminId, amountMinor: null, currency: null },
+    });
+    if (claim.count !== ids.length) {
+      await prisma.vendorReferralCredit.updateMany({ where: { id: { in: ids }, releasedById: adminId, status: "RELEASED" }, data: { status: "QUALIFIED", releasedAt: null, releasedById: null } });
+      throw new AppError("These referrals have just changed. Refresh and try again.", 409, undefined, "CREDIT_CHANGED");
+    }
+    const days = Math.min(365, months * 30);
+    try {
+      await membershipTrialService.adminExtend(vendorId, days, `Referral reward: ${reason}`, adminId);
+    } catch (error) {
+      await prisma.vendorReferralCredit.updateMany({ where: { id: { in: ids } }, data: { status: "QUALIFIED", releasedAt: null, releasedById: null } });
+      throw error;
+    }
+    let invitedRewarded = 0;
+    for (const credit of batch) {
+      const paid = await prisma.vendorSubscription.findUnique({ where: { vendorId: credit.referredVendorId }, select: { stripeCustomerId: true, sellerPlan: { select: { monthlyPriceCents: true } } } });
+      if (paid?.stripeCustomerId && (paid.sellerPlan?.monthlyPriceCents ?? 0) > 0) continue;
+      try {
+        await membershipTrialService.adminExtend(credit.referredVendorId, 30, `Joined through a referral: ${reason}`, adminId);
+        invitedRewarded += 1;
+      } catch (error) {
+        logger.warn("Invited cook's free month not added", { referredVendorId: credit.referredVendorId, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    await recordAudit({ actorId: adminId, action: "vendor_referral_credit.released", entityType: "User", entityId: referrerId, reason, metadata: { ids, membershipDays: days, invitedRewarded }, failClosed: true });
+    eventsService.emit({ name: EVENT_NAMES.reward_released, actorType: "admin", actorId: adminId, entityType: "User", entityId: referrerId, source: "api", payload: { membershipDays: days } });
+    return { released: ids.length, total: 0, currency: null, membershipDays: days, invitedRewarded };
   },
 
   /** Handbook 8.6: credits reverse when qualification reverses. A released share goes back on the next invoice. */

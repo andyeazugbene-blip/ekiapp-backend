@@ -3,6 +3,7 @@ import { OrderStatus, UserRole } from "@prisma/client";
 import { env } from "../../config/env";
 import { prisma } from "../../lib/prisma";
 import { notTest, notTestOf } from "../../shared/utils/test-records";
+import { ofRealVendors } from "./real-vendors";
 
 const PAID_STATUSES: OrderStatus[] = [
   "PAID", "CONFIRMED", "PROCESSING", "DISPATCHED", "IN_TRANSIT", "DELIVERED", "COMPLETED",
@@ -72,6 +73,7 @@ export interface GrowthSeries {
 export const adminAnalyticsService = {
   async getOverview(): Promise<AnalyticsOverview> {
     const thirtyDaysAgo = sinceDate(30);
+    const realVendors = await ofRealVendors();
 
     const [
       gmvAgg,
@@ -121,7 +123,7 @@ export const adminAnalyticsService = {
       prisma.user.count({ where: { role: UserRole.BUYER, createdAt: { gte: thirtyDaysAgo }, ...notTest() } }),
       prisma.vendor.count({ where: { createdAt: { gte: thirtyDaysAgo }, ...notTest() } }),
       prisma.vendorSubscription.findMany({
-        where: { status: "ACTIVE", sellerPlanId: { not: null }, ...notTestOf("vendor") },
+        where: { status: "ACTIVE", sellerPlanId: { not: null }, ...realVendors },
         select: { sellerPlanId: true },
       }),
       prisma.wallet.aggregate({ where: notTestOf("vendor"), _sum: { pendingBalance: true } }),

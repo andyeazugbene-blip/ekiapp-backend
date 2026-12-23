@@ -1,10 +1,41 @@
+import { pageFailure } from "./page-failure";
 import type { Request, Response } from "express";
 
-import { publicStoresService } from "./public-stores.service";
+import { APP_STORE_URL, PLAY_STORE_URL } from "./app-links";
+import { prisma } from "../../lib/prisma";
+import { bookingPath } from "../home-cook/bookings.service";
+import { experiencesService } from "../home-cook/experiences.service";
+import { homeCookPageData, moreEvents, renderServicesSection, renderTicketPage, type StoreServices } from "./booking-pages";
+import type { PublicMenu } from "../home-cook/meal-basket.service";
+import { renderMealBody } from "./meal-page";
+import { kitForDish, type DishKit } from "../home-cook/kits.service";
+import { partLine } from "../products/kit-contents";
+import { renderFillThePot } from "./share-cards";
+import { MENU_STYLES, mealPath, renderMealBasketScript, renderMenuSection, renderStalls, renderTogether, renderSectionTabs, type MenuMeal } from "./menu-widgets";
+import { readOrderTrackToken } from "./order-track-link";
+import type { PublicTogether } from "../home-cook/cook-together.service";
+import type { PublicStall } from "../home-cook/stalls.service";
+import type { OpenDateChange } from "../home-cook/kitchen-changes.service";
+import { ORDER_ACTION_STYLES, renderOrderActions } from "./order-actions";
+import { APP_INVITE_STYLES, renderConfirmationInvite, renderTrackInvite } from "./app-invite";
+import { giftCardBox } from "./gift-card-box";
+import { GIFT_JS, payerGiftSection, renderGiftFields } from "./gift-page";
+import { mealLock, type MealLock } from "./group-pages";
+import { renderReviewSection } from "./review-widget";
+import { APP_PASS_JS, loadWebStoreFeatures, renderMadeWithEki, renderAppBar, renderFollow, renderNewBuyerBanner, renderNewBuyerCard, renderSellerPermission, WIDGET_STYLES, type WebStoreFeatures } from "./page-widgets";
+import { renderAsk, renderOrderHelp, renderStoreActions } from "./ask-seller";
+import { canOrderAgain } from "./order-again";
+import { renderReviewList } from "./review-list";
+import { NO_INDEX, productHead, publicOrigin, scriptJson, storeHead } from "./public-seo";
+import { publicStoresService, type PlacedOrder } from "./public-stores.service";
 import type { PublicProduct, PublicStore, PublicStoreTrackedOrder } from "./public-stores.types";
 import { getExchangeRates } from "../../shared/exchange-rates";
 
 const PAGE_PRODUCTS_LIMIT = 48;
+const MENU_CACHE = "public, max-age=0, s-maxage=20";
+/** While a cooking day is in its early access window, followers and everyone else see different pages: never share one. */
+const inEarlyWindow = (menu: { earlyAccess: unknown; cookingDays: { earlyUntil: Date | null }[] } | null) =>
+  Boolean(menu && (menu.earlyAccess || menu.cookingDays.some((day) => day.earlyUntil)));
 
 function escape(value: unknown): string {
   if (value === null || value === undefined) return "";
@@ -24,7 +55,7 @@ function formatPrice(priceInCents: number, currency: string): string {
   }
 }
 
-function formatMoney(value: number, currency: string): string {
+export function formatMoney(value: number, currency: string): string {
   try {
     return new Intl.NumberFormat("en-GB", { style: "currency", currency: currency.toUpperCase() }).format(value);
   } catch {
@@ -58,26 +89,33 @@ function productImage(product: PublicProduct): string {
   return `<div class="placeholder-pill">${escape(productCode(product.title))}</div>`;
 }
 
-function statusSteps(status: PublicStoreTrackedOrder["status"]) {
-  const steps = [
+function statusSteps({ status, handover }: PublicStoreTrackedOrder) {
+  const steps = handover ? [
+    { key: "placed", label: "Order placed", helper: "The kitchen has your order" },
+    { key: "accepted", label: "Kitchen confirmed", helper: `Planned for ${handover.when}` },
+    { key: "preparing", label: "Cooking", helper: "Your food is being made" },
+    { key: "dispatched", label: handover.kind === "COLLECTION" ? "Ready for you" : "On its way", helper: handover.parcel ? [handover.parcel.carrier, handover.parcel.tracking ? `tracking ${handover.parcel.tracking}` : null].filter(Boolean).join(", ") : handover.when },
+    { key: "delivered", label: handover.kind === "COLLECTION" ? "Collected" : "Delivered", helper: "Enjoy your meal" },
+  ] : [
     { key: "placed", label: "Order placed", helper: "Order received" },
     { key: "accepted", label: "Vendor confirmed", helper: "Order approved" },
     { key: "preparing", label: "Preparing your order", helper: "In progress..." },
-    { key: "dispatched", label: "Dispatched", helper: "Pending" },
-    { key: "delivered", label: "Delivered", helper: "Pending" },
-  ] as const;
+    { key: "dispatched", label: "Dispatched", helper: "On its way" },
+    { key: "delivered", label: "Delivered", helper: "Your order has arrived" },
+  ];
 
   const order = ["placed", "accepted", "preparing", "dispatched", "delivered"];
   const activeIndex = Math.max(order.indexOf(status), 0);
 
   return steps.map((step, index) => ({
     ...step,
-    complete: index < activeIndex,
+    // The last step is finished as soon as it is reached.
+    complete: index < activeIndex || (index === activeIndex && status === "delivered"),
     active: index === activeIndex,
   }));
 }
 
-function baseStyles(title: string, description: string, extraHead = ""): string {
+export function baseStyles(title: string, description: string, extraHead = ""): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -97,6 +135,7 @@ function baseStyles(title: string, description: string, extraHead = ""): string 
       background:#f6faf6;
       color:#111827;
       line-height:1.45;
+      overflow-wrap:break-word;
       -webkit-font-smoothing:antialiased;
     }
     a{text-decoration:none;color:inherit}
@@ -494,7 +533,7 @@ function baseStyles(title: string, description: string, extraHead = ""): string 
       display:inline-flex;align-items:center;justify-content:center;margin-top:10px;padding:4px 10px;border-radius:999px;background:#edf7ef;color:#2d6a4f;font-size:10px;font-weight:700;
     }
     .confirm-card{
-      margin:18px auto 0;max-width:400px;border-radius:16px;background:#134f3b;color:#fff;padding:14px 14px 0;text-align:left;
+      margin:18px auto 0;max-width:400px;border-radius:16px;background:#134f3b;color:#fff;padding:14px;text-align:left;
     }
     .confirm-card h2{margin:6px 0;font-size:18px}
     .confirm-list{list-style:none;padding:0;margin:10px 0 0}
@@ -741,18 +780,18 @@ function renderCurrencySelector(): string {
   </div>`;
 }
 
-function renderTopbar(right: string): string {
+export function renderTopbar(right: string, line = "Pay securely, no app needed"): string {
   return `
   <div class="topbar">
     <div class="topbar-inner">
       <a class="brand" href="/">eki.</a>
-      <div class="mini-copy">+ Auto-synced from Eki app</div>
+      <div class="mini-copy">${line}</div>
       <div style="display:flex;align-items:center;gap:8px">${renderCurrencySelector()}${right}</div>
     </div>
   </div>`;
 }
 
-function renderStoreHeader(store: PublicStore): string {
+function renderStoreHeader(store: PublicStore, features: WebStoreFeatures, quotes = false): string {
   const avatar = store.avatar
     ? `<div class="avatar"><img src="${escape(store.avatar)}" alt="${escape(store.storeName)}" /></div>`
     : `<div class="avatar">${escape(store.storeName.slice(0, 2).toUpperCase())}</div>`;
@@ -763,9 +802,10 @@ function renderStoreHeader(store: PublicStore): string {
         <div class="store-card">
           ${avatar}
           <div class="store-meta">
-            <h1>${escape(store.storeName)} <span class="badge">Verified Vendor</span></h1>
-            <p class="sub">${escape([store.city, store.country].filter(Boolean).join(", ") || "Birmingham, UK")} · ${escape(`${store.rating ?? 4.9}`)} ★</p>
-            <p class="copy">${escape(store.description || "Authentic African foodstuff delivered to your door. Order securely without sending DMs.")}</p>
+            <h1>${escape(store.storeName)}${store.verificationStatus === "VERIFIED" ? ` <span class="badge">Verified Vendor</span>` : ""}</h1>
+            <p class="sub">${escape([[store.city, store.country].filter(Boolean).join(", "), store.rating === null ? "" : `${store.rating} ★ (${store.reviewCount} ${store.reviewCount === 1 ? "review" : "reviews"})`].filter(Boolean).join(" · "))}</p>
+            <p class="copy">${escape(store.description || `Order from ${store.storeName} and pay securely.`)}</p>
+            <div class="actions-row">${renderFollow(store, features)}${renderStoreActions(store, features, quotes)}</div>
           </div>
         </div>
         <div class="trust-strip">
@@ -777,7 +817,15 @@ function renderStoreHeader(store: PublicStore): string {
     </div>`;
 }
 
-function renderStorePage(store: PublicStore, products: PublicProduct[]): string {
+/** Said before anyone fills a basket the seller can't take. */
+function renderBreak(store: PublicStore): string {
+  return store.awayText ? `<p role="status" style="margin:16px 0;padding:14px 16px;border-radius:14px;background:#FFF6D6;color:#6B5200;font-weight:600">${escape(store.awayText)}</p>` : "";
+}
+
+function renderStorePage(store: PublicStore, products: PublicProduct[], features: WebStoreFeatures, menu: PublicMenu | null, services: StoreServices | null = null, stalls: PublicStall[] = [], together: PublicTogether[] = [], reviews = ""): string {
+  const both = menu !== null && products.length > 0;
+  const newest = (dates: Date[]) => Math.max(0, ...dates.map((date) => date.getTime()));
+  const newestFirst = store.firstSection === "meals" || store.firstSection === "foodstuffs" ? store.firstSection : menu && newest(menu.meals.map((meal) => meal.createdAt)) >= newest(products.map((product) => product.createdAt)) ? "meals" : "foodstuffs";
   const productsHtml = products.map((product) => {
     const productHref = `/store/${encodeURIComponent(store.storeSlug)}/product/${encodeURIComponent(product.id)}`;
     const stock = product.stock > 0 ? `${product.stock} in stock` : "No stock";
@@ -800,36 +848,48 @@ function renderStorePage(store: PublicStore, products: PublicProduct[]): string 
       </li>`;
   }).join("");
 
-  return `${baseStyles(`${store.storeName} | Eki`, store.description ?? store.storeName)}
+  return `${baseStyles(`${store.storeName} | Eki`, store.description || store.storeName, storeHead(store, products) + WIDGET_STYLES + (menu || stalls.length + together.length > 0 ? MENU_STYLES : ""))}
   <div class="shell">
+    ${renderAppBar(store, features)}
     ${renderTopbar(`<a class="top-btn" id="top-cart-button" href="/store/${encodeURIComponent(store.storeSlug)}/cart">View Cart (0)</a>`)}
-    ${renderStoreHeader(store)}
+    ${renderStoreHeader(store, features, services !== null && (services.chef !== null || services.party))}
     <div class="container">
+      ${renderBreak(store)}
+      ${renderNewBuyerBanner(features)}
+      ${both ? renderSectionTabs(store, newestFirst) : ""}
+      ${renderTogether(together)}
+      ${renderStalls(stalls)}
+      ${menu ? renderMenuSection(store, menu) : ""}
+      ${services ? renderServicesSection(store.storeSlug, store.storeName, services) : ""}
+      ${(menu || services) && !both && products.length === 0 ? "" : `<section id="foodstuffs">
       <input class="store-search" id="store-product-search" type="search" placeholder="Search products..." autocomplete="off" />
       <div class="section-head">
         <h2>All Products</h2>
-        <span class="muted">${products.length} items</span>
+        <span class="muted">${products.length} ${products.length === 1 ? "item" : "items"}</span>
       </div>
       <ul class="products">${productsHtml}</ul>
+      </section>`}
+      ${reviews}
     </div>
     <div class="sticky-cart" id="sticky-cart">
       <div class="sticky-cart-inner">
         <div class="sticky-copy">
           <small id="cart-copy">0 items in cart</small>
-          <strong id="cart-total">${escape(formatPrice(0, products[0]?.currency ?? "EUR"))}</strong>
+          <strong id="cart-total">${escape(formatPrice(0, menu?.currency ?? products[0]?.currency ?? "EUR"))}</strong>
         </div>
         <a class="cart-btn" id="bottom-cart-button" href="/store/${encodeURIComponent(store.storeSlug)}/cart">View Cart →</a>
       </div>
     </div>
   </div>
+  ${renderMealBasketScript(store, menu)}
   <script>
     (function(){
-      var storeSlug = ${JSON.stringify(store.storeSlug)};
+      var storeSlug = ${scriptJson(store.storeSlug)};
       var cartKey = 'eki_public_store_cart_' + storeSlug;
       var params = new URLSearchParams(window.location.search);
       var promoCode = String(params.get('promo') || '').trim().toUpperCase();
       var source = String(params.get('source') || 'direct');
-      var products = JSON.parse(${JSON.stringify(JSON.stringify(products.map((product) => ({
+      var products = JSON.parse(${scriptJson(JSON.stringify(products.map((product) => ({
         id: product.id,
         title: product.title,
         priceInCents: product.priceInCents,
@@ -857,7 +917,9 @@ function renderStorePage(store: PublicStore, products: PublicProduct[]): string 
           var product = products.find(function(entry){ return entry.id === item.productId; });
           return sum + (product ? product.priceInCents * Number(item.quantity || 0) : 0);
         }, 0);
-        var currency = (products[0] && products[0].currency) || 'EUR';
+        var meals = window.ekiMeals;
+        if(meals){ count += meals.count(); total += meals.total(); }
+        var currency = (meals && meals.data.currency) || (products[0] && products[0].currency) || 'EUR';
         var topBtn = document.getElementById('top-cart-button');
         var bottomBtn = document.getElementById('bottom-cart-button');
         var copy = document.getElementById('cart-copy');
@@ -938,9 +1000,25 @@ function renderStorePage(store: PublicStore, products: PublicProduct[]): string 
           })
           .catch(function(){});
       }
+      window.addEventListener('eki:meals', updateCartUi);
+      window.addEventListener('pageshow', updateCartUi);
       updateCartUi();
     })();
   </script>
+</body>
+</html>`;
+}
+
+/** One meal, with its choices, dates and allergens. */
+function renderMealPage(store: PublicStore, menu: PublicMenu, meal: MenuMeal, features: WebStoreFeatures, kit: DishKit | null, lock: MealLock | null, reviews = ""): string {
+  const shared = { ...meal, priceInCents: meal.fromPriceInCents, currency: menu.currency, category: null, stock: meal.soldOut || menu.paused ? 0 : 1 };
+  return `${baseStyles(`${meal.title} | ${store.storeName}`, meal.description || meal.title, productHead(store, shared, `${publicOrigin()}${mealPath(store.storeSlug, meal.id)}`) + WIDGET_STYLES + MENU_STYLES)}
+  <div class="shell">
+    ${renderAppBar(store, features)}
+    ${renderTopbar(`<a class="top-btn" id="meal-cart-button" href="/store/${encodeURIComponent(store.storeSlug)}/cart">View Cart</a>`)}
+    <div class="container">${renderNewBuyerBanner(features)}</div>
+    ${renderMealBody(store, menu, meal, features.appPrompts, kit, lock, features.questions ? renderAsk(store) : "", reviews)}
+  </div>
 </body>
 </html>`;
 }
@@ -960,7 +1038,7 @@ function renderStoreDirectoryPage(stores: PublicStore[]): string {
               <h3>${escape(store.storeName)}</h3>
               <span class="store-card-location">${escape([store.city, store.country].filter(Boolean).join(", ") || "United Kingdom")}</span>
             </div>
-            <span class="store-card-count">${escape(store.totalProducts)} items</span>
+            <span class="store-card-count">${escape(store.totalProducts)} ${store.totalProducts === 1 ? "item" : "items"}</span>
           </div>
           <p class="store-card-desc">${escape(store.description || "Browse products, add to cart and checkout securely.")}</p>
           <span class="store-card-cta">Visit store →</span>
@@ -975,6 +1053,7 @@ function renderStoreDirectoryPage(stores: PublicStore[]): string {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#134f3b" />
+  <link rel="canonical" href="${publicOrigin()}/store" />
   <title>Vendors | Eki</title>
   <meta name="description" content="Browse Eki vendor storefronts" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -1283,10 +1362,17 @@ function renderStoreDirectoryPage(stores: PublicStore[]): string {
 </html>`;
 }
 
-function renderProductPage(store: PublicStore, product: PublicProduct): string {
+/** What is in a kit, each part with its own food information. */
+function renderKitContents(kit: NonNullable<PublicProduct["kit"]>): string {
+  return `<div class="desc kit-contents"><strong>Serves ${kit.serves}. What's in the kit</strong>
+            <ul style="margin:8px 0 0;padding-left:18px">${kit.parts.map((part) => `<li style="margin:6px 0">${escape(partLine(part))}${part.about ? `<br><small>${escape(part.about)}</small>` : ""}</li>`).join("")}</ul></div>`;
+}
+
+function renderProductPage(store: PublicStore, product: PublicProduct, features: WebStoreFeatures): string {
   const cartHref = `/store/${encodeURIComponent(store.storeSlug)}/cart`;
-  return `${baseStyles(`${product.title} | ${store.storeName}`, product.description ?? product.title)}
+  return `${baseStyles(`${product.title} | ${store.storeName}`, product.description || product.title, productHead(store, product) + WIDGET_STYLES)}
   <div class="shell">
+    ${renderAppBar(store, features)}
     ${renderTopbar(`<a class="top-btn" id="product-cart-button" href="${cartHref}">View Cart (0)</a>`)}
     <div class="page-wrap">
       <div class="split">
@@ -1302,11 +1388,12 @@ function renderProductPage(store: PublicStore, product: PublicProduct): string {
           <h1>${escape(product.title)}</h1>
           <div class="lead-row">
             <span>${escape(formatWeight(product.weightGrams))}</span>
-            <span>Ships from ${escape(store.city || store.country || "Birmingham")}</span>
+            ${store.city || store.country ? `<span>Ships from ${escape(store.city || store.country)}</span>` : ""}
             <span>Delivery 2-4 days</span>
           </div>
           <p class="product-price" id="detail-price" style="font-size:34px;margin-top:12px" data-base-price="${product.priceInCents}" data-currency="${escape(product.currency)}">${escape(formatPrice(product.priceInCents, product.currency))}</p>
-          <div class="desc">${escape(product.description || `Freshly packed ${product.title}. Sourced directly from trusted African foodstuff vendors and prepared for fast secure checkout.`)}</div>
+          ${product.kit && !product.description ? "" : `<div class="desc">${escape(product.description || `Freshly packed ${product.title}. Sourced directly from trusted African foodstuff vendors and prepared for fast secure checkout.`)}</div>`}
+          ${product.kit ? renderKitContents(product.kit) : ""}
           <div class="qty-row">
             <label>Quantity</label>
             <div class="qty-control">
@@ -1319,17 +1406,19 @@ function renderProductPage(store: PublicStore, product: PublicProduct): string {
             <span>Secure checkout</span>
             <span>Order recorded on Eki</span>
           </div>
-          <button class="primary-action" type="button" id="add-product-button">Add to Cart — <span id="detail-button-price">${escape(formatPrice(product.priceInCents, product.currency))}</span></button>
+          ${renderBreak(store)}
+          <button class="primary-action" type="button" id="add-product-button"${store.awayText ? " disabled" : ""}>Add to Cart — <span id="detail-button-price">${escape(formatPrice(product.priceInCents, product.currency))}</span></button>
+          ${renderFollow(store, features)}
         </div>
       </div>
     </div>
   </div>
   <script>
     (function(){
-      var storeSlug = ${JSON.stringify(store.storeSlug)};
-      var productId = ${JSON.stringify(product.id)};
-      var basePrice = ${JSON.stringify(product.priceInCents)};
-      var currency = ${JSON.stringify(product.currency)};
+      var storeSlug = ${scriptJson(store.storeSlug)};
+      var productId = ${scriptJson(product.id)};
+      var basePrice = ${scriptJson(product.priceInCents)};
+      var currency = ${scriptJson(product.currency)};
       var cartKey = 'eki_public_store_cart_' + storeSlug;
       var quantity = 1;
       var params = new URLSearchParams(window.location.search);
@@ -1401,7 +1490,7 @@ function renderProductPage(store: PublicStore, product: PublicProduct): string {
 </html>`;
 }
 
-function renderCartPage(store: PublicStore, products: PublicProduct[]): string {
+function renderCartPage(store: PublicStore, products: PublicProduct[], menu: PublicMenu | null): string {
   const serializedProducts = JSON.stringify(products.map((product) => ({
     id: product.id,
     title: product.title,
@@ -1412,18 +1501,21 @@ function renderCartPage(store: PublicStore, products: PublicProduct[]): string {
     stock: product.stock,
   })));
 
-  return `${baseStyles(`Your cart | ${store.storeName}`, `Cart review for ${store.storeName}`)}
+  return `${baseStyles(`Your cart | ${store.storeName}`, `Cart review for ${store.storeName}`, NO_INDEX + (menu ? MENU_STYLES : ""))}
   <div class="shell">
     ${renderTopbar(`<span class="top-btn" style="min-width:100px">🛒 Cart</span>`)}
-    <div class="page-card" style="padding:0;border:0;background:transparent">
+    <div class="page-card" style="padding:0 10px;border:0;background:transparent">
       <div style="padding:24px 0 8px">
         <a href="/store/${encodeURIComponent(store.storeSlug)}" style="display:inline-flex;align-items:center;gap:6px;color:#6b7280;font-size:12px;font-weight:600;text-decoration:none">← Back to store</a>
         <h1 style="margin:12px 0 4px;font-size:24px;font-weight:800;letter-spacing:-.03em">Your cart</h1>
         <p style="margin:0;color:#6b7280;font-size:13px">Review items before checking out.</p>
       </div>
       <div style="display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:20px;align-items:start;padding-bottom:48px" class="cart-layout">
-        <div id="cart-items-list" style="display:flex;flex-direction:column;gap:10px">
-          <div style="text-align:center;padding:48px 0;color:#6b7280;font-size:13px" id="cart-empty-msg">Your cart is empty. Browse products and add them to your cart.</div>
+        <div>
+          <div id="cart-meals"></div>
+          <div id="cart-items-list" style="display:flex;flex-direction:column;gap:10px">
+            <div style="text-align:center;padding:48px 0;color:#6b7280;font-size:13px" id="cart-empty-msg">Your cart is empty. Browse products and add them to your cart.</div>
+          </div>
         </div>
         <aside style="position:sticky;top:72px">
           <div style="border:1px solid #dbe7dd;border-radius:12px;background:#fff;padding:20px">
@@ -1440,11 +1532,13 @@ function renderCartPage(store: PublicStore, products: PublicProduct[]): string {
       </div>
     </div>
   </div>
+  ${renderMealBasketScript(store, menu)}
   <script>
     (function(){
-      var storeSlug = ${JSON.stringify(store.storeSlug)};
+      var meals = window.ekiMeals;
+      var storeSlug = ${scriptJson(store.storeSlug)};
       var cartKey = 'eki_public_store_cart_' + storeSlug;
-      var products = JSON.parse(${JSON.stringify(serializedProducts)});
+      var products = JSON.parse(${scriptJson(serializedProducts)});
       var promoCode = String(new URLSearchParams(window.location.search).get('promo') || '').trim().toUpperCase();
 
       function readCart(){
@@ -1458,22 +1552,28 @@ function renderCartPage(store: PublicStore, products: PublicProduct[]): string {
       function renderCart(){
         var cart = readCart();
         var list = document.getElementById('cart-items-list');
-        var empty = document.getElementById('cart-empty-msg');
         var subtotalEl = document.getElementById('cart-subtotal');
         var totalEl = document.getElementById('cart-total');
         var checkoutBtn = document.getElementById('cart-checkout-btn');
         var summaryItems = document.getElementById('cart-summary-items');
 
+        var mealCount = meals ? meals.count() : 0;
+        var mealTotal = meals ? meals.total() : 0;
+        if(checkoutBtn) checkoutBtn.style.display = cart.length || mealCount ? 'flex' : 'none';
+        if(!cart.length && mealCount){
+          list.innerHTML = '';
+          if(summaryItems) summaryItems.innerHTML = '';
+          if(subtotalEl) subtotalEl.textContent = meals.money(mealTotal);
+          if(totalEl) totalEl.textContent = meals.money(mealTotal);
+          return;
+        }
         if(!cart.length){
-          empty.style.display = 'block';
           list.innerHTML = '<div style="text-align:center;padding:48px 0;color:#6b7280;font-size:13px" id="cart-empty-msg">Your cart is empty. Browse products and add them to your cart.</div>';
           if(subtotalEl) subtotalEl.textContent = fmt(0, 'EUR');
           if(totalEl) totalEl.textContent = fmt(0, 'EUR');
           if(summaryItems) summaryItems.innerHTML = '';
           return;
         }
-        empty.style.display = 'none';
-
         var subtotal = 0;
         var currency = (products[0] && products[0].currency) || 'EUR';
         var itemsHtml = '';
@@ -1522,8 +1622,8 @@ function renderCartPage(store: PublicStore, products: PublicProduct[]): string {
 
         list.innerHTML = itemsHtml;
         if(summaryItems) summaryItems.innerHTML = summaryHtml;
-        if(subtotalEl) subtotalEl.textContent = fmt(subtotal, currency);
-        if(totalEl) totalEl.textContent = fmt(subtotal, currency);
+        if(subtotalEl) subtotalEl.textContent = fmt(subtotal + mealTotal, currency);
+        if(totalEl) totalEl.textContent = fmt(subtotal + mealTotal, currency);
 
         var checkoutHref = '/store/'+encodeURIComponent(storeSlug)+'/checkout';
         if(promoCode) checkoutHref += '?promo='+encodeURIComponent(promoCode);
@@ -1561,6 +1661,7 @@ function renderCartPage(store: PublicStore, products: PublicProduct[]): string {
         }
       });
 
+      if(meals){ meals.mount(document.getElementById('cart-meals')); window.addEventListener('eki:meals', renderCart); }
       renderCart();
     })();
   </script>
@@ -1574,7 +1675,7 @@ function renderCartPage(store: PublicStore, products: PublicProduct[]): string {
 </html>`;
 }
 
-function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cancelled: boolean, promoCodeRaw?: string): string {
+function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cancelled: boolean, promoCodeRaw: string | undefined, features: WebStoreFeatures, menu: PublicMenu | null, giftCard = ""): string {
   const serializedProducts = JSON.stringify(products.map((product) => ({
     id: product.id,
     title: product.title,
@@ -1584,7 +1685,7 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
     weightLabel: formatWeight(product.weightGrams),
   })));
 
-  return `${baseStyles(`Complete your order | ${store.storeName}`, store.description ?? store.storeName)}
+  return `${baseStyles(`Complete your order | ${store.storeName}`, store.description || store.storeName, NO_INDEX + WIDGET_STYLES + (menu ? MENU_STYLES : ""))}
   <div class="shell">
     ${renderTopbar(`<span class="top-btn" style="min-width:140px">🔒 Secure Checkout</span>`)}
     <div class="page-card">
@@ -1597,22 +1698,23 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
             <div class="form-card">
               <p class="section-label">Your details</p>
               <div class="grid-2">
-                <label class="field"><span>First name</span><input name="firstName" value="Amara" required /></label>
-                <label class="field"><span>Last name</span><input name="lastName" value="Okafor" required /></label>
-                <label class="field field-full"><span>Phone number</span><input name="phone" value="+44 7700 900123" required /></label>
-                <label class="field field-full"><span>Email</span><input name="email" value="buyer@eki.app" type="email" required /></label>
+                <label class="field"><span>First name</span><input name="firstName" autocomplete="given-name" required /></label>
+                <label class="field"><span>Last name</span><input name="lastName" autocomplete="family-name" required /></label>
+                <label class="field field-full"><span>Phone number</span><input name="phone" type="tel" autocomplete="tel" required /></label>
+                <label class="field field-full"><span>Email</span><input name="email" type="email" autocomplete="email" required /></label>
               </div>
             </div>
-            <div class="form-card">
-              <p class="section-label">Delivery address</p>
+            ${features.gifts ? renderGiftFields() : ""}
+            <div class="form-card" id="address-card">
+              <p class="section-label" id="address-title">Delivery address</p>
               <div class="grid-2">
-                <label class="field field-full"><span>Street address</span><input name="streetAddress" value="14 Broad Street" required /></label>
-                <label class="field"><span>City</span><input name="city" value="London" required /></label>
-                <label class="field"><span>Postcode</span><input name="postcode" value="E1 6RF" required /></label>
+                <label class="field field-full"><span>Street address</span><input name="streetAddress" autocomplete="street-address" required /></label>
+                <label class="field"><span>City</span><input name="city" autocomplete="address-level2" required /></label>
+                <label class="field"><span>Postcode</span><input name="postcode" autocomplete="postal-code" required /></label>
                 <label class="field field-full"><span>Country</span><input name="country" value="${escape(store.deliveryCountries[0] || store.country || "United Kingdom")}" required /></label>
               </div>
             </div>
-            <div class="form-card">
+            <div class="form-card" id="promo-card">
               <p class="section-label">Promo code</p>
               <div style="display:flex;gap:8px;">
                 <input id="promo-input" type="text" placeholder="Enter code" value="${escape(promoCodeRaw || "")}" style="flex:1;min-height:40px;border:1px solid #dbe7dd;border-radius:6px;padding:0 12px;font-size:13px;outline:none" />
@@ -1620,34 +1722,118 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
               </div>
               <div id="promo-message" style="margin-top:6px;font-size:11px;color:#6b7280"></div>
             </div>
+            ${renderNewBuyerCard(features)}
+            ${giftCard}
+            ${renderSellerPermission(store, features)}
             <div class="form-card">
               <p class="section-label">Payment</p>
               <div class="payment-box">💳 Credit / Debit Card <span class="muted">Visa, Mastercard, Amex</span></div>
+              ${menu ? `<label class="permission" id="allergen-row" hidden><input type="checkbox" id="allergen-check" /><span>I've checked the allergens for everyone eating this order.</span></label>` : ""}
+              <p class="say" id="checkout-say" role="alert"></p>
               <button class="summary-pay" type="submit" id="checkout-submit">Pay Securely</button>
+              <p class="foot-note">By paying you accept the <a href="/terms" style="text-decoration:underline">terms</a> and <a href="/refund-policy" style="text-decoration:underline">refund policy</a>.</p>
               <p class="foot-note">Secure checkout powered by Eki</p>
             </div>
           </form>
         </div>
         <aside class="summary">
           <h3>Order Summary</h3>
+          <div id="checkout-meals"></div>
           <div id="checkout-items"></div>
+          <p id="mixed-note" hidden style="margin:12px 0;padding:12px 14px;border-radius:12px;background:#FFF6E0;color:#282828;font-size:14px;line-height:1.5">Your foodstuff and meals arrive separately. Each part shows its own date and method.</p>
           <div class="summary-line" id="summary-discount-row" style="display:none"><span id="summary-discount-label">Coupon</span><span id="summary-discount">-</span></div>
           <div class="summary-line"><span>Subtotal</span><span id="summary-subtotal">—</span></div>
-          <div class="summary-line"><span>Delivery</span><span id="summary-delivery">—</span></div>
+          <div class="summary-line"><span id="summary-delivery-label">Delivery</span><span id="summary-delivery">—</span></div>
           <div class="summary-total"><span>Total</span><span id="summary-total">—</span></div>
         </aside>
       </div>
     </div>
   </div>
+  ${renderMealBasketScript(store, menu)}
   <script>
     (function(){
-      var storeSlug = ${JSON.stringify(store.storeSlug)};
+      var meals = window.ekiMeals;
+      var quote = null, quoteRun = 0;
+      var storeSlug = ${scriptJson(store.storeSlug)};
       var cartKey = 'eki_public_store_cart_' + storeSlug;
-      var products = JSON.parse(${JSON.stringify(serializedProducts)});
+      var attemptStore = 'eki_checkout_attempt_' + storeSlug;
+      var products = JSON.parse(${scriptJson(serializedProducts)});
       var params = new URLSearchParams(window.location.search);
       var promoCode = String(params.get('promo') || '').trim().toUpperCase();
       var promo = null;
+      ${APP_PASS_JS}
+      var appPass = ekiAppPass();
+      var welcome = null;
+      /** The app welcome offer on an amount, worked out as the server does. */
+      function welcomeOff(base){
+        if(!welcome || promoCode || base <= 0) return 0;
+        var off = welcome.kind === 'FIXED' ? Number(welcome.fixedMinor || 0) : Math.round(base * Number(welcome.percent || 0) / 100);
+        if(welcome.kind !== 'FIXED' && welcome.capMinor) off = Math.min(off, Number(welcome.capMinor));
+        return Math.max(0, Math.min(off, base));
+      }
+      // ─── First-order offer ───────────────────────────────────────────────
+      // The server works it out for this basket; the page only shows the answer.
+      var offerCard = document.getElementById('new-buyer-card');
+      var newBuyer = null, proof = null, proofEmail = '', offerRun = 0, codeSent = false;
+      function newBuyerOff(){ return newBuyer && !promoCode && !welcome ? newBuyer.minor : 0; }
+      function offerSay(text, tone){ var say = document.getElementById('new-buyer-say'); say.textContent = text || ''; say.className = 'say' + (tone ? ' is-' + tone : ''); }
+      function offerPost(path, body){
+        return fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/new-buyer/' + path, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(body) })
+          .then(function(response){ return response.json().catch(function(){ return {}; }).then(function(data){ if(!response.ok) throw new Error(data.message || data.error || 'That did not work. Please try again.'); return data; }); });
+      }
+      function resetOffer(){
+        proof = null; proofEmail = ''; codeSent = false; newBuyer = null;
+        document.getElementById('new-buyer-ask').hidden = false;
+        document.getElementById('new-buyer-code-row').hidden = true;
+        document.getElementById('new-buyer-code').value = '';
+        document.getElementById('new-buyer-go').textContent = 'Use this offer';
+      }
+      function askNewBuyer(){
+        if(!offerCard) return;
+        offerCard.hidden = Boolean(welcome);
+        var run = ++offerRun;
+        if(welcome || !(proof || appPass)) { newBuyer = null; return; }
+        if(promoCode) { newBuyer = null; offerSay("This offer can't be used with a promo code."); return; }
+        offerPost('quote', { proof: proof || undefined, appToken: appPass || undefined, items: readCart(), meals: mealLines(), postcode: String(form.elements.postcode.value || '').trim(), phone: String(form.elements.phone.value || '').trim() })
+          .then(function(data){
+            if(run !== offerRun) return;
+            newBuyer = data.off;
+            if(newBuyer){ document.getElementById('new-buyer-ask').hidden = true; offerSay('Added: ' + formatPrice(newBuyer.minor, newBuyer.currency) + ' off this order.', 'good'); }
+            else if(proof || data.reason) offerSay(data.reason || '');
+            renderSummary();
+          })
+          .catch(function(){ if(run === offerRun){ newBuyer = null; renderSummary(); } });
+      }
+      function setUpOffer(){
+        if(!offerCard) return;
+        var go = document.getElementById('new-buyer-go'), code = document.getElementById('new-buyer-code');
+        go.addEventListener('click', function(){
+          var email = String(form.elements.email.value || '').trim().toLowerCase();
+          if(!/^[^ @]+@[^ @]+[.][^ @]+$/.test(email)){ offerSay('Enter your email above first. We send a code to check it is you.', 'error'); form.elements.email.focus(); return; }
+          if(codeSent && !/^[0-9]{6}$/.test(code.value.trim())){ offerSay('Enter the 6-digit code from your email.', 'error'); code.focus(); return; }
+          go.disabled = true;
+          offerPost(codeSent ? 'confirm' : 'code', codeSent ? { email: email, code: code.value.trim() } : { email: email }).then(function(data){
+            if(!codeSent){
+              codeSent = true; proofEmail = email; document.getElementById('new-buyer-code-row').hidden = false; go.textContent = 'Confirm code';
+              offerSay('We sent a code to ' + email + '.'); code.focus(); return;
+            }
+            proof = data.proof; document.getElementById('new-buyer-ask').hidden = true; offerSay('Checking your basket…'); askNewBuyer();
+          }).catch(function(error){ offerSay(error.message === 'Failed to fetch' ? 'No connection. Please try again.' : error.message, 'error'); }).then(function(){ go.disabled = false; });
+        });
+        code.addEventListener('keydown', function(event){ if(event.key === 'Enter'){ event.preventDefault(); go.click(); } });
+        form.elements.email.addEventListener('input', function(){
+          if(proofEmail && String(form.elements.email.value || '').trim().toLowerCase() !== proofEmail){ resetOffer(); offerSay('You changed your email. Confirm the new one to use this offer.'); renderSummary(); }
+        });
+        form.elements.phone.addEventListener('change', askNewBuyer);
+        askNewBuyer();
+      }
+      function showDiscount(label, amount, money){
+        document.getElementById('summary-discount-row').style.display = amount > 0 ? 'flex' : 'none';
+        document.getElementById('summary-discount-label').textContent = label;
+        document.getElementById('summary-discount').textContent = '-' + money(amount);
+      }
       var form = document.getElementById('checkout-form');
+${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
       var itemsWrap = document.getElementById('checkout-items');
       function readCart(){
         try { var parsed = JSON.parse(localStorage.getItem(cartKey) || '[]'); return Array.isArray(parsed) ? parsed : []; }
@@ -1659,11 +1845,60 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
         try { return new Intl.NumberFormat('en-GB', { style:'currency', currency:String(currency || 'EUR').toUpperCase() }).format(amount / 100); }
         catch (_error) { return (amount / 100).toFixed(2) + ' ' + String(currency || 'EUR').toUpperCase(); }
       }
+      function mealLines(){ return meals ? meals.lines() : []; }
+      function delivers(){ return mealLines().some(function(line){ return line.fulfilment === 'COURIER' || (line.fulfilment === 'LOCAL_DELIVERY' && !line.group); }); }
+      /** A shared address or a collection point can have a fee, though this buyer types no address. */
+      function placeFees(){ return mealLines().some(function(line){ return line.pointId || line.group; }); }
+      function show(text){
+        var box = document.getElementById('checkout-say');
+        box.textContent = text || '';
+        box.classList.toggle('is-error', Boolean(text));
+        if(text) box.scrollIntoView({ block:'center', behavior:'smooth' });
+      }
+      /** Someone collecting a meal has no address to give, and coupons are for foodstuffs. */
+      function fitForm(hasProducts){
+        var needsAddress = hasProducts || delivers() || !mealLines().length;
+        var card = document.getElementById('address-card');
+        card.style.display = needsAddress ? '' : 'none';
+        card.querySelectorAll('input').forEach(function(input){ input.disabled = !needsAddress; });
+        document.getElementById('promo-card').style.display = hasProducts || !mealLines().length ? '' : 'none';
+      }
+      /** The server's price for the meals, with the delivery fee for this postcode. */
+      function askQuote(){
+        var lines = mealLines(), run = ++quoteRun;
+        quote = null;
+        if(!lines.length){ renderSummary(); return; }
+        var postcode = String(form.elements.postcode.value || '').trim();
+        if(delivers() && !postcode){ renderSummary(); return; }
+        fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/menu/quote', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ meals:lines, postcode:postcode }) })
+          .then(function(response){ return response.json().then(function(data){ if(run !== quoteRun) return; if(!response.ok) throw new Error(data.message); quote = data; show(''); renderSummary(); askNewBuyer(); }); })
+          .catch(function(error){ if(run !== quoteRun) return; renderSummary(); show(error && error.message && !/fetch|JSON/i.test(error.message) ? error.message : "We couldn't check your meals. Try again."); });
+      }
+      var giftBox = document.getElementById('gift-card-box');
       function renderSummary(){
         var cart = readCart();
         var subtotal = 0;
         var discount = 0;
         var currency = (products[0] && products[0].currency) || 'EUR';
+        var mealTotal = quote ? quote.groups.reduce(function(sum, group){ return sum + group.subtotalInCents; }, 0) : meals ? meals.total() : 0;
+        var mealDelivery = quote ? quote.groups.reduce(function(sum, group){ return sum + group.deliveryFeeInCents; }, 0) : 0;
+        fitForm(cart.length > 0);
+        if(giftBox) giftBox.hidden = !mealLines().length;
+        document.getElementById('mixed-note').hidden = !(cart.length && mealLines().length);
+        if(document.getElementById('allergen-row')) document.getElementById('allergen-row').hidden = !mealLines().length;
+        // The welcome offer goes on the first meal order; the server checks it again.
+        var mealOff = quote && quote.groups.length ? (welcome ? welcomeOff(quote.groups[0].subtotalInCents) : newBuyerOff()) : 0;
+        if(!cart.length && mealLines().length){
+          if(itemsWrap) itemsWrap.innerHTML = '';
+          showDiscount(welcome ? welcome.label : newBuyer ? newBuyer.label : '', mealOff, meals.money);
+          document.getElementById('summary-subtotal').textContent = meals.money(mealTotal);
+          document.getElementById('summary-delivery').textContent = quote && mealDelivery ? meals.money(mealDelivery) : delivers() ? (quote ? 'Free' : 'Add your address') : placeFees() && !quote ? 'Checking...' : mealLines().every(function(line){ return line.fulfilment === 'COLLECTION'; }) ? 'Free, you collect' : 'Free';
+          document.getElementById('summary-delivery-label').textContent = quote && mealDelivery && quote.groups.every(function(group){ return group.fulfilment === 'COLLECTION'; }) ? 'Collection point fee' : 'Delivery';
+          document.getElementById('summary-total').textContent = meals.money(mealTotal - mealOff + mealDelivery);
+          setPayLabel(quote ? 'Pay ' + meals.money(mealTotal - mealOff + mealDelivery) : 'Pay Securely');
+          return;
+        }
+        setPayLabel('Pay Securely');
         if(!cart.length){
           if(itemsWrap) itemsWrap.innerHTML = '<div class="empty-state">Your cart is empty. Go back to the store to add products.</div>';
           document.getElementById('summary-subtotal').textContent = formatPrice(0, currency);
@@ -1688,15 +1923,19 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
             ? Math.round(eligible * Number(promo.value || 0) / 100)
             : Math.min(Number(promo.value || 0), eligible);
         }
-        var discountRow = document.getElementById('summary-discount-row');
-        if(discountRow) discountRow.style.display = discount > 0 ? 'flex' : 'none';
-        var discountLabel = document.getElementById('summary-discount-label');
-        var discountValue = document.getElementById('summary-discount');
-        if(discountLabel) discountLabel.textContent = 'Coupon ' + promoCode;
-        if(discountValue) discountValue.textContent = '-' + formatPrice(discount, currency);
-        document.getElementById('summary-subtotal').textContent = formatPrice(subtotal, currency);
+        var label = 'Coupon ' + promoCode;
+        if(!promo && welcome){
+          // Meals take the welcome offer first, as on the server.
+          discount = mealLines().length ? mealOff : welcomeOff(subtotal);
+          label = welcome.label;
+        } else if(newBuyerOff() > 0){
+          discount = newBuyerOff();
+          label = newBuyer.label;
+        }
+        showDiscount(label, discount, function(amount){ return formatPrice(amount, currency); });
+        document.getElementById('summary-subtotal').textContent = formatPrice(subtotal + mealTotal, currency);
         document.getElementById('summary-delivery').textContent = 'Calculated at payment';
-        document.getElementById('summary-total').textContent = formatPrice(Math.max(0, subtotal - discount), currency);
+        document.getElementById('summary-total').textContent = formatPrice(Math.max(0, subtotal + mealTotal - discount) + mealDelivery, currency);
       }
       if(promoCode){
         fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/promo/' + encodeURIComponent(promoCode))
@@ -1704,16 +1943,26 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
           .then(function(data){ promo = data && data.promo ? data.promo : null; renderSummary(); })
           .catch(function(){ promo = null; renderSummary(); });
       }
+      if(appPass){
+        fetch('/api/web-orders/welcome-quote', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ appToken: appPass, slug: storeSlug }) })
+          .then(function(response){ return response.ok ? response.json() : { offer: null }; })
+          .then(function(data){ welcome = data && data.offer ? data.offer : null; renderSummary(); askNewBuyer(); })
+          .catch(function(){});
+      }
       fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/events', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ event:'start_checkout', source:'direct' }) }).catch(function(){});
       form?.addEventListener('submit', function(event){
         event.preventDefault();
         var cart = readCart();
-        if(!cart.length){
-          alert('Your cart is empty.');
+        show('');
+        if(!cart.length && !mealLines().length){
+          show('Your cart is empty.');
           return;
         }
         var submit = document.getElementById('checkout-submit');
-        if(submit) submit.disabled = true;
+        if(submit && submit.disabled) return;
+        var checked = document.getElementById('allergen-check');
+        if(checked && mealLines().length && !checked.checked){ show('Check the allergens in your order, then tick the box.'); checked.focus(); return; }
+        setPaying(true);
         var formData = new FormData(form);
         var payload = {
           firstName: String(formData.get('firstName') || '').trim(),
@@ -1725,34 +1974,82 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
           postcode: String(formData.get('postcode') || '').trim(),
           country: String(formData.get('country') || '').trim(),
           promoCode: promoCode || undefined,
+          sellerEmailOptIn: formData.get('sellerEmailOptIn') === 'yes',
           items: cart
         };
-        fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/checkout', {
+        // Meals only, and only sent when a code was typed.
+        if(giftBox && mealLines().length && String(form.elements.giftCardCode.value || '').trim()) payload.giftCardCode = form.elements.giftCardCode.value.trim();
+        var gift = readGift();
+        if(gift) payload.gift = gift;
+        if(appPass) payload.appToken = appPass;
+        if(newBuyerOff() > 0){ payload.newBuyerShown = true; if(proof) payload.newBuyerProof = proof; }
+        if(mealLines().length) payload.meals = mealLines();
+        startPayment(payload, true).then(function(url){
+          // Stays disabled while the payment page opens, so a second tap does nothing.
+          window.location.href = url;
+        }).catch(function(error){
+          setPaying(false);
+          if(error && error.code === 'NEW_BUYER_OFFER_GONE' && offerCard){ resetOffer(); offerSay(''); renderSummary(); }
+          show(error && error.message ? error.message : 'Could not start payment.');
+        });
+      });
+      window.addEventListener('pageshow', function(event){ if(event.persisted) setPaying(false); });
+      var payLabel = 'Pay Securely';
+      function setPayLabel(label){
+        payLabel = label;
+        var submit = document.getElementById('checkout-submit');
+        if(submit && !submit.disabled) submit.textContent = label;
+      }
+      function setPaying(on){
+        var submit = document.getElementById('checkout-submit');
+        if(!submit) return;
+        submit.disabled = on;
+        submit.textContent = on ? 'Opening secure payment…' : payLabel;
+      }
+      // ─── One key per attempt ─────────────────────────────────────────────
+      // The same order details always send the same key, so tapping Pay again,
+      // coming back from the payment page or a second tab finds the first order.
+      function readAttempt(){
+        try {
+          var saved = JSON.parse(localStorage.getItem(attemptStore) || 'null');
+          return saved && saved.key && Date.now() - saved.at < 86400000 ? saved : null;
+        } catch (_error) { return null; }
+      }
+      function fingerprint(text){
+        var a = 0xdeadbeef, b = 0x41c6ce57;
+        for(var i = 0; i < text.length; i++){ var c = text.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+        return (a >>> 0).toString(16) + (b >>> 0).toString(16);
+      }
+      function newKey(){
+        var bytes = new Uint8Array(16);
+        window.crypto.getRandomValues(bytes);
+        return Array.prototype.map.call(bytes, function(byte){ return ('0' + byte.toString(16)).slice(-2); }).join('');
+      }
+      function startPayment(payload, mayRetry){
+        var print = fingerprint(JSON.stringify(payload));
+        var saved = readAttempt();
+        var same = saved && saved.print === print;
+        var attempt = same ? saved : { key: newKey(), print: print, at: Date.now() };
+        var body = Object.assign({}, payload, { attemptKey: attempt.key });
+        if(saved && !same) body.previousAttemptKey = saved.key;
+        try { localStorage.setItem(attemptStore, JSON.stringify(attempt)); } catch (_error) {}
+        return fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/checkout', {
           method:'POST',
           headers:{ 'Content-Type':'application/json' },
-          body: JSON.stringify(payload)
-        })
-          .then(async function(response){
-            if(!response.ok){
-              var errorBody = await response.json().catch(function(){ return {}; });
-              throw new Error(errorBody.message || 'Could not start payment.');
+          body: JSON.stringify(body)
+        }).then(function(response){
+          return response.json().catch(function(){ return {}; }).then(function(data){
+            if(response.ok && data.checkoutUrl) return data.checkoutUrl;
+            if(data.code === 'CHECKOUT_ATTEMPT_CLOSED'){
+              try { localStorage.removeItem(attemptStore); } catch (_error) {}
+              if(mayRetry) return startPayment(payload, false);
             }
-            return response.json();
-          })
-          .then(function(data){
-            if(data && data.checkoutUrl){
-              window.location.href = data.checkoutUrl;
-            } else {
-              throw new Error('Checkout session did not return a payment link.');
-            }
-          })
-          .catch(function(error){
-            alert(error && error.message ? error.message : 'Could not start payment.');
-          })
-          .finally(function(){
-            if(submit) submit.disabled = false;
+            var problem = new Error(data.message || data.error || 'Could not start payment.');
+            problem.code = data.code;
+            throw problem;
           });
-      });
+        });
+      }
       // ─── Cart remove handler (event delegation) ──────────────────────────
       document.addEventListener('click', function(evt){
         var target = evt.target;
@@ -1765,6 +2062,7 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
         if(idx >= 0 && idx < cart.length) cart.splice(idx, 1);
         writeCart(cart);
         renderSummary();
+        askNewBuyer();
       });
       // ─── Promo apply handler ─────────────────────────────────────────────
       function applyPromo(){
@@ -1778,52 +2076,93 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
             return response.json();
           })
           .then(function(data){
-            if(data && data.promo){ promo = data.promo; promoCode = code; if(msg) msg.textContent = '✅ Coupon applied!'; renderSummary(); }
-            else { promo = null; promoCode = ''; if(msg) msg.textContent = '❌ Invalid code'; renderSummary(); }
+            if(data && data.promo){ promo = data.promo; promoCode = code; if(msg) msg.textContent = '✅ Coupon applied!'; renderSummary(); askNewBuyer(); }
+            else { promo = null; promoCode = ''; if(msg) msg.textContent = '❌ Invalid code'; renderSummary(); askNewBuyer(); }
           })
           .catch(function(){
-            promo = null; promoCode = ''; if(msg) msg.textContent = '❌ Invalid or expired code'; renderSummary();
+            promo = null; promoCode = ''; if(msg) msg.textContent = '❌ Invalid or expired code'; renderSummary(); askNewBuyer();
           });
       }
       document.getElementById('apply-promo')?.addEventListener('click', applyPromo);
       document.getElementById('promo-input')?.addEventListener('keydown', function(evt){ if(evt.key === 'Enter'){ evt.preventDefault(); applyPromo(); } });
+      if(meals){
+        try { if(!form.elements.postcode.value) form.elements.postcode.value = localStorage.getItem('eki_postcode') || ''; } catch (_error) {}
+        meals.mount(document.getElementById('checkout-meals'), true);
+        window.addEventListener('eki:meals', askQuote);
+        form.elements.postcode.addEventListener('change', askQuote);
+        askQuote();
+      }
       renderSummary();
+      setUpOffer();
     })();
   </script>
 </body>
 </html>`;
 }
 
-function renderConfirmationPage(store: PublicStore, order: PublicStoreTrackedOrder): string {
-  return `${baseStyles(`Order confirmed | ${store.storeName}`, `Order ${order.orderNumber} confirmed.`)}
+/** What happens next for each order. A basket for two cooking days makes two orders. */
+function renderPlacedOrder(order: PlacedOrder): string {
+  return `<div class="placed">
+      ${order.madeBy ? `<p class="confirm-sub" style="font-weight:700">Made by ${escape(order.madeBy)}</p>` : ""}
+      <span class="order-chip">${escape(order.orderNumber)}</span>
+      ${renderHandover(order)}
+      <a class="find-link" style="display:flex;align-items:center;justify-content:center;max-width:340px;min-height:48px;margin:18px auto 0" href="${escape(order.trackPath)}">Track my order</a>
+    </div>`;
+}
+
+function renderHandover(order: PublicStoreTrackedOrder): string {
+  const { handover } = order;
+  if (!handover) return "";
+  return `<div style="max-width:420px;margin:14px auto 0;padding:16px;border-radius:12px;background:#e4f2e8;color:#134f3b;text-align:left;font-size:14px;line-height:1.5">
+        <strong style="display:block;font-size:15px">${escape(handover.label)}: ${escape(handover.when)}</strong>
+        ${handover.group ? `<span style="display:block">Part of ${escape(handover.group)}</span>` : ""}
+        ${handover.place ? `<span style="display:block;font-weight:700">${escape(handover.place)}</span>` : ""}
+        ${handover.address ? `<span style="display:block">${escape(handover.address)}</span>` : ""}
+        ${handover.note ? `<span style="display:block">${escape(handover.note)}</span>` : ""}
+      </div>`;
+}
+
+function renderConfirmationPage(store: PublicStore, orders: PlacedOrder[], features: WebStoreFeatures): string {
+  return `${baseStyles(`Order confirmed | ${store.storeName}`, `Order ${orders[0].orderNumber} confirmed.`, NO_INDEX + WIDGET_STYLES + `<style>${APP_INVITE_STYLES}</style>`)}
   <div class="shell">
     ${renderTopbar(`<span class="top-btn" style="min-width:120px">Order confirmed</span>`)}
     <div class="confirm-shell">
       <div class="confirm-badge">✓</div>
-      <h1>Order confirmed</h1>
-      <p class="confirm-sub">${escape(store.storeName)} received your order.</p>
-      <span class="order-chip">${escape(order.orderNumber)}</span>
-      <div class="confirm-card">
-        <span class="pill" style="background:rgba(255,255,255,.12);color:#fff">Track this order</span>
-        <h2>Track this order in the Eki app.</h2>
-        <p class="confirm-sub" style="color:rgba(255,255,255,.82)">Get live updates, save this vendor and reorder in seconds.</p>
-        <ul class="confirm-list">
-          <li>Push notifications for every update</li>
-          <li>Save ${escape(store.storeName)} for fast reorder</li>
-          <li>Reorder your favourite items in 2 taps</li>
-          <li>App-only rewards: $5 off your next order</li>
-        </ul>
-        <button class="white-btn" type="button" onclick="window.open('https://play.google.com/store','_blank')">Download Eki App</button>
-      </div>
-      <a class="ghost-link" href="/store/${encodeURIComponent(store.storeSlug)}/track/${encodeURIComponent(order.orderNumber)}">Track on web instead →</a>
+      <h1>${orders.length > 1 ? "Orders confirmed" : "Order confirmed"}</h1>
+      <p class="confirm-sub">${orders.length > 1 && orders[0].madeBy ? "You paid once. Each kitchen has its own part of your order" : `${escape(store.storeName)} received your ${orders.length > 1 ? `${orders.length} orders, one for each time you get food` : "order"}`}. We'll email your receipt.</p>
+      ${orders.map(renderPlacedOrder).join(`<hr style="max-width:340px;margin:28px auto;border:0;border-top:1px solid #dbe7dd" />`)}
+      <!--eki-app-invite-->
+      ${renderFollow(store, features)}
+    </div>
+  </div>
+  <script>
+    // This order is paid, so the next one starts fresh.
+    try {
+      localStorage.removeItem('eki_public_store_cart_' + ${scriptJson(store.storeSlug)});
+      localStorage.removeItem('eki_public_store_meals_' + ${scriptJson(store.storeSlug)});
+      localStorage.removeItem('eki_checkout_attempt_' + ${scriptJson(store.storeSlug)});
+    } catch (_error) {}
+  </script>
+</body>
+</html>`;
+}
+
+function renderUnpaidPage(store: PublicStore, returnPath: string | null): string {
+  return `${baseStyles(`Payment not finished | ${store.storeName}`, "Payment not finished", NO_INDEX)}
+  <div class="shell">
+    ${renderTopbar(`<span class="top-btn" style="min-width:120px">Payment</span>`)}
+    <div class="confirm-shell">
+      <h1>Your payment isn't finished</h1>
+      <p class="confirm-sub">Your bank may still be checking it. If it goes through we'll email your receipt, so please don't pay twice.</p>
+      <a class="ghost-link" href="${escape(returnPath ?? `/store/${encodeURIComponent(store.storeSlug)}/checkout`)}">Back to checkout →</a>
     </div>
   </div>
 </body>
 </html>`;
 }
 
-function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder): string {
-  const steps = statusSteps(order.status).map((step) => `
+function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder, ended: "cancelled" | "refunded" | null, features: WebStoreFeatures, change: OpenDateChange | null, token: string, review = "", gift = "", again = false): string {
+  const steps = statusSteps(order).map((step) => `
     <div class="step${step.complete ? " complete" : ""}${step.active ? " active" : ""}">
       <div class="step-dot">${step.complete ? "✓" : ""}</div>
       <div>
@@ -1843,7 +2182,7 @@ function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder): st
     </div>
   `).join("");
 
-  return `${baseStyles(`Track your order | ${store.storeName}`, `Track order ${order.orderNumber}`)}
+  return `${baseStyles(`Track your order | ${store.storeName}`, `Track order ${order.orderNumber}`, NO_INDEX + (order.handover ? ORDER_ACTION_STYLES : "") + `<style>${APP_INVITE_STYLES}</style>`)}
   <style>
     .track-wrap{max-width:800px;margin:0 auto;padding:24px 10px 48px}
     .imported-card{border-radius:20px;overflow:hidden;background:#fff;border:1px solid #dbe7dd;box-shadow:0 4px 20px rgba(0,0,0,.04)}
@@ -1878,6 +2217,8 @@ function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder): st
     .vendor-details{flex:1;min-width:0}
     .vendor-details strong{font-size:13px;display:block}
     .vendor-details span{font-size:11px;color:#6b7280}
+    .again-link{display:flex;align-items:center;justify-content:center;min-height:50px;margin-top:16px;border-radius:12px;background:#134f3b;color:#fff;font-size:15px;font-weight:800;text-decoration:none}
+    .again-link:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
     .download-banner{margin-top:20px;border-radius:14px;background:#0d2a20;color:#fff;padding:24px;text-align:center}
     .download-banner h3{margin:0;font-size:16px;font-weight:800;color:#fff}
     .download-banner p{margin:6px 0 16px;font-size:12px;color:rgba(255,255,255,.7);line-height:1.5}
@@ -1892,22 +2233,26 @@ function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder): st
     <div class="track-wrap">
       <div class="imported-card">
         <div class="imported-head">
-          <div class="imported-icon">✓</div>
-          <h1>Your order has been imported</h1>
+          <div class="imported-icon">${ended ? "!" : "✓"}</div>
+          <h1>${ended ? `Your order was ${ended}` : "Your order"}</h1>
           <span class="imported-order-number">${escape(order.orderNumber)}</span>
           <div class="store-line">from ${escape(store.storeName)}</div>
         </div>
         <div class="imported-body">
-          <p class="section-label">Order Status</p>
-          <div class="timeline-simple">${steps}</div>
+          ${ended ? "" : `<p class="section-label">Order Status</p>
+          <div class="timeline-simple">${steps}</div>`}
 
-          <p class="section-label">Your Order</p>
+          ${gift}
+          ${ended ? "" : renderHandover(order) + renderOrderActions(order.handover, change, order.items.map((item) => ({ id: item.productId, name: item.name })), token)}
+          ${review}
+          <p class="section-label"${order.handover ? ` style="margin-top:24px"` : ""}>Your Order</p>
           <div class="order-summary-box">
             <h3>Items</h3>
             ${summaryItems}
             <div class="summary-line"><span>Subtotal</span><span>${escape(formatMoney(order.subtotal, order.currency))}</span></div>
-            <div class="summary-line"><span>Delivery</span><span>${order.delivery === 0 ? "Free" : escape(formatMoney(order.delivery, order.currency))}</span></div>
+            <div class="summary-line"><span>${order.handover?.kind === "COLLECTION" && order.delivery > 0 ? "Collection point fee" : "Delivery"}</span><span>${order.handover?.kind === "COLLECTION" && order.delivery === 0 ? "You collect" : order.delivery === 0 ? "Free" : escape(formatMoney(order.delivery, order.currency))}</span></div>
             <div class="summary-line total"><span>Total</span><span>${escape(formatMoney(order.total, order.currency))}</span></div>
+            ${order.giftCardPaid ? `<div class="summary-line"><span>Paid with a gift card</span><span>${escape(formatMoney(order.giftCardPaid, order.currency))}</span></div>` : ""}
           </div>
 
           <div class="vendor-info">
@@ -1917,23 +2262,27 @@ function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder): st
               <span>${escape([store.city, store.country].filter(Boolean).join(", "))}</span>
             </div>
           </div>
+          ${again ? `<a class="again-link" href="/order-again/${encodeURIComponent(token)}">Order again</a>` : ""}
+          ${renderOrderHelp(store, features, token)}
         </div>
       </div>
 
-      <div class="download-banner">
+      ${!ended && (order.handover?.ready || order.status === "dispatched" || order.status === "in_transit")
+        ? renderTrackInvite(order.id, true, features)
+        : features.appPrompts ? `<div class="download-banner">
         <h3>Get live updates</h3>
         <p>Download the Eki app to track your order, save vendors and reorder in seconds.</p>
         <div class="download-buttons">
-          <a class="dl-btn" href="https://apps.apple.com/app/id6776307497">
+          <a class="dl-btn" href="${APP_STORE_URL}">
             <span>Download on the</span>
             <span>App Store</span>
           </a>
-          <a class="dl-btn alt" href="https://play.google.com/store/apps/details?id=com.ekiapp.mobile">
+          <a class="dl-btn alt" href="${PLAY_STORE_URL}">
             <span>Get it on</span>
             <span>Google Play</span>
           </a>
         </div>
-      </div>
+      </div>` : ""}
     </div>
   </div>
 </body>
@@ -1947,6 +2296,19 @@ function renderNotFound(slug: string): string {
       <h1 style="margin:0 0 10px;font-size:32px">Store not found</h1>
       <p style="margin:0 0 18px">The store <strong>${escape(slug)}</strong> could not be found or is currently unavailable.</p>
       <a class="find-link" href="/">Back to Eki</a>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+function renderOrderNotFound(): string {
+  return `${baseStyles("Order not found | Eki", "Order not found", NO_INDEX)}
+  <div class="shell" style="display:flex;align-items:center;justify-content:center;min-height:100vh">
+    <div class="empty-state" style="max-width:460px">
+      <h1 style="margin:0 0 10px;font-size:28px">We can't open this order</h1>
+      <p style="margin:0 0 18px">Use the link in your receipt email, or find your order with the email you used at checkout.</p>
+      <a class="find-link" href="/find-order">Find my order</a>
     </div>
   </div>
 </body>
@@ -1973,10 +2335,6 @@ function parseProductId(request: Request): string {
   return String(request.params.productId ?? "").trim();
 }
 
-function parseOrderNumber(request: Request): string {
-  return String(request.params.orderNumber ?? "").trim();
-}
-
 export async function getPublicStorePage(request: Request, response: Response): Promise<void> {
   const slug = parseSlug(request);
   response.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -1988,28 +2346,58 @@ export async function getPublicStorePage(request: Request, response: Response): 
   }
 
   try {
-    const [store, productsResult, rates] = await Promise.all([
+    const [store, productsResult, rates, menu, stalls, together] = await Promise.all([
       publicStoresService.getStoreBySlug(slug),
       publicStoresService.listStoreProducts(slug, { limit: PAGE_PRODUCTS_LIMIT }),
       getExchangeRates(),
+      publicStoresService.getMenu(slug, { cookie: request.headers.cookie }),
+      publicStoresService.getStalls(slug),
+      publicStoresService.getTogether(slug),
     ]);
-    const page = renderStorePage(store, productsResult.items);
-    const storeCurrency = productsResult.items[0]?.currency ?? "GBP";
-    response.status(200).send(page.replace("</body>", renderRatesInit(rates, storeCurrency) + "</body>"));
+    const services = await homeCookPageData.services(store.vendorId);
+    // Dates fill up quickly, so a page with a menu or bookings is kept for less time.
+    if (menu || services || stalls.length + together.length > 0) response.setHeader("Cache-Control", inEarlyWindow(menu) ? "private, no-store" : MENU_CACHE);
+    const page = renderStorePage(store, productsResult.items, await loadWebStoreFeatures(store), menu, services, stalls, together, await renderReviewList({ vendorId: store.vendorId }, menu?.kitchen.dateLocale ?? "en-GB"));
+    const storeCurrency = productsResult.items[0]?.currency ?? menu?.currency ?? "GBP";
+    response.status(200).send(page.replace("</body>", renderRatesInit(rates, storeCurrency) + (await renderMadeWithEki(store)) + "</body>"));
   } catch (error) {
-    const status = (error as { statusCode?: number }).statusCode ?? 500;
-    response.status(status === 404 ? 404 : 500).send(status === 404 ? renderNotFound(slug) : renderError());
+    const status = pageFailure(request, response, error);
+    response.status(status).send(status === 404 ? renderNotFound(slug) : renderError());
   }
 }
 
-export async function getPublicStoreDirectoryPage(_request: Request, response: Response): Promise<void> {
+export async function getPublicStoreMealPage(request: Request, response: Response): Promise<void> {
+  const slug = parseSlug(request);
+  response.setHeader("Content-Type", "text/html; charset=utf-8");
+  response.setHeader("Cache-Control", MENU_CACHE);
+  try {
+    const [store, menu, rates] = await Promise.all([publicStoresService.getStoreBySlug(slug), publicStoresService.getMenu(slug, { cookie: request.headers.cookie }), getExchangeRates()]);
+    const meal = menu?.meals.find((entry) => entry.id === String(request.params.mealId ?? ""));
+    if (inEarlyWindow(menu)) response.setHeader("Cache-Control", "private, no-store");
+    if (!menu || !meal) {
+      response.status(404).send(renderNotFound(slug));
+      return;
+    }
+    const [features, kit] = await Promise.all([loadWebStoreFeatures(store), kitForDish(store.vendorId, meal.id).catch(() => null)]);
+    const lock = await mealLock(request, store, menu);
+    if (lock) response.setHeader("Cache-Control", "private, no-store");
+    const page = renderMealPage(store, menu, meal, features, kit, lock, await renderReviewList({ productId: meal.id }, menu.kitchen.dateLocale));
+    response.status(200).send(page.replace("</body>", renderRatesInit(rates, menu.currency) + (await renderMadeWithEki(store)) + "</body>"));
+  } catch (error) {
+    const status = pageFailure(request, response, error);
+    response.status(status).send(status === 404 ? renderNotFound(slug) : renderError());
+  }
+}
+
+export async function getPublicStoreDirectoryPage(request: Request, response: Response): Promise<void> {
   response.setHeader("Content-Type", "text/html; charset=utf-8");
   response.setHeader("Cache-Control", "public, max-age=60, s-maxage=300");
 
   try {
     const stores = await publicStoresService.listPublicStores();
     response.status(200).send(renderStoreDirectoryPage(stores));
-  } catch {
+  } catch (error) {
+    pageFailure(request, response, error);
     response.status(500).send(renderError());
   }
 }
@@ -2026,11 +2414,11 @@ export async function getPublicStoreProductPage(request: Request, response: Resp
       publicStoresService.getStoreProductById(slug, productId),
       getExchangeRates(),
     ]);
-    const page = renderProductPage(store, product);
+    const page = renderProductPage(store, product, await loadWebStoreFeatures(store));
     response.status(200).send(page.replace("</body>", renderRatesInit(rates, product.currency) + "</body>"));
   } catch (error) {
-    const status = (error as { statusCode?: number }).statusCode ?? 500;
-    response.status(status === 404 ? 404 : 500).send(status === 404 ? renderNotFound(slug) : renderError());
+    const status = pageFailure(request, response, error);
+    response.status(status).send(status === 404 ? renderNotFound(slug) : renderError());
   }
 }
 
@@ -2040,15 +2428,16 @@ export async function getPublicStoreCartPage(request: Request, response: Respons
   response.setHeader("Cache-Control", "no-store");
 
   try {
-    const [store, productsResult] = await Promise.all([
+    const [store, productsResult, menu] = await Promise.all([
       publicStoresService.getStoreBySlug(slug),
       publicStoresService.listStoreProducts(slug, { limit: PAGE_PRODUCTS_LIMIT }),
+      publicStoresService.getMenu(slug, { cookie: request.headers.cookie }),
     ]);
-    const page = renderCartPage(store, productsResult.items);
+    const page = renderCartPage(store, productsResult.items, menu);
     response.status(200).send(page);
   } catch (error) {
-    const status = (error as { statusCode?: number }).statusCode ?? 500;
-    response.status(status === 404 ? 404 : 500).send(status === 404 ? renderNotFound(slug) : renderError());
+    const status = pageFailure(request, response, error);
+    response.status(status).send(status === 404 ? renderNotFound(slug) : renderError());
   }
 }
 
@@ -2058,18 +2447,19 @@ export async function getPublicStoreCheckoutPage(request: Request, response: Res
   response.setHeader("Cache-Control", "no-store");
 
   try {
-    const [store, productsResult, rates] = await Promise.all([
+    const [store, productsResult, rates, menu] = await Promise.all([
       publicStoresService.getStoreBySlug(slug),
       publicStoresService.listStoreProducts(slug, { limit: PAGE_PRODUCTS_LIMIT }),
       getExchangeRates(),
+      publicStoresService.getMenu(slug, { cookie: request.headers.cookie }),
     ]);
     const promoParam = typeof request.query.promo === "string" ? request.query.promo : undefined;
-    let page = renderCheckoutPage(store, productsResult.items, request.query.cancelled === "true", promoParam);
-    const storeCurrency = productsResult.items[0]?.currency ?? "GBP";
+    const page = renderCheckoutPage(store, productsResult.items, request.query.cancelled === "true", promoParam, await loadWebStoreFeatures(store), menu, menu ? await giftCardBox(menu.currency) : "");
+    const storeCurrency = productsResult.items[0]?.currency ?? menu?.currency ?? "GBP";
     response.status(200).send(page.replace("</body>", renderRatesInit(rates, storeCurrency) + "</body>"));
   } catch (error) {
-    const status = (error as { statusCode?: number }).statusCode ?? 500;
-    response.status(status === 404 ? 404 : 500).send(status === 404 ? renderNotFound(slug) : renderError());
+    const status = pageFailure(request, response, error);
+    response.status(status).send(status === 404 ? renderNotFound(slug) : renderError());
   }
 }
 
@@ -2085,35 +2475,73 @@ export async function getPublicStoreConfirmedPage(request: Request, response: Re
   }
 
   try {
-    const [store, order, rates] = await Promise.all([
+    const [store, { paid, orders, returnPath }, rates] = await Promise.all([
       publicStoresService.getStoreBySlug(slug),
-      publicStoresService.getStoreOrderByCheckoutSession(slug, sessionId),
+      publicStoresService.getStoreOrdersByCheckoutSession(slug, sessionId),
       getExchangeRates(),
     ]);
-    const page = renderConfirmationPage(store, order);
-    response.status(200).send(page.replace("</body>", renderRatesInit(rates, order.currency) + "</body>"));
+    const features = await loadWebStoreFeatures(store);
+    let page = paid ? renderConfirmationPage(store, orders, features) : renderUnpaidPage(store, returnPath);
+    if (paid) {
+      const invite = await renderConfirmationInvite(store, orders.map((order) => order.id), features).catch(() => "");
+      // A function, so "$" in a store name or price is never read as a replace pattern.
+      page = page.replace("<!--eki-app-invite-->", () => invite);
+    }
+    if (paid) {
+      const pot = await renderFillThePot(slug, orders.map((order) => order.id)).catch(() => "");
+      if (pot) page = page.replace("We'll email your receipt.</p>", `We'll email your receipt.</p>${pot}`);
+      const gift = await payerGiftSection(orders[0].id, true).catch(() => "");
+      if (gift) page = page.replace("We'll email your receipt.</p>", () => `We'll email your receipt.</p>${gift}`);
+    }
+    response.status(200).send(page.replace("</body>", renderRatesInit(rates, orders[0].currency) + (await renderMadeWithEki(store)) + "</body>"));
   } catch (error) {
-    const status = (error as { statusCode?: number }).statusCode ?? 500;
-    response.status(status === 404 ? 404 : 500).send(status === 404 ? renderNotFound(slug) : renderError());
+    const status = pageFailure(request, response, error);
+    response.status(status).send(status === 404 ? renderNotFound(slug) : renderError());
   }
 }
 
-export async function getPublicStoreTrackedOrderPage(request: Request, response: Response): Promise<void> {
-  const slug = parseSlug(request);
-  const orderNumber = parseOrderNumber(request);
+/** The order page behind a private link. Every wrong or changed link looks the same: not found. */
+export async function getPrivateTrackPage(request: Request, response: Response): Promise<void> {
   response.setHeader("Content-Type", "text/html; charset=utf-8");
   response.setHeader("Cache-Control", "no-store");
+  response.setHeader("Referrer-Policy", "no-referrer");
+  response.setHeader("X-Robots-Tag", "noindex");
 
-  try {
-    const [store, order, rates] = await Promise.all([
-      publicStoresService.getStoreBySlug(slug),
-      publicStoresService.getStoreOrderByNumber(slug, orderNumber),
-      getExchangeRates(),
-    ]);
-    const page = renderTrackPage(store, order);
-    response.status(200).send(page.replace("</body>", renderRatesInit(rates, order.currency) + "</body>"));
-  } catch (error) {
-    const status = (error as { statusCode?: number }).statusCode ?? 500;
-    response.status(status === 404 ? 404 : 500).send(status === 404 ? renderNotFound(slug) : renderError());
+  const orderId = readOrderTrackToken(String(request.params.token ?? ""));
+  if (!orderId) {
+    response.status(404).send(renderOrderNotFound());
+    return;
   }
+  try {
+    // Bookings and event tickets have their own private pages.
+    const linked = await homeCookPageData.linkedOrder(orderId);
+    if (linked?.bookingId) {
+      response.redirect(302, bookingPath(linked.bookingId));
+      return;
+    }
+    if (linked?.sessionId) {
+      const tickets = await experiencesService.ticketsFor(orderId);
+      if (tickets) {
+        const host = linked.vendorId ? await prisma.vendor.findUnique({ where: { id: linked.vendorId }, select: { storeName: true, storeSlug: true } }) : null;
+        const finished = tickets.end <= new Date() || tickets.sessionStatus === "CANCELLED";
+        response.status(200).send(renderTicketPage(tickets, String(request.params.token), host?.storeName ?? "", linked.orderNumber, {
+          storeSlug: host?.storeSlug ?? "", review: tickets.paid ? await renderReviewSection(orderId, String(request.params.token)) : "",
+          more: finished && linked.vendorId ? await moreEvents(linked.vendorId, "") : [],
+        }));
+        return;
+      }
+    }
+    const { store, order, ended, dateChange } = await publicStoresService.getStoreOrderById(orderId);
+    const page = renderTrackPage(store, order, ended, await loadWebStoreFeatures(store), dateChange, String(request.params.token), ended ? "" : await renderReviewSection(orderId, String(request.params.token)), ended || order.status === "delivered" ? "" : await payerGiftSection(orderId).catch(() => ""), (ended !== null || order.status === "delivered") && (await canOrderAgain(orderId)));
+    response.status(200).send(page.replace("</body>", renderRatesInit(await getExchangeRates(), order.currency) + (await renderMadeWithEki(store)) + "</body>"));
+  } catch (error) {
+    const status = pageFailure(request, response, error);
+    response.status(status).send(status === 404 ? renderOrderNotFound() : renderError());
+  }
+}
+
+/** Old addresses held only the short order number, which anyone could guess. They now ask for an emailed code. */
+export function redirectToFindOrder(_request: Request, response: Response): void {
+  response.setHeader("Cache-Control", "no-store");
+  response.redirect(302, "/find-order");
 }

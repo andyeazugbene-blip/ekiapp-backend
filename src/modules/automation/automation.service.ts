@@ -314,6 +314,12 @@ async function isEligible(
     return { eligible: false, reason: "no_marketing_consent" };
   }
 
+  // A buyer who stopped this store's messages gets none of its reminders either.
+  if (input.requiresMarketingConsent && input.vendorId) {
+    const stopped = await prisma.sellerPermission.findFirst({ where: { vendorId: input.vendorId, userId: input.recipientUserId, status: "WITHDRAWN" }, select: { id: true } });
+    if (stopped) return { eligible: false, reason: "stopped_by_buyer" };
+  }
+
   if (input.vendorId) {
     const setting = await prisma.vendorAutomationSetting.findUnique({
       where: { vendorId_type: { vendorId: input.vendorId, type: input.type } },
@@ -410,7 +416,7 @@ export async function vendorTrialEndingStillEligible(input: ScheduleAutomationIn
     && Number.isFinite(scheduledFor) && trialEnd - scheduledFor === 7 * 24 * 60 * 60 * 1000
     && scheduledFor <= now && dueAge <= 5 * 60 * 1000 && trialEnd > now
     && vendor && vendor.userId === input.recipientUserId && !vendor.isSuspended
-    && recipient?.role === "VENDOR" && !recipient.isSuspended);
+    && recipient && !recipient.isSuspended);
 }
 
 function dayBucket(): string {
@@ -466,6 +472,14 @@ async function recordSuppression(input: ScheduleAutomationInput, reason: string,
  * communicationService actually dispatched (== "handed to provider"; a
  * provider delivery receipt is shown separately, never assumed).
  */
+/** M14: the seller's own message for a reminder, sent under the store's name. */
+async function sellerWording(vendorId: string, type: AutomationType): Promise<{ title: string; body: string } | undefined> {
+  if (!CONFIGURABLE_TYPES.has(type)) return undefined;
+  const setting = await prisma.vendorAutomationSetting.findUnique({ where: { vendorId_type: { vendorId, type } }, select: { config: true, vendor: { select: { storeName: true } } } });
+  const message = (setting?.config as { message?: unknown } | null | undefined)?.message;
+  return typeof message === "string" && message && setting?.vendor ? { title: setting.vendor.storeName, body: message } : undefined;
+}
+
 async function dispatchRun(
   run: { id: string; dedupeKey: string },
   params: { type: AutomationType; recipientUserId: string; data?: Record<string, unknown> | null; policy?: ScheduleAutomationInput },
@@ -501,7 +515,9 @@ async function dispatchRun(
   const startedAt = new Date(Date.now() - 1000);
   const eventKey = automationEventKey(params.type);
   try {
+    const wording = params.policy?.vendorId ? await sellerWording(params.policy.vendorId, params.type) : undefined;
     const result = await communicationService.send({
+      ...(wording ? { wording } : {}),
       eventKey,
       recipientId: params.recipientUserId,
       recipientEmail: recipient?.email ?? undefined,
@@ -782,16 +798,26 @@ export const automationService = {
   async listVendorAutomations(vendorId: string) {
     const settings = await prisma.vendorAutomationSetting.findMany({ where: { vendorId } });
     const settingByType = new Map(settings.map((s) => [s.type, s]));
+    const counts = await prisma.automationRun.groupBy({
+      by: ["type"],
+      where: { vendorId, status: "SENT", isTest: false, sentAt: { gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) } },
+      _count: { _all: true },
+    });
+    const sentByType = new Map((counts ?? []).map((row) => [row.type, row._count._all]));
 
     // Vendor-controlled automations (8): vendor sees toggle + config
     const vendorControlled = VENDOR_TOGGLEABLE_AUTOMATION_TYPES.map((type) => {
       const setting = settingByType.get(type);
+      const { message, ...numbers } = (setting?.config ?? {}) as Record<string, unknown>;
       return {
+        sentLast30Days: sentByType.get(type) ?? 0,
+        // Only these three can carry the seller's own words.
+        ...(CONFIGURABLE_TYPES.has(type) ? { message: typeof message === "string" ? message : null } : {}),
         type,
         managedByEki: false,
         enabled: setting?.enabled ?? true,
         description: DEFAULT_TEMPLATES[type].body,
-        config: CONFIGURABLE_TYPES.has(type) ? { ...DEFAULT_CONFIG[type], ...(setting?.config as object | undefined) } : null,
+        config: CONFIGURABLE_TYPES.has(type) ? { ...DEFAULT_CONFIG[type], ...numbers } : null,
       };
     });
 
@@ -806,7 +832,7 @@ export const automationService = {
     return [...vendorControlled, ...ekiManaged];
   },
 
-  async setVendorAutomation(vendorId: string, type: AutomationType, enabled: boolean, config?: Record<string, number>) {
+  async setVendorAutomation(vendorId: string, type: AutomationType, enabled: boolean, config?: Record<string, number>, message?: string | null) {
     // Final Client Decision 4: Eki-managed types must NOT expose vendor toggles.
     if ((EKI_MANAGED_AUTOMATION_TYPES as AutomationType[]).includes(type)) {
       throw new Error(`${type} is managed by Eki and cannot be toggled by vendors`);
@@ -815,7 +841,15 @@ export const automationService = {
       throw new Error(`${type} is not a vendor-configurable automation type`);
     }
     const data: { enabled: boolean; config?: object } = { enabled };
-    if (config && CONFIGURABLE_TYPES.has(type)) data.config = config;
+    if ((config || message !== undefined) && CONFIGURABLE_TYPES.has(type)) {
+      const saved = message === undefined || !config
+        ? ((await prisma.vendorAutomationSetting.findUnique({ where: { vendorId_type: { vendorId, type } }, select: { config: true } }))?.config as Record<string, unknown> | null | undefined) ?? {}
+        : {};
+      const words = message === undefined ? saved.message : message;
+      const { message: _old, ...numbers } = config ?? saved;
+      // Changing the timing keeps the seller's words, and the other way round.
+      data.config = { ...numbers, ...(words ? { message: words } : {}) };
+    }
     return prisma.vendorAutomationSetting.upsert({
       where: { vendorId_type: { vendorId, type } },
       update: data,

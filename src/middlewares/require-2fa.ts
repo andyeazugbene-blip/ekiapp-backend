@@ -1,12 +1,11 @@
 import type { NextFunction, Request, Response } from "express";
 
-import bcrypt from "bcryptjs";
-import { authenticator } from "otplib";
 import { Prisma } from "@prisma/client";
 
 import { prisma } from "../lib/prisma";
 import { logger } from "../lib/logger";
 import { AppError } from "../shared/errors/app-error";
+import { checkAdminCode } from "../shared/utils/admin-code";
 import { isAdmin2faEnforced } from "../config/admin-2fa";
 
 /**
@@ -67,28 +66,10 @@ export async function require2fa(request: Request, _response: Response, next: Ne
     return;
   }
 
-  // Try TOTP
-  const totpValid = authenticator.check(code, record.secret);
-  if (totpValid) {
-    next();
-    return;
+  try {
+    const kind = await checkAdminCode(record, code, { backup: true });
+    next(kind ? undefined : new AppError("Invalid 2FA code", 403, null, "2FA_INVALID"));
+  } catch (error) {
+    next(error);
   }
-
-  // Try backup code
-  for (let i = 0; i < record.backupCodes.length; i++) {
-    const match = await bcrypt.compare(code, record.backupCodes[i]);
-    if (match) {
-      // Consume the backup code
-      const updated = [...record.backupCodes];
-      updated.splice(i, 1);
-      await prisma.adminTwoFactor.update({
-        where: { id: record.id },
-        data: { backupCodes: updated },
-      });
-      next();
-      return;
-    }
-  }
-
-  next(new AppError("Invalid 2FA code", 403, null, "2FA_INVALID"));
 }

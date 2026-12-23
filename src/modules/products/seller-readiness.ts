@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
+import { assertNoBreak } from "../vendors/store-break";
 import { AppError } from "../../shared/errors/app-error";
 import { adminPlatformSettingsService } from "../admin/admin-platform-settings.service";
 import { launchSettingsService } from "../admin/launch-settings.service";
@@ -129,7 +130,9 @@ export async function assertVendorsPurchasable(
   vendorIds: string[],
   client: Prisma.TransactionClient | PrismaClient = prisma,
 ): Promise<void> {
-  if (vendorIds.length === 0 || !(await isSellerReadinessGateActive())) return;
+  if (vendorIds.length === 0) return;
+  await assertNoBreak(vendorIds, client);
+  if (!(await isSellerReadinessGateActive())) return;
   const unique = Array.from(new Set(vendorIds));
   const [vendors, paused] = await Promise.all([
     client.vendor.findMany({ where: { id: { in: unique } }, select: SELLER_READINESS_SELECT }),

@@ -12,12 +12,13 @@
  * (never auto-clawed-back), and the new refund guard against a DISPUTED
  * order.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
 import { Prisma } from "@prisma/client";
 
 vi.mock("../lib/prisma", () => ({
   prisma: {
     order: { findUnique: vi.fn(), update: vi.fn() },
+    purchasedGiftCard: { findFirst: async () => null },
     webhookEvent: { create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     stripeDispute: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), upsert: vi.fn() },
     $transaction: vi.fn(),
@@ -35,6 +36,7 @@ vi.mock("../lib/logger", () => ({
 
 vi.mock("../lib/email-queue", () => ({ enqueueEmail: vi.fn().mockResolvedValue(undefined) }));
 
+import { enqueueEmail } from "../lib/email-queue";
 import { prisma } from "../lib/prisma";
 import { stripe } from "../lib/stripe";
 import { stripeWebhookService } from "../modules/stripe/stripe.service";
@@ -46,6 +48,7 @@ beforeEach(() => vi.clearAllMocks());
 
 function mockTxCreated(overrides: Record<string, unknown> = {}) {
   return {
+    purchasedGiftCard: { findFirst: async () => null },
     webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
     checkout: { findUnique: vi.fn().mockResolvedValue(null) },
     communityBuyPaymentAuthorisation: { findUnique: vi.fn().mockResolvedValue(null) },
@@ -107,6 +110,37 @@ describe("charge.dispute.created — freezes affected orders", () => {
   });
 });
 
+describe("charge.dispute.created — a run that lost a race", () => {
+  const paid = { checkout: { findUnique: vi.fn(async () => ({ id: "co_race", buyerId: "buyer-1", orders: [{ id: "order-race", status: "PAID" }] })) } };
+  const lostRace = () => new Prisma.PrismaClientKnownRequestError("write conflict", { code: "P2034", clientVersion: "test" });
+  beforeEach(() => {
+    vi.stubEnv("OPS_ALERT_EMAIL", "ops@example.test");
+    constructEvent.mockReturnValue({
+      id: "evt_race", type: "charge.dispute.created",
+      data: { object: { id: "dp_race", payment_intent: "pi_race", amount: 5000, currency: "gbp", reason: "fraudulent", status: "needs_response" } },
+    });
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("runs again and alerts operations once", async () => {
+    m.$transaction
+      .mockImplementationOnce(async (cb: any) => { await cb(mockTxCreated(paid)); throw lostRace(); })
+      .mockImplementationOnce(async (cb: any) => cb(mockTxCreated(paid)));
+    await stripeWebhookService.handleWebhook({ signature: "sig", rawBody: Buffer.from("body") });
+    expect(m.$transaction).toHaveBeenCalledTimes(2);
+    expect(enqueueEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends nothing when the twin message saved the dispute first", async () => {
+    const taken = new Prisma.PrismaClientKnownRequestError("taken", { code: "P2002", clientVersion: "test", meta: { target: ["stripeEventId"] } });
+    m.$transaction
+      .mockImplementationOnce(async (cb: any) => { await cb(mockTxCreated(paid)); throw lostRace(); })
+      .mockImplementationOnce(async (cb: any) => cb(mockTxCreated({ ...paid, webhookEvent: { create: vi.fn().mockRejectedValue(taken), update: vi.fn() } })));
+    await stripeWebhookService.handleWebhook({ signature: "sig", rawBody: Buffer.from("body") });
+    expect(enqueueEmail).not.toHaveBeenCalled();
+  });
+});
+
 describe("charge.dispute.closed — WON restores the pre-dispute status", () => {
   it("restores the order to whatever it was before the dispute froze it", async () => {
     constructEvent.mockReturnValue({
@@ -117,6 +151,7 @@ describe("charge.dispute.closed — WON restores the pre-dispute status", () => 
     const orderUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
     const disputeUpdate = vi.fn().mockResolvedValue({});
     m.$transaction.mockImplementation(async (cb: any) => cb({
+      purchasedGiftCard: { findFirst: async () => null },
       webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
       stripeDispute: {
         findUnique: vi.fn().mockResolvedValue({
@@ -151,6 +186,7 @@ describe("charge.dispute.closed — LOST marks REFUNDED and flags already-releas
     const orderUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
     const walletTxFindFirst = vi.fn().mockResolvedValue({ id: "wtx-1" }); // earnings already released
     m.$transaction.mockImplementation(async (cb: any) => cb({
+      purchasedGiftCard: { findFirst: async () => null },
       webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
       stripeDispute: {
         findUnique: vi.fn().mockResolvedValue({
@@ -182,6 +218,7 @@ describe("charge.dispute.closed — LOST marks REFUNDED and flags already-releas
 
     const walletTxFindFirst = vi.fn().mockResolvedValue(null); // never released
     m.$transaction.mockImplementation(async (cb: any) => cb({
+      purchasedGiftCard: { findFirst: async () => null },
       webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
       stripeDispute: {
         findUnique: vi.fn().mockResolvedValue({
@@ -210,6 +247,7 @@ describe("charge.dispute.closed — idempotency and out-of-order delivery", () =
 
     const orderUpdateMany = vi.fn();
     m.$transaction.mockImplementation(async (cb: any) => cb({
+      purchasedGiftCard: { findFirst: async () => null },
       webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
       stripeDispute: {
         findUnique: vi.fn().mockResolvedValue({
@@ -237,6 +275,7 @@ describe("charge.dispute.closed — idempotency and out-of-order delivery", () =
     });
     const orderUpdateMany = vi.fn();
     m.$transaction.mockImplementation(async (cb: any) => cb({
+      purchasedGiftCard: { findFirst: async () => null },
       webhookEvent: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) },
       checkout: { findUnique: vi.fn().mockResolvedValue(null) },
       stripeDispute: { findUnique: vi.fn().mockResolvedValue(null), create: disputeCreate, update: vi.fn().mockResolvedValue({}) },
@@ -261,6 +300,7 @@ describe("charge.dispute.closed — idempotency and out-of-order delivery", () =
     });
 
     m.$transaction.mockImplementation(async (cb: any) => cb({
+      purchasedGiftCard: { findFirst: async () => null },
       webhookEvent: {
         create: vi.fn().mockRejectedValue(new Prisma.PrismaClientKnownRequestError("Unique constraint", { code: "P2002", clientVersion: "6.0.0" })),
       },

@@ -4,6 +4,9 @@ import { isDemoPaymentMethod } from "../../shared/test-accounts";
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
 import { AppError } from "../../shared/errors/app-error";
+import { forgetBuyer } from "../growth/forget-buyer";
+import { mealPlansService } from "../home-cook/meal-plans.service";
+import { eraseKitchen, evidenceKeysOf, removeUnusedEvidence } from "../home-cook/home-cook-records";
 
 /**
  * GET /api/me/data-export
@@ -24,7 +27,18 @@ export async function dataExport(request: Request, response: Response): Promise<
       role: true,
       referralCode: true,
       createdAt: true,
+      vendor: {
+        select: {
+          homeCookProfile: true,
+          homeCookChecks: { select: { key: true, status: true, reference: true, effectiveOn: true, expiresOn: true, submittedAt: true } },
+        },
+      },
+      vendorFollows: { select: { createdAt: true, vendor: { select: { storeName: true } } }, orderBy: { createdAt: "desc" } },
+      sellerPermissions: {
+        select: { channel: true, status: true, wording: true, grantedAt: true, withdrawnAt: true, vendor: { select: { storeName: true } } },
+      },
       orders: {
+        where: { guestLinkPending: false },
         select: { id: true, orderNumber: true, status: true, totalAmount: true, currency: true, createdAt: true },
         orderBy: { createdAt: "desc" },
       },
@@ -52,6 +66,9 @@ export async function dataExport(request: Request, response: Response): Promise<
     },
     orders: user.orders,
     notifications: user.notifications,
+    kitchen: user.vendor?.homeCookProfile ? { ...user.vendor.homeCookProfile, checks: user.vendor.homeCookChecks } : null,
+    followedStores: user.vendorFollows,
+    sellerMarketingPermissions: user.sellerPermissions,
   });
 }
 
@@ -90,6 +107,10 @@ export async function deleteAccount(request: Request, response: Response): Promi
   if (pendingOrders > 0) {
     throw new AppError("Cannot delete account with pending orders. Please wait for all orders to complete.", 400);
   }
+  const bookedAsGuest = await prisma.serviceBooking.count({ where: { buyerId: userId, status: "BOOKED" } });
+  if (bookedAsGuest > 0) {
+    throw new AppError("Cannot delete account with a booking still to come. Cancel it or wait until it has taken place.", 400);
+  }
 
   const vendor = await prisma.vendor.findUnique({ where: { userId }, select: { id: true } });
   if (vendor) {
@@ -98,6 +119,14 @@ export async function deleteAccount(request: Request, response: Response): Promi
     });
     if (pendingPayouts > 0) {
       throw new AppError("Cannot delete account with a payout still pending. Please wait for it to be paid out first.", 400);
+    }
+    // Home Cook: guests who have booked or bought seats must not lose their host.
+    const [bookedParties, upcomingEvents] = await Promise.all([
+      prisma.serviceBooking.count({ where: { vendorId: vendor.id, status: "BOOKED" } }),
+      prisma.experienceSession.count({ where: { vendorId: vendor.id, status: "OPEN", date: { gte: new Date(Date.now() - 864e5) } } }),
+    ]);
+    if (bookedParties > 0 || upcomingEvents > 0) {
+      throw new AppError("Cannot delete account while you have booked parties or open event dates. Finish or cancel them first.", 400);
     }
   }
 
@@ -124,6 +153,9 @@ export async function deleteAccount(request: Request, response: Response): Promi
     throw new AppError("Cannot delete account with an active Community Buy pledge. Wait for the campaign to close, or withdraw your pledge first.", 400);
   }
 
+  await mealPlansService.closeFor({ buyerId: userId });
+  if (vendor) await mealPlansService.closeFor({ vendorId: vendor.id });
+
   // Stripe detach is an external API call — read which payment methods exist
   // before the transaction, detach them after it commits (best-effort, same
   // pattern as payment-methods.service.ts's remove()).
@@ -131,6 +163,8 @@ export async function deleteAccount(request: Request, response: Response): Promi
     where: { buyerId: userId },
     select: { stripePaymentMethodId: true },
   });
+
+  const kitchenDocuments = vendor ? await evidenceKeysOf(vendor.id) : [];
 
   await prisma.$transaction(async (tx) => {
     // Stop future recurring charges (Regular Deliveries) before the saved
@@ -151,6 +185,7 @@ export async function deleteAccount(request: Request, response: Response): Promi
     // A vendor "deleting their account" must not leave their public
     // storefront live and discoverable.
     if (vendor) {
+      await eraseKitchen(vendor.id, tx);
       await tx.vendor.update({ where: { id: vendor.id }, data: { isSuspended: true } });
       await tx.product.updateMany({ where: { vendorId: vendor.id, isActive: true }, data: { isActive: false } });
     }
@@ -172,8 +207,16 @@ export async function deleteAccount(request: Request, response: Response): Promi
 
     // Delete non-financial personal data
     await tx.notification.deleteMany({ where: { userId } });
+    await tx.vendorFollow.deleteMany({ where: { userId } });
+    // Requests nobody has paid for yet are closed, so no seller keeps waiting on them.
+    await tx.serviceBooking.updateMany({ where: { buyerId: userId, status: { in: ["REQUESTED", "QUOTED"] } }, data: { status: "CLOSED", cancelReason: "Account deleted" } });
+    if (vendor) await tx.serviceBooking.updateMany({ where: { vendorId: vendor.id, status: { in: ["REQUESTED", "QUOTED"] } }, data: { status: "DECLINED", cancelReason: "Seller account deleted" } });
+    await tx.sellerPermission.deleteMany({ where: { userId } });
+    await forgetBuyer(tx, userId);
     await tx.pushToken.deleteMany({ where: { userId } });
   });
+
+  await removeUnusedEvidence(kitchenDocuments);
 
   for (const pm of paymentMethods) {
     if (isDemoPaymentMethod(pm)) continue; // never existed at Stripe
