@@ -367,13 +367,13 @@ export const LAUNCH_SETTINGS = {
   },
   SELLER_SUGGESTIONS: {
     group: "Growth",
-    label: "Suggest sellers to buyers",
-    help: "On: the app's home also shows deals, popular foodstuff and new sellers. Off: home shows only the kitchens a buyer follows, their orders and a search by name or link, and nothing is ranked or suggested. Only counts while Home Cook is on.",
-    default: 0,
+    label: "Full buyer home",
+    help: "On: buyers keep the full home: deals, popular foodstuff, Community Buy, stores and best sellers, with Cart and Wallet in the bottom bar. Their own kitchens and orders are added below the deals. Off: home shows only the kitchens a buyer follows, their orders and a search by name or link. Only counts while Home Cook is on.",
+    default: 1,
     min: 0,
     max: 1,
     kind: "toggle",
-    source: "Home Cook handbook, 19 Dec 2026, section 6: Eki doesn't rank or recommend sellers. Off is the Figma G01 home",
+    source: "Owner's decision, 23 Dec 2026: the buyer side keeps its features. Off is the Figma G01 home from the handbook, section 6",
   },
   SHARE_RESULTS: {
     group: "Growth",
