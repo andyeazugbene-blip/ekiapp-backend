@@ -49,7 +49,7 @@ export async function getMealBoxPage(request: Request, response: Response): Prom
   const pick = (name: string, value: string, on: boolean, title: string, small = "") => `<label class="pick"><input type="radio" name="${name}" value="${esc(value)}"${on ? " checked" : ""} /><span class="pick-text">${esc(title)}${small ? `<small>${esc(small)}</small>` : ""}</span></label>`;
   const oneWay = box.collectionOn !== box.deliveryOn;
   response.status(200).send(page(`${box.title} from ${store.storeName}`, `${STYLES}<a class="meal-back" href="/store/${encodeURIComponent(store.storeSlug)}">← ${esc(store.storeName)}</a>
-      <header class="grp-head"><h1>${esc(box.title)} from ${esc(store.storeName)}</h1><p>${esc(price)} ${EVERY[box.frequency]}. Skip, pause or cancel online.</p></header>
+      <header class="grp-head"><h1>${esc(box.title)} from ${esc(store.storeName)}</h1><p><strong>Make your favourites a regular thing.</strong> ${esc(price)} ${EVERY[box.frequency]}. Skip, pause or cancel online.</p></header>
       ${box.description ? `<p class="meal-lead" style="white-space:pre-line">${esc(box.description)}</p>` : ""}
       <h2>What you get</h2>
       ${box.fixedMenu ? itemList(lines) : `<p class="menu-note">The cook chooses the menu for each box. We email you what's in it, with its allergens, before your last moment to skip it. Without a menu you aren't charged.</p>`}

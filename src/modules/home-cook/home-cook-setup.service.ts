@@ -209,6 +209,11 @@ export const homeCookSetupService = {
     const missing = missingForReview(profile, vendor.homeCookChecks, place);
     const checksDone = definitions.filter((entry) => entry.required).every((entry) => ["SUBMITTED", "APPROVED"].includes(vendor.homeCookChecks.find((check) => check.key === entry.key)?.status ?? ""));
     const status = category?.status ?? "SETTING_UP";
+    const [offerings, signUps, handover] = await Promise.all([
+      prisma.product.count({ where: { vendorId: vendor.id, OR: [{ meal: { isNot: null } }, { chefPackage: { isNot: null } }, { experience: { isNot: null } }] } }),
+      prisma.vendorFollow.count({ where: { vendorId: vendor.id } }),
+      prisma.kitchenSchedule.findUnique({ where: { vendorId: vendor.id }, select: { collectionOn: true, deliveryOn: true } }),
+    ]);
     const country = homeCookCountry(profile.countryCode)!;
 
     return {
@@ -244,6 +249,11 @@ export const homeCookSetupService = {
         { key: "SUBMIT", title: "Check and submit", minutes: 1, done: ["IN_REVIEW", "APPROVED", "PAUSED"].includes(status) },
       ],
       missingForReview: missing,
+      // Kept apart from the checklist, because older apps can't open a step they don't know.
+      hasOffering: offerings > 0,
+      // Null when nothing this kitchen sells is collected or delivered.
+      hasHandover: profile.methods.some((method) => method !== "PRIVATE_CHEF" && method !== "DINING_EXPERIENCE") ? Boolean(handover?.collectionOn || handover?.deliveryOn) : null,
+      signUps,
     };
   },
 

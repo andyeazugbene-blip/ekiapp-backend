@@ -12,6 +12,7 @@ import { readSignedId, signId } from "../../shared/utils/signed-id";
 import { disputeService } from "../paystack/dispute.service";
 import { agreedAttemptKey, startAgreedPayment, type AgreedBuyer } from "../public-stores/agreed-payment";
 import { orderTrackPath } from "../public-stores/order-track-link";
+import { storeUrl } from "../public-stores/public-seo";
 import { nextProductCode } from "../products/products.service";
 import { resolveVendorCommission } from "../subscriptions/subscription-plan-utils";
 import { subscriptionsService } from "../subscriptions/subscriptions.service";
@@ -222,7 +223,8 @@ export const experiencesService = {
     const { vendor } = await requireKitchen(userId);
     const row = await ownExperience(vendor.id, productId);
     const sessions = await prisma.experienceSession.findMany({ where: { productId }, include: SESSION_INCLUDE, orderBy: [{ date: "desc" }], take: 50 });
-    return { ...experienceView(row), sessions: await Promise.all(sessions.map(sessionView)) };
+    const bookingUrl = row.status === "LIVE" ? `${storeUrl(vendor.storeSlug)}/experience/${encodeURIComponent(productId)}` : null;
+    return { ...experienceView(row), bookingUrl, sessions: await Promise.all(sessions.map(sessionView)) };
   },
 
   async save(userId: string, productId: string | null, input: Input) {

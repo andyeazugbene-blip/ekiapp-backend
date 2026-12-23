@@ -168,6 +168,7 @@ export function renderServicesSection(storeSlug: string, storeName: string, serv
     cards.push(`<li class="svc-card">
       ${entry.image ? `<img src="${esc(entry.image)}" alt="" loading="lazy" />` : ""}
       <h3>${esc(entry.title)}</h3>
+      <p>A private dining experience from ${esc(storeName)}</p>
       <p class="svc-price">${money(entry.priceInCents, entry.currency)}${entry.perPerson ? " a person" : " in total"}</p>
       <p>${entry.minGuests} to ${entry.maxGuests} guests · about ${hours(entry.durationMinutes)}${entry.ingredientsIncluded ? " · ingredients included" : ""}</p>
       ${entry.dietary.length ? `<p>${esc(words(entry.dietary))}</p>` : ""}
@@ -193,20 +194,23 @@ export function renderServicesSection(storeSlug: string, storeName: string, serv
       <button class="bk-btn" type="button" data-book="PARTY_ORDER" data-title="Order for your event">Request a quote</button>
     </li>`);
   }
+  const experiences: string[] = [];
   for (const entry of services.experiences) {
-    cards.push(`<li class="svc-card">
+    experiences.push(`<li class="svc-card">
       ${entry.image ? `<img src="${esc(entry.image)}" alt="" loading="lazy" />` : ""}
       <h3>${esc(entry.title)}</h3>
       <p class="svc-price">From ${money(entry.fromInCents, entry.currency)} a seat</p>
       ${entry.next ? `<p>Next date: ${esc(entry.next)}</p>` : ""}
-      <a class="bk-btn" href="/store/${encodeURIComponent(storeSlug)}/experience/${encodeURIComponent(entry.id)}">See dates</a>
+      <a class="bk-btn" href="/store/${encodeURIComponent(storeSlug)}/experience/${encodeURIComponent(entry.id)}">View dates</a>
     </li>`);
   }
   const minDay = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
   return `${STYLES}<section id="book" class="svc">
-    <h2>Book ${esc(storeName)}</h2>
+    ${cards.length > 0 ? `<h2>${chef ? `Book ${esc(storeName)} for your occasion` : `Book ${esc(storeName)}`}</h2>
     <p>Only ${esc(storeName)} sees your request. You pay nothing until you accept a quote.</p>
-    <ul class="svc-grid">${cards.join("")}</ul>
+    <ul class="svc-grid">${cards.join("")}</ul>` : ""}
+    ${experiences.length > 0 ? `<h2${cards.length > 0 ? ` style="margin-top:28px"` : ""}>Experiences with ${esc(storeName)}</h2>
+    <ul class="svc-grid">${experiences.join("")}</ul>` : ""}
   </section>
   <dialog class="bk-dialog" id="bk-dialog" aria-labelledby="bk-title">
     <button class="bk-x" type="button" id="bk-close" aria-label="Close">×</button>
@@ -214,6 +218,7 @@ export function renderServicesSection(storeSlug: string, storeName: string, serv
     <p class="bk-muted" id="bk-hint" style="margin:0 0 14px"></p>
     <form id="bk-form" novalidate>
       <div id="bk-step1">
+        <h3 style="margin:0 0 12px">Tell us about your occasion</h3>
         <label>What's it for?<input name="occasion" maxlength="120" placeholder="Birthday dinner" required /></label>
         <div class="bk-two"><label>Date<input name="date" type="date" min="${minDay}" required /></label><label>Start time<input name="fromTime" type="time" value="19:00" required /></label></div>
         <div class="bk-two"><label>Guests<input name="guests" type="number" min="1" max="1000" value="6" required /></label><label id="bk-area-label">Area<input name="area" maxlength="80" placeholder="Town or postcode" required /></label></div>
@@ -363,7 +368,7 @@ function renderBooking(view: BuyerBooking, token: string, buyer: { firstName: st
       ${view.status === "BOOKED" && !view.started ? `<a class="bk-btn ghost" style="margin-top:12px" href="/api/public/bookings/${esc(token)}/calendar.ics">Add to calendar</a>` : ""}
     </div>`);
   if (view.revision) parts.push(`${quoteBox(view.revision, "The seller suggests a change")}<div class="bk-box"><p class="bk-muted" style="margin:0 0 12px">Nothing changes unless you accept.${view.revision.totalInCents > view.totalInCents ? " Your balance goes up to match." : ""}</p><button class="bk-btn" type="button" data-act="accept-change">Accept the change</button></div>`);
-  if (view.quote && !view.revision) parts.push(quoteBox(view.quote, view.status === "QUOTED" ? `${view.kind === "PARTY_ORDER" ? "Your party order" : "Your quote"} from ${view.storeName}` : "What you agreed"));
+  if (view.quote && !view.revision) parts.push(quoteBox(view.quote, view.status === "QUOTED" ? `${view.kind === "PARTY_ORDER" ? "Your party order" : "Your chef booking"} from ${view.storeName}` : "What you agreed"));
   if (view.paidInCents > 0) parts.push(`<div class="bk-box"><h2>Paid</h2>${view.payments.map((payment) => `<div class="bk-line"><span>${payment.part === "DEPOSIT" ? "Deposit" : payment.part === "BALANCE" ? "Balance" : "Payment"}<small>${esc(payment.orderNumber)}</small></span><strong>${money(payment.amountInCents, view.currency)}</strong></div>`).join("")}</div>`);
   if (due) {
     const label = due.part === "DEPOSIT" ? "Accept and pay deposit" : due.part === "BALANCE" ? "Pay remaining balance" : "Pay and book";
@@ -555,7 +560,7 @@ function renderExperience(experience: PublicExperience, invite: string | null, g
     </div>
     ${sessions.length === 0 ? `<div class="bk-box"><p class="bk-muted" style="margin:0">No dates are open right now.${features.follow ? ` Follow ${esc(storeName)} below to hear about new ones.` : ""}</p></div>` : `
     <form id="buy" class="bk-box" novalidate>
-      <h2>Book your seats</h2>${options}
+      <h2>Reserve your seats</h2>${options}
       <label style="margin-top:12px">Seats<select name="seats" id="seats"></select></label>
       <div id="guests"></div>
       <div class="bk-two"><label>First name<input name="firstName" autocomplete="given-name" maxlength="60" required /></label><label>Last name<input name="lastName" autocomplete="family-name" maxlength="60" required /></label></div>

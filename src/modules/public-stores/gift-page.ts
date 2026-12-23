@@ -161,7 +161,7 @@ export async function payerGiftSection(orderId: string, justPaid = false): Promi
 /** Handbook F06 at checkout. Only what the cook or driver needs, and nothing that lets anyone message the recipient. */
 export function renderGiftFields(): string {
   return `<div class="form-card" id="gift-card">
-              <label class="permission"><input type="checkbox" id="gift-on" aria-controls="gift-fields" /><span><strong>Send this as a gift</strong><br />They get a private page with the food, allergens, time and code. No prices.</span></label>
+              <label class="permission"><input type="checkbox" id="gift-on" aria-controls="gift-fields" /><span><strong id="gift-label">Send this as a gift</strong><br />They get a private page with the food, allergens, time and code. No prices.</span></label>
               <div id="gift-fields" hidden style="margin-top:14px">
                 <div class="grid-2">
                   <label class="field"><span>Who is it for?</span><input name="giftFor" maxlength="60" autocomplete="off" required disabled /></label>
