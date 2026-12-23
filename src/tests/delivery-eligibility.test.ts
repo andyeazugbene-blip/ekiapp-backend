@@ -19,6 +19,7 @@ vi.mock("../lib/prisma", () => ({
 
 import { prisma } from "../lib/prisma";
 import { deliveryService } from "../modules/delivery/delivery.service";
+import { findGlobalDeliveryZone, resolveVendorDeliveryZone } from "../shared/delivery-eligibility";
 
 const m = vi.mocked(prisma, true);
 
@@ -239,5 +240,35 @@ describe("country spellings (2026-12-08: demo buyers saved as \"GB\" could not c
     expect(result.eligible).toBe(true);
     const where = (m.deliveryZone.findFirst.mock.calls.at(-1)![0] as { where: { OR: { country: { equals: string } }[] } }).where;
     expect(where.OR.map((c) => c.country.equals)).toEqual(expect.arrayContaining(["GB", "United Kingdom"]));
+  });
+});
+
+describe("a seller's \"Europe\" zone", () => {
+  const europe = { ...ukGlobalZone, id: "zone-europe", vendorId: "v1", country: "Europe", currency: "eur" };
+  const zones = (...all: { vendorId: string | null; country: string; isActive: boolean }[]) =>
+    m.deliveryZone.findFirst.mockImplementation((async ({ where }: { where: { vendorId: string | null; OR: { country: { equals: string } }[]; isActive?: boolean } }) =>
+      all.find((zone) => zone.vendorId === where.vendorId && (where.isActive === undefined || zone.isActive) && where.OR.some((name) => name.country.equals.toLowerCase() === zone.country.toLowerCase())) ?? null) as never);
+
+  it("covers a buyer who gives their own country", async () => {
+    zones(europe);
+    for (const country of ["France", "FR", "italy", "Europe"]) expect((await resolveVendorDeliveryZone("v1", country, null)).zone?.id).toBe("zone-europe");
+  });
+
+  it("never covers the UK, the US, Canada or a country outside Europe", async () => {
+    zones(europe);
+    for (const country of ["United Kingdom", "US", "Canada", "Nigeria", "Australia"]) expect((await resolveVendorDeliveryZone("v1", country, null)).eligible).toBe(false);
+  });
+
+  it("gives way to a zone for the country itself", async () => {
+    zones(europe, { ...europe, id: "zone-france", country: "France" });
+    expect((await resolveVendorDeliveryZone("v1", "France", null)).zone?.id).toBe("zone-france");
+    expect((await resolveVendorDeliveryZone("v1", "Spain", null)).zone?.id).toBe("zone-europe");
+  });
+
+  it("stays closed when the seller switched it off, and uses Eki's own when they have none", async () => {
+    const shared = { ...europe, id: "zone-shared", vendorId: null };
+    zones({ ...europe, isActive: false }, shared);
+    expect(await resolveVendorDeliveryZone("v1", "France", await findGlobalDeliveryZone("France"))).toMatchObject({ eligible: false, reason: "VENDOR_ZONE_INACTIVE" });
+    expect((await resolveVendorDeliveryZone("v2", "France", await findGlobalDeliveryZone("France"))).zone?.id).toBe("zone-shared");
   });
 });

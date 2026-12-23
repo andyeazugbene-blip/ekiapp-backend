@@ -89,6 +89,16 @@ describe("web checkout page", () => {
   });
 });
 
+describe("the country at checkout", () => {
+  it.each([["France", "Europe"], ["GB", "United Kingdom"], ["Canada", "Canada"]])("a store in %s starts on %s", async (country, chosen) => {
+    vi.spyOn(publicStoresService, "getStoreBySlug").mockResolvedValue({ ...(store as object), country } as never);
+    vi.spyOn(publicStoresService, "deliveryCountryNames").mockResolvedValue(["Canada", "Europe", "United Kingdom", "United States"]);
+    const { text } = await request(app).get("/store/mama-chi/checkout").expect(200);
+    expect(text).toContain(`<option selected>${chosen}</option>`);
+    expect(text.match(/<option selected>/g)).toHaveLength(1);
+  });
+});
+
 describe("Admin switches", () => {
   it("turning them off removes Follow, the app bar and the email box", async () => {
     settings.on = false;

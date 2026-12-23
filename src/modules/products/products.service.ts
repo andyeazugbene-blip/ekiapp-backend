@@ -3,6 +3,7 @@ import { vendorMilestoneNotificationsService } from "../vendors/vendor-milestone
 import type { Product, ProductStatus } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
+import { deliveryRegion } from "../../shared/delivery-eligibility";
 import { CURSOR_ORDER_BY } from "../../shared/constants";
 import { currencyFromCountry } from "../../shared/currency";
 import { AppError } from "../../shared/errors/app-error";
@@ -92,7 +93,7 @@ async function listRankedProducts(where: Prisma.ProductWhereInput, query: ListPr
     viewerId ? prisma.user.findUnique({ where: { id: viewerId }, select: { country: true } }) : null,
     launchSettingsService.get("NEW_VENDOR_BOOST_DAYS"),
   ]);
-  const countryForms = viewer?.country ? countryNameForms(viewer.country) : [];
+  const countryForms = viewer?.country ? [...countryNameForms(viewer.country), deliveryRegion(viewer.country) ?? []].flat() : [];
   const deliveringVendors = countryForms.length
     ? await prisma.deliveryZone.findMany({ where: { vendorId: { in: vendorIds }, isActive: true, country: { in: countryForms } }, select: { vendorId: true }, distinct: ["vendorId"] })
     : [];

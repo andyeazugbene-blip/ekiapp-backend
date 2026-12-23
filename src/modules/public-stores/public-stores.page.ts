@@ -26,7 +26,7 @@ import { APP_PASS_JS, loadWebStoreFeatures, renderMadeWithEki, renderAppBar, ren
 import { renderAsk, renderOrderHelp, renderStoreActions } from "./ask-seller";
 import { canOrderAgain } from "./order-again";
 import { renderReviewList } from "./review-list";
-import { countrySpellings } from "../../shared/delivery-eligibility";
+import { countrySpellings, deliveryRegion } from "../../shared/delivery-eligibility";
 import { NO_INDEX, productHead, publicOrigin, scriptJson, storeHead } from "./public-seo";
 import { publicStoresService, type PlacedOrder } from "./public-stores.service";
 import type { PublicProduct, PublicStore, PublicStoreTrackedOrder } from "./public-stores.types";
@@ -1702,7 +1702,7 @@ function renderCountryField(store: PublicStore, countries: string[]): string {
   const home = store.country?.trim() || "United Kingdom";
   if (countries.length === 0) return `<input name="country" autocomplete="country-name" value="${escape(home)}" required />`;
   const spellings = countrySpellings(home).map((name) => name.toLowerCase());
-  const chosen = countries.find((name) => spellings.includes(name.toLowerCase())) ?? countries[0];
+  const chosen = countries.find((name) => spellings.includes(name.toLowerCase())) ?? countries.find((name) => name === deliveryRegion(home)) ?? countries[0];
   return `<select name="country" autocomplete="country-name" required>${countries.map((name) => `<option${name === chosen ? " selected" : ""}>${escape(name)}</option>`).join("")}</select>`;
 }
 

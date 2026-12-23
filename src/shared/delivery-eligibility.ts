@@ -22,9 +22,7 @@ export interface VendorEligibilityResult {
  * vendor in the cart.
  */
 export async function findGlobalDeliveryZone(country: string): Promise<DeliveryZone | null> {
-  return prisma.deliveryZone.findFirst({
-    where: { vendorId: null, OR: countryMatch(country), isActive: true },
-  });
+  return findZone(country, (OR) => prisma.deliveryZone.findFirst({ where: { vendorId: null, OR, isActive: true } }));
 }
 
 /**
@@ -41,8 +39,18 @@ export function countrySpellings(country: string): string[] {
   return [...new Set([trimmed, ...names].filter(Boolean))];
 }
 
-function countryMatch(country: string) {
-  return countrySpellings(country).map((spelling) => ({ country: { equals: spelling, mode: "insensitive" as const } }));
+/** Sellers deliver to the UK, the US, Canada or "Europe" as a whole. Null when a country isn't part of that Europe. */
+export function deliveryRegion(country: string): "Europe" | null {
+  const code = resolveMarketCode(country);
+  return code && !["GB", "US", "CA"].includes(code) ? "Europe" : null;
+}
+
+const named = (name: string) => ({ country: { equals: name, mode: "insensitive" as const } });
+
+/** A zone for the country itself wins. Otherwise a French buyer is covered by the seller's "Europe" zone. */
+async function findZone(country: string, find: (names: ReturnType<typeof named>[]) => Promise<DeliveryZone | null>): Promise<DeliveryZone | null> {
+  const region = deliveryRegion(country);
+  return (await find(countrySpellings(country).map(named))) ?? (region ? await find([named(region)]) : null);
 }
 
 /**
@@ -64,9 +72,7 @@ export async function resolveVendorDeliveryZone(
   country: string,
   globalZone: DeliveryZone | null,
 ): Promise<VendorEligibilityResult> {
-  const vendorZone = await prisma.deliveryZone.findFirst({
-    where: { vendorId, OR: countryMatch(country) },
-  });
+  const vendorZone = await findZone(country, (OR) => prisma.deliveryZone.findFirst({ where: { vendorId, OR } }));
 
   if (vendorZone) {
     if (!vendorZone.isActive) {
