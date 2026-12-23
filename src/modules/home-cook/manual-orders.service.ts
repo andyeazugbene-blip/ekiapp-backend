@@ -1,3 +1,4 @@
+import { retryLostRace } from "../../lib/lost-race";
 import crypto from "crypto";
 import type { HomeCookMethod, KitchenManualOrder, Prisma } from "@prisma/client";
 
@@ -175,7 +176,7 @@ export const manualOrdersService = {
     };
     if (fulfilment === "LOCAL_DELIVERY" && payment !== "LINK" && !data.deliveryAddress) throw new AppError("Add the delivery address", 400);
 
-    const row = await prisma.$transaction(async (tx) => {
+    const row = await retryLostRace(() => prisma.$transaction(async (tx) => {
       if (input.goOver !== true && portions > 0) {
         const [use, schedule, rules] = await Promise.all([loadUse(tx, vendor.id, date, date), loadSchedule(tx, vendor.id), loadDateRules(tx, vendor.id, date, date)]);
         const used = use.get(date);
@@ -185,7 +186,7 @@ export const manualOrdersService = {
       }
       if (payment !== "LINK") await takeReadyMade(tx, lines);
       return tx.kitchenManualOrder.create({ data: { ...data, reference: `M-${crypto.randomBytes(4).toString("hex").slice(0, 6).toUpperCase()}` } });
-    }, { isolationLevel: "Serializable" });
+    }, { isolationLevel: "Serializable" }));
     return this.get(userId, row.id);
   },
 

@@ -1,3 +1,4 @@
+import { pageFailure } from "./page-failure";
 import type { Request, Response } from "express";
 
 import { demandService } from "../home-cook/demand.service";
@@ -95,7 +96,7 @@ export async function getPublicPollPage(request: Request, response: Response): P
     const poll = await demandService.publicPoll(String(request.params.slug ?? ""), String(request.params.pollId ?? ""), null);
     response.status(200).send(renderPollPage(poll));
   } catch (error) {
-    const status = (error as { statusCode?: number }).statusCode ?? 500;
-    response.status(status === 404 ? 404 : 500).send(`${baseStyles("Not found | Eki", "Not found")}<div class="shell"><p style="padding:40px 16px">${status === 404 ? "This poll isn't available." : "Something went wrong. Please try again."}</p></div></body></html>`);
+    const status = pageFailure(request, response, error);
+    response.status(status).send(`${baseStyles("Not found | Eki", "Not found")}<div class="shell"><p style="padding:40px 16px">${status === 404 ? "This poll isn't available." : "Something went wrong. Please try again."}</p></div></body></html>`);
   }
 }

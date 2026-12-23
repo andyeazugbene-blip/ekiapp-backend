@@ -3,6 +3,7 @@
  * is held on the card while the buyer pays, spent once the payment is
  * confirmed, and put back when the order ends unpaid or is refunded.
  */
+import { retryLostRace } from "../../lib/lost-race";
 import { Prisma, RefundStatus, type GiftCardPayment, type PurchasedGiftCard } from "@prisma/client";
 
 import { sendEmail } from "../../lib/email";
@@ -180,7 +181,7 @@ export function splitRefund(input: { amount: number; orderTotal: number; giftPai
  * the seller's earnings and the stock are put right here too.
  */
 export async function completeGiftCardRefund(refundId: string): Promise<void> {
-  const done = await prisma.$transaction(async (tx) => {
+  const done = await retryLostRace(() => prisma.$transaction(async (tx) => {
     const claimed = await tx.refund.updateMany({ where: { id: refundId, provider: "gift_card", status: RefundStatus.REQUESTED }, data: { status: RefundStatus.COMPLETED } });
     if (claimed.count !== 1) return null;
     const refund = await tx.refund.findUniqueOrThrow({ where: { id: refundId } });
@@ -192,7 +193,7 @@ export async function completeGiftCardRefund(refundId: string): Promise<void> {
     const back = await tx.refund.aggregate({ where: { orderId: order.id, status: { in: [RefundStatus.PROCESSING, RefundStatus.COMPLETED] } }, _sum: { amountMinor: true } });
     if ((back._sum.amountMinor ?? 0) >= order.totalAmount) await reverseRefundedOrder(tx, order);
     return { ...order, amount: refund.amountMinor, currency: refund.currency, code: maskGiftCardCode(held.purchasedGiftCard.code) };
-  }, { isolationLevel: "Serializable" });
+  }, { isolationLevel: "Serializable" }));
   if (!done?.buyer.email) return;
   const value = formatAmountDisplay(done.amount, done.currency);
   await sendEmail({

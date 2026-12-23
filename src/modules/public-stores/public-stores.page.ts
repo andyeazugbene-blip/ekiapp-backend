@@ -1,3 +1,4 @@
+import { pageFailure } from "./page-failure";
 import type { Request, Response } from "express";
 
 import { APP_STORE_URL, PLAY_STORE_URL } from "./app-links";
@@ -2359,8 +2360,8 @@ export async function getPublicStorePage(request: Request, response: Response): 
     const storeCurrency = productsResult.items[0]?.currency ?? menu?.currency ?? "GBP";
     response.status(200).send(page.replace("</body>", renderRatesInit(rates, storeCurrency) + (await renderMadeWithEki(store)) + "</body>"));
   } catch (error) {
-    const status = (error as { statusCode?: number }).statusCode ?? 500;
-    response.status(status === 404 ? 404 : 500).send(status === 404 ? renderNotFound(slug) : renderError());
+    const status = pageFailure(request, response, error);
+    response.status(status).send(status === 404 ? renderNotFound(slug) : renderError());
   }
 }
 
@@ -2382,19 +2383,20 @@ export async function getPublicStoreMealPage(request: Request, response: Respons
     const page = renderMealPage(store, menu, meal, features, kit, lock, await renderReviewList({ productId: meal.id }, menu.kitchen.dateLocale));
     response.status(200).send(page.replace("</body>", renderRatesInit(rates, menu.currency) + (await renderMadeWithEki(store)) + "</body>"));
   } catch (error) {
-    const status = (error as { statusCode?: number }).statusCode ?? 500;
-    response.status(status === 404 ? 404 : 500).send(status === 404 ? renderNotFound(slug) : renderError());
+    const status = pageFailure(request, response, error);
+    response.status(status).send(status === 404 ? renderNotFound(slug) : renderError());
   }
 }
 
-export async function getPublicStoreDirectoryPage(_request: Request, response: Response): Promise<void> {
+export async function getPublicStoreDirectoryPage(request: Request, response: Response): Promise<void> {
   response.setHeader("Content-Type", "text/html; charset=utf-8");
   response.setHeader("Cache-Control", "public, max-age=60, s-maxage=300");
 
   try {
     const stores = await publicStoresService.listPublicStores();
     response.status(200).send(renderStoreDirectoryPage(stores));
-  } catch {
+  } catch (error) {
+    pageFailure(request, response, error);
     response.status(500).send(renderError());
   }
 }
@@ -2414,8 +2416,8 @@ export async function getPublicStoreProductPage(request: Request, response: Resp
     const page = renderProductPage(store, product, await loadWebStoreFeatures(store));
     response.status(200).send(page.replace("</body>", renderRatesInit(rates, product.currency) + "</body>"));
   } catch (error) {
-    const status = (error as { statusCode?: number }).statusCode ?? 500;
-    response.status(status === 404 ? 404 : 500).send(status === 404 ? renderNotFound(slug) : renderError());
+    const status = pageFailure(request, response, error);
+    response.status(status).send(status === 404 ? renderNotFound(slug) : renderError());
   }
 }
 
@@ -2433,8 +2435,8 @@ export async function getPublicStoreCartPage(request: Request, response: Respons
     const page = renderCartPage(store, productsResult.items, menu);
     response.status(200).send(page);
   } catch (error) {
-    const status = (error as { statusCode?: number }).statusCode ?? 500;
-    response.status(status === 404 ? 404 : 500).send(status === 404 ? renderNotFound(slug) : renderError());
+    const status = pageFailure(request, response, error);
+    response.status(status).send(status === 404 ? renderNotFound(slug) : renderError());
   }
 }
 
@@ -2455,8 +2457,8 @@ export async function getPublicStoreCheckoutPage(request: Request, response: Res
     const storeCurrency = productsResult.items[0]?.currency ?? menu?.currency ?? "GBP";
     response.status(200).send(page.replace("</body>", renderRatesInit(rates, storeCurrency) + "</body>"));
   } catch (error) {
-    const status = (error as { statusCode?: number }).statusCode ?? 500;
-    response.status(status === 404 ? 404 : 500).send(status === 404 ? renderNotFound(slug) : renderError());
+    const status = pageFailure(request, response, error);
+    response.status(status).send(status === 404 ? renderNotFound(slug) : renderError());
   }
 }
 
@@ -2492,8 +2494,8 @@ export async function getPublicStoreConfirmedPage(request: Request, response: Re
     }
     response.status(200).send(page.replace("</body>", renderRatesInit(rates, orders[0].currency) + (await renderMadeWithEki(store)) + "</body>"));
   } catch (error) {
-    const status = (error as { statusCode?: number }).statusCode ?? 500;
-    response.status(status === 404 ? 404 : 500).send(status === 404 ? renderNotFound(slug) : renderError());
+    const status = pageFailure(request, response, error);
+    response.status(status).send(status === 404 ? renderNotFound(slug) : renderError());
   }
 }
 
@@ -2532,8 +2534,8 @@ export async function getPrivateTrackPage(request: Request, response: Response):
     const page = renderTrackPage(store, order, ended, await loadWebStoreFeatures(store), dateChange, String(request.params.token), ended ? "" : await renderReviewSection(orderId, String(request.params.token)), ended || order.status === "delivered" ? "" : await payerGiftSection(orderId).catch(() => ""), (ended !== null || order.status === "delivered") && (await canOrderAgain(orderId)));
     response.status(200).send(page.replace("</body>", renderRatesInit(await getExchangeRates(), order.currency) + (await renderMadeWithEki(store)) + "</body>"));
   } catch (error) {
-    const status = (error as { statusCode?: number }).statusCode ?? 500;
-    response.status(status === 404 ? 404 : 500).send(status === 404 ? renderOrderNotFound() : renderError());
+    const status = pageFailure(request, response, error);
+    response.status(status).send(status === 404 ? renderOrderNotFound() : renderError());
   }
 }
 

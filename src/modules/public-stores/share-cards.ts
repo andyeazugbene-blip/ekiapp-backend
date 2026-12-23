@@ -6,6 +6,7 @@
  * post a fresh one when the state changes; the link on it always opens the
  * live page. No buyer names, no earnings.
  */
+import { pageFailure } from "./page-failure";
 import type { Request, Response } from "express";
 
 import { prisma } from "../../lib/prisma";
@@ -293,8 +294,8 @@ export async function getCookingDayCardPage(request: Request, response: Response
     const card = await cookingDayCard(slug, dayId);
     response.status(200).send(renderCardPage(card, format, `/store/${encodeURIComponent(slug)}/card/day/${encodeURIComponent(dayId)}`));
   } catch (error) {
-    const status = (error as { statusCode?: number }).statusCode ?? 500;
-    response.status(status === 404 ? 404 : 500).send(`${baseStyles("Not found | Eki", "Not found")}<div class="shell"><p style="padding:40px 16px">${status === 404 ? "This cooking day isn't available." : "Something went wrong. Please try again."}</p></div></body></html>`);
+    const status = pageFailure(request, response, error);
+    response.status(status).send(`${baseStyles("Not found | Eki", "Not found")}<div class="shell"><p style="padding:40px 16px">${status === 404 ? "This cooking day isn't available." : "Something went wrong. Please try again."}</p></div></body></html>`);
   }
 }
 

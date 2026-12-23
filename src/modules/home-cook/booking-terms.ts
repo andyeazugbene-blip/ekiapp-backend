@@ -20,9 +20,12 @@ export const TERMS_NAME: Record<BookingTerms, string> = { FLEXIBLE: "Flexible", 
 
 const days = (count: number) => (count === 1 ? "1 day" : `${count} days`);
 
+/** Anything unknown is read as STANDARD, for the words and for the money alike. */
+const stepsFor = (terms: string) => STEPS[(BOOKING_TERMS as readonly string[]).includes(terms) ? (terms as BookingTerms) : "STANDARD"];
+
 /** "Full refund up to 14 days before. Half back up to 3 days before. Nothing after that." */
 export function termsInWords(terms: BookingTerms): string {
-  const steps = STEPS[terms];
+  const steps = stepsFor(terms);
   const parts = steps.map((step, index) => `${step.percent === 100 ? "Full refund" : `${step.percent}% back`} if you cancel ${index === 0 ? "at least" : "up to"} ${days(step.daysBefore)} before`);
   return `${parts.join(". ")}. Nothing back after that. If the seller cancels, you get everything back. Your legal rights aren't affected.`;
 }
@@ -35,7 +38,7 @@ export function readTerms(value: unknown, allowed: readonly string[] = BOOKING_T
 
 /** How much of what the buyer paid comes back if they cancel now, as a percentage. */
 export function buyerRefundPercent(terms: string, eventStart: Date, now = new Date()): number {
-  const steps = STEPS[(BOOKING_TERMS as readonly string[]).includes(terms) ? (terms as BookingTerms) : "STANDARD"];
+  const steps = stepsFor(terms);
   const daysLeft = (eventStart.getTime() - now.getTime()) / 86_400_000;
   return steps.find((step) => daysLeft >= step.daysBefore)?.percent ?? 0;
 }

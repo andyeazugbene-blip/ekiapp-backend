@@ -7,7 +7,7 @@ vi.mock("../lib/prisma", () => ({
     paystackTransaction: { findUnique: vi.fn(), update: vi.fn() },
     order: { update: vi.fn(), findUnique: vi.fn() },
     vendor: { findUnique: vi.fn() },
-    webhookEvent: { create: vi.fn(), updateMany: vi.fn() },
+    webhookEvent: { create: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn() },
     $transaction: vi.fn(),
   },
 }));
@@ -82,6 +82,7 @@ describe("Paystack Webhook Idempotency", () => {
     );
 
     webhookCreate.mockRejectedValueOnce(p2002Error);
+    vi.mocked(prisma.webhookEvent.findUnique).mockResolvedValueOnce({ status: "PROCESSED" } as never);
 
     // handleChargeSuccess should catch P2002 and return silently
     await paystackService.handleChargeSuccess(reference, { status: "success" });
@@ -90,6 +91,18 @@ describe("Paystack Webhook Idempotency", () => {
     expect(webhookCreate).toHaveBeenCalled();
     // $transaction should NOT be called (duplicate caught)
     expect(dbTransaction).not.toHaveBeenCalled();
+  });
+
+  it("a payment written down but never finished is finished when Paystack asks again", async () => {
+    const { Prisma } = await import("@prisma/client");
+    txFindUnique.mockResolvedValue({ id: "tx-1", orderId: "order-1", reference: "ref-half", status: "PENDING", amount: 5000 });
+    webhookCreate.mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError("taken", { code: "P2002", clientVersion: "test" }));
+    vi.mocked(prisma.webhookEvent.findUnique).mockResolvedValueOnce({ status: "PROCESSING" } as never);
+    dbTransaction.mockResolvedValueOnce(false);
+
+    await paystackService.handleChargeSuccess("ref-half", { status: "success", amount: 5000 });
+
+    expect(dbTransaction).toHaveBeenCalledTimes(1);
   });
 
   it("already-processed transaction returns early", async () => {

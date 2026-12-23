@@ -1,3 +1,4 @@
+import { retryLostRace } from "../../lib/lost-race";
 import crypto from "crypto";
 
 import { Prisma } from "@prisma/client";
@@ -184,7 +185,7 @@ export const referralsService = {
     const refereeCurrency = welcomeReward?.currency ?? referral.currency;
 
     // Transactional: atomically credit both wallets and mark rewards claimed.
-    await prisma.$transaction(async (tx) => {
+    await retryLostRace(() => prisma.$transaction(async (tx) => {
       const ref = await tx.referral.findUnique({ where: { referredId: referredUserId } });
       if (!ref || ref.creditedAt || ref.referrerId === referredUserId) return;
 
@@ -295,7 +296,7 @@ export const referralsService = {
         referrerAmount,
         refereeAmount,
       });
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
   },
 
   /**

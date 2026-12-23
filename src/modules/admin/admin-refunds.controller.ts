@@ -1,3 +1,4 @@
+import { retryLostRace } from "../../lib/lost-race";
 import type { Request, Response } from "express";
 import { eventsService, EVENT_NAMES } from "../events/events.service";
 import { NotificationType, RefundStatus, type OrderStatus, type Refund } from "@prisma/client";
@@ -176,6 +177,7 @@ export async function executeOrderRefund(
         ? Math.round(nativeRefundAmount * order.exchangeRate)
         : nativeRefundAmount;
 
+    let accepted = false;
     try {
       const refund = await stripe.refunds.create(
         {
@@ -200,7 +202,8 @@ export async function executeOrderRefund(
         refund.status === "succeeded" ? RefundStatus.COMPLETED
         : refund.status === "failed" || refund.status === "canceled" ? RefundStatus.FAILED
         : RefundStatus.PROCESSING;
-      await prisma.refund.update({ where: { id: refundRow.id }, data: { providerRefundId: refund.id, status: mapped } });
+      accepted = mapped !== RefundStatus.FAILED;
+      await noteStripeAnswer(refundRow.id, refund.id, mapped);
       if (mapped === RefundStatus.COMPLETED) {
         // Same entity + eventKey the charge.refund.updated webhook uses, so the two sources dedupe.
         eventsService.emit({
@@ -230,6 +233,11 @@ export async function executeOrderRefund(
       });
       return { refundId: refund.id, amount: nativeRefundAmount, currency: order.currency, status: refund.status ?? "unknown", provider: "stripe" };
     } catch (error) {
+      if (accepted) {
+        // The money is on its way back. Calling this a failure would invite a second refund.
+        logger.error("Stripe accepted a refund, but the steps after it didn't finish", { orderId, refundRowId: refundRow.id, error: error instanceof Error ? error.message : String(error) });
+        throw new AppError("Stripe accepted this refund, but Eki couldn't finish updating the order. Don't refund it again. Check the order in a few minutes.", 502, undefined, "REFUND_SENT");
+      }
       await prisma.refund.update({
         where: { id: refundRow.id },
         data: { status: RefundStatus.FAILED, failureReason: error instanceof Error ? error.message.slice(0, 300) : "Unknown error" },
@@ -308,6 +316,16 @@ export async function executeOrderRefund(
   throw new AppError("No payment provider found for this order", 400);
 }
 
+/** Writes down what Stripe said. Never throws: the refund has already happened, and a gap here must not read as a failure. */
+async function noteStripeAnswer(refundRowId: string, providerRefundId: string, status: RefundStatus): Promise<void> {
+  try {
+    await prisma.refund.update({ where: { id: refundRowId }, data: { providerRefundId, status } });
+  } catch (error) {
+    logger.error("Could not save Stripe's refund number", { refundRowId, providerRefundId, error: error instanceof Error ? error.message : String(error) });
+    await prisma.refund.updateMany({ where: { id: refundRowId, status: RefundStatus.REQUESTED }, data: { status } }).catch(() => undefined);
+  }
+}
+
 interface GiftCardRefund {
   order: { id: string; status: OrderStatus; totalAmount: number; currency: string };
   paymentIntentId: string | null;
@@ -330,7 +348,7 @@ async function refundWithGiftCard(input: GiftCardRefund): Promise<OrderRefundRes
   const { order, amount, key, adminId } = input;
   const giftKey = `${key}:gift-card`;
   const base = { orderId: order.id, currency: order.currency, reason: input.reason || "No reason recorded", actorId: adminId };
-  const parts = await prisma.$transaction(async (tx) => {
+  const parts = await retryLostRace(() => prisma.$transaction(async (tx) => {
     const existing = await tx.refund.findMany({ where: { idempotencyKey: { in: [key, giftKey] } } });
     if (existing.length > 0) return existing;
     const live = await tx.refund.groupBy({ by: ["provider"], where: { orderId: order.id, status: { in: [RefundStatus.REQUESTED, RefundStatus.PROCESSING, RefundStatus.COMPLETED] } }, _sum: { amountMinor: true } });
@@ -341,7 +359,7 @@ async function refundWithGiftCard(input: GiftCardRefund): Promise<OrderRefundRes
     if (split.card > 0) rows.push(await tx.refund.create({ data: { ...base, amountMinor: split.card, provider: "stripe", idempotencyKey: key } }));
     if (split.gift > 0) rows.push(await tx.refund.create({ data: { ...base, amountMinor: split.gift, provider: "gift_card", idempotencyKey: giftKey } }));
     return rows;
-  }, { isolationLevel: "Serializable" });
+  }, { isolationLevel: "Serializable" }));
   const card = parts.find((row) => row.provider === "stripe");
   const gift = parts.find((row) => row.provider === "gift_card");
   if (parts.some((row) => row.status === RefundStatus.FAILED)) throw new AppError("This refund request was already made and failed. Start a new refund.", 409);
@@ -356,7 +374,7 @@ async function refundWithGiftCard(input: GiftCardRefund): Promise<OrderRefundRes
       );
       status = refund.status ?? "unknown";
       const mapped = status === "succeeded" ? RefundStatus.COMPLETED : status === "failed" || status === "canceled" ? RefundStatus.FAILED : RefundStatus.PROCESSING;
-      await prisma.refund.update({ where: { id: card.id }, data: { providerRefundId: refund.id, status: mapped } });
+      await noteStripeAnswer(card.id, refund.id, mapped);
       if (mapped === RefundStatus.FAILED) throw new Error(`Stripe answered ${status}`);
     } catch (error) {
       const failureReason = error instanceof Error ? error.message.slice(0, 300) : "Unknown error";

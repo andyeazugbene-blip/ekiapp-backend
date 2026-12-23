@@ -1,3 +1,4 @@
+import { settleOnce } from "../../lib/lost-race";
 import { handoverOf } from "../home-cook/meal-handover";
 import { orderTrackUrl } from "../public-stores/order-track-link";
 import { launchSettingsService } from "../admin/launch-settings.service";
@@ -252,7 +253,7 @@ class StripeWebhookService {
     let earlyResult: StripeWebhookResult | null = null;
 
     try {
-      earlyResult = await prisma.$transaction(async (tx) => {
+      earlyResult = await settleOnce(() => prisma.$transaction(async (tx) => {
         if (await this.isDuplicate(tx, event.id, event.type, { checkoutId })) {
           return { received: true, duplicate: true, eventId: event.id, type: event.type };
         }
@@ -388,7 +389,7 @@ class StripeWebhookService {
         // null = real success; let the caller fall through to fire
         // notifications and referral/reward side effects below.
         return null;
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
     } catch (error) {
       if (this.isUniqueConstraintError(error)) {
         return { received: true, duplicate: true, eventId: event.id, type: event.type };
@@ -442,7 +443,7 @@ class StripeWebhookService {
     }
 
     try {
-      return await prisma.$transaction(async (tx) => {
+      return await settleOnce(() => prisma.$transaction(async (tx) => {
         if (await this.isDuplicate(tx, event.id, event.type, {})) {
           return { received: true, duplicate: true, eventId: event.id, type: event.type };
         }
@@ -483,7 +484,7 @@ class StripeWebhookService {
         });
 
         return { received: true, eventId: event.id, type: event.type };
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
     } catch (error) {
       if (this.isUniqueConstraintError(error)) {
         return { received: true, duplicate: true, eventId: event.id, type: event.type };
@@ -506,7 +507,8 @@ class StripeWebhookService {
 
     try {
       let activated: Awaited<ReturnType<typeof giftCardsService.activatePaidGiftCard>> | null = null;
-      const result: StripeWebhookResult = await prisma.$transaction(async (tx): Promise<StripeWebhookResult> => {
+      const result: StripeWebhookResult = await settleOnce(() => prisma.$transaction(async (tx): Promise<StripeWebhookResult> => {
+        activated = null; // This can run again after losing a race; start clean.
         if (await this.isDuplicate(tx, event.id, event.type, { orderId: purchasedGiftCardId })) {
           return { received: true, duplicate: true, eventId: event.id, type: event.type };
         }
@@ -544,7 +546,7 @@ class StripeWebhookService {
         });
 
         return { received: true, eventId: event.id, type: event.type };
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
 
       // After commit: code email to recipient + buyer confirmation (best effort).
       const done = activated as Awaited<ReturnType<typeof giftCardsService.activatePaidGiftCard>> | null;
@@ -578,11 +580,11 @@ class StripeWebhookService {
     }
 
     try {
-      const isDup = await prisma.$transaction(async (tx) => {
+      const isDup = await settleOnce(() => prisma.$transaction(async (tx) => {
         if (await this.isDuplicate(tx, event.id, event.type, {})) return true;
         await tx.webhookEvent.update({ where: { stripeEventId: event.id }, data: { status: "PROCESSED", processedAt: new Date() } });
         return false;
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
 
       if (isDup) {
         return { received: true, duplicate: true, eventId: event.id, type: event.type };
@@ -621,11 +623,11 @@ class StripeWebhookService {
     }
 
     try {
-      const isDup = await prisma.$transaction(async (tx) => {
+      const isDup = await settleOnce(() => prisma.$transaction(async (tx) => {
         if (await this.isDuplicate(tx, event.id, event.type, {})) return true;
         await tx.webhookEvent.update({ where: { stripeEventId: event.id }, data: { status: "PROCESSED", processedAt: new Date() } });
         return false;
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
 
       if (isDup) {
         return { received: true, duplicate: true, eventId: event.id, type: event.type };
@@ -671,11 +673,11 @@ class StripeWebhookService {
     }
 
     try {
-      const isDup = await prisma.$transaction(async (tx) => {
+      const isDup = await settleOnce(() => prisma.$transaction(async (tx) => {
         if (await this.isDuplicate(tx, event.id, event.type, {})) return true;
         await tx.webhookEvent.update({ where: { stripeEventId: event.id }, data: { status: "PROCESSED", processedAt: new Date() } });
         return false;
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
 
       if (isDup) {
         return { received: true, duplicate: true, eventId: event.id, type: event.type };
@@ -704,11 +706,11 @@ class StripeWebhookService {
     const payout = event.data.object as Stripe.Payout;
 
     try {
-      const isDup = await prisma.$transaction(async (tx) => {
+      const isDup = await settleOnce(() => prisma.$transaction(async (tx) => {
         if (await this.isDuplicate(tx, event.id, event.type, {})) return true;
         await tx.webhookEvent.update({ where: { stripeEventId: event.id }, data: { status: "PROCESSED", processedAt: new Date() } });
         return false;
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
 
       if (isDup) {
         return { received: true, duplicate: true, eventId: event.id, type: event.type };
@@ -789,11 +791,11 @@ class StripeWebhookService {
   }
 
   private async claimWebhookEventOrSkip(event: Stripe.Event): Promise<boolean> {
-    return prisma.$transaction(async (tx) => {
+    return settleOnce(() => prisma.$transaction(async (tx) => {
       if (await this.isDuplicate(tx, event.id, event.type, {})) return true;
       await tx.webhookEvent.update({ where: { stripeEventId: event.id }, data: { status: "PROCESSED", processedAt: new Date() } });
       return false;
-    }, { isolationLevel: "Serializable" });
+    }, { isolationLevel: "Serializable" }));
   }
 
   private async handleVendorSubscriptionPaymentFailed(event: Stripe.Event): Promise<StripeWebhookResult> {
@@ -1169,7 +1171,8 @@ class StripeWebhookService {
     let trialJustStarted: Date | null = null;
 
     try {
-      const result: StripeWebhookResult = await prisma.$transaction(async (tx) => {
+      const result: StripeWebhookResult = await settleOnce(() => prisma.$transaction(async (tx) => {
+        trialJustStarted = null; // This can run again after losing a race; start clean.
         if (await this.isDuplicate(tx, event.id, event.type, { orderId: vendorId })) {
           return { received: true, duplicate: true, eventId: event.id, type: event.type };
         }
@@ -1269,7 +1272,7 @@ class StripeWebhookService {
         });
 
         return { received: true, eventId: event.id, type: event.type };
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
 
       // Handoff M-01 "trial.started" — fired after the transaction commits,
       // non-blocking; dedupeKey makes a re-delivered webhook a no-op.
@@ -1306,14 +1309,14 @@ class StripeWebhookService {
     // Wallet top-up canceled/failed: nothing to reverse (wallet was never credited)
     if (kind === "wallet_topup") {
       try {
-        return await prisma.$transaction(async (tx) => {
+        return await settleOnce(() => prisma.$transaction(async (tx) => {
           if (await this.isDuplicate(tx, event.id, event.type, {})) {
             return { received: true, duplicate: true, eventId: event.id, type: event.type };
           }
           await tx.webhookEvent.update({ where: { stripeEventId: event.id }, data: { status: "PROCESSED", processedAt: new Date() } });
           logger.info(`Webhook processed: wallet_topup ${event.type}`, { eventId: event.id });
           return { received: true, eventId: event.id, type: event.type };
-        }, { isolationLevel: "Serializable" });
+        }, { isolationLevel: "Serializable" }));
       } catch (error) {
         if (this.isUniqueConstraintError(error)) {
           return { received: true, duplicate: true, eventId: event.id, type: event.type };
@@ -1345,7 +1348,7 @@ class StripeWebhookService {
     // Gift card purchase canceled/failed: nothing to reverse (payment never completed)
     if (kind === "gift_card_purchase") {
       try {
-        return await prisma.$transaction(async (tx) => {
+        return await settleOnce(() => prisma.$transaction(async (tx) => {
           if (await this.isDuplicate(tx, event.id, event.type, {})) {
             return { received: true, duplicate: true, eventId: event.id, type: event.type };
           }
@@ -1365,7 +1368,7 @@ class StripeWebhookService {
           }
           logger.info(`Webhook processed: gift_card_purchase ${event.type}`, { eventId: event.id });
           return { received: true, eventId: event.id, type: event.type };
-        }, { isolationLevel: "Serializable" });
+        }, { isolationLevel: "Serializable" }));
       } catch (error) {
         if (this.isUniqueConstraintError(error)) {
           return { received: true, duplicate: true, eventId: event.id, type: event.type };
@@ -1375,7 +1378,7 @@ class StripeWebhookService {
     }
 
     try {
-      return await prisma.$transaction(async (tx) => {
+      return await settleOnce(() => prisma.$transaction(async (tx) => {
         if (await this.isDuplicate(tx, event.id, event.type, { checkoutId })) {
           return { received: true, duplicate: true, eventId: event.id, type: event.type };
         }
@@ -1443,7 +1446,7 @@ class StripeWebhookService {
         });
 
         return { received: true, eventId: event.id, type: event.type };
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
     } catch (error) {
       if (this.isUniqueConstraintError(error)) {
         return { received: true, duplicate: true, eventId: event.id, type: event.type };
@@ -1477,10 +1480,10 @@ class StripeWebhookService {
    * for a duplicate, and the error is rethrown (-> non-2xx -> retry).
    */
   private async runIdempotentWebhook(event: Stripe.Event, work: () => Promise<unknown>): Promise<StripeWebhookResult> {
-    const isDup = await prisma.$transaction(
+    const isDup = await settleOnce(() => prisma.$transaction(
       async (tx) => this.isDuplicate(tx, event.id, event.type, {}),
       { isolationLevel: "Serializable" },
-    ).catch((error) => {
+    )).catch((error) => {
       if (this.isUniqueConstraintError(error)) return true;
       throw error;
     });
@@ -1764,7 +1767,7 @@ class StripeWebhookService {
     }
 
     try {
-      const result = await prisma.$transaction(async (tx): Promise<StripeWebhookResult & { refundedBuyerId?: string; refundedOrderIds?: string[]; communityBuyCampaignId?: string }> => {
+      const result = await settleOnce(() => prisma.$transaction(async (tx): Promise<StripeWebhookResult & { refundedBuyerId?: string; refundedOrderIds?: string[]; communityBuyCampaignId?: string }> => {
         if (await this.isDuplicate(tx, event.id, event.type, {})) {
           return { received: true, duplicate: true, eventId: event.id, type: event.type };
         }
@@ -1848,7 +1851,7 @@ class StripeWebhookService {
           refundedBuyerId: checkout.buyerId,
           refundedOrderIds: affectedOrders.map((o) => o.id),
         };
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
 
       // Fire AFTER the transaction commits — mirrors sendSuccessNotifications()
       // above. Previously nothing notified the buyer here at all: order
@@ -1906,7 +1909,9 @@ class StripeWebhookService {
     const paymentIntentId = typeof dispute.payment_intent === "string" ? dispute.payment_intent : dispute.payment_intent?.id;
 
     try {
-      const result = await prisma.$transaction(async (tx): Promise<StripeWebhookResult & { communityBuyCampaignId?: string }> => {
+      // Sent once the dispute is saved: the step below can run again after losing a race.
+      let opsAlert: Parameters<typeof enqueueEmail>[0] | null = null;
+      const result = await settleOnce(() => prisma.$transaction(async (tx): Promise<StripeWebhookResult & { communityBuyCampaignId?: string }> => {
         if (await this.isDuplicate(tx, event.id, event.type, {})) {
           return { received: true, duplicate: true, eventId: event.id, type: event.type };
         }
@@ -1973,7 +1978,7 @@ class StripeWebhookService {
         });
         const opsAlertEmail = process.env.OPS_ALERT_EMAIL;
         if (opsAlertEmail) {
-          await enqueueEmail({
+          opsAlert = {
             to: opsAlertEmail,
             subject: `⚠️ Stripe dispute opened: ${(dispute.amount / 100).toLocaleString()} ${dispute.currency.toUpperCase()}`,
             html: `
@@ -1990,7 +1995,7 @@ class StripeWebhookService {
               </ul>
               <p>Respond to this dispute directly in the Stripe Dashboard before its evidence deadline.</p>
             `,
-          });
+          };
         }
 
         // Freeze every affected order to DISPUTED — same status the
@@ -2047,7 +2052,8 @@ class StripeWebhookService {
         });
 
         return { received: true, eventId: event.id, type: event.type, communityBuyCampaignId: communityBuyHold?.campaignId };
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
+      if (opsAlert && !("duplicate" in result && result.duplicate)) await enqueueEmail(opsAlert);
 
       // M6 — see handleChargeRefunded()'s identical post-commit comment for
       // why this never re-throws.
@@ -2083,7 +2089,7 @@ class StripeWebhookService {
     const paymentIntentId = typeof dispute.payment_intent === "string" ? dispute.payment_intent : dispute.payment_intent?.id;
 
     try {
-      const result = await prisma.$transaction(async (
+      const result = await settleOnce(() => prisma.$transaction(async (
         tx,
       ): Promise<StripeWebhookResult & { alreadyResolved?: boolean; earningsAlreadyReleasedOrderIds?: string[]; communityBuyCampaignId?: string }> => {
         if (await this.isDuplicate(tx, event.id, event.type, {})) {
@@ -2192,7 +2198,7 @@ class StripeWebhookService {
           received: true, eventId: event.id, type: event.type,
           earningsAlreadyReleasedOrderIds, communityBuyCampaignId: communityBuyHold?.campaignId,
         };
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
 
       if (result.communityBuyCampaignId) {
         logger.info("Community Buy dispute closed — hold remains until an admin manually reviews and releases it", {

@@ -1,3 +1,4 @@
+import { retryLostRace } from "../../lib/lost-race";
 import crypto from "crypto";
 
 import { Prisma } from "@prisma/client";
@@ -139,7 +140,7 @@ export const paystackService = {
     if (!buyer) throw new AppError("Buyer not found", 404);
 
     // Create order + paystack transaction in a single DB transaction
-    const { orderId } = await prisma.$transaction(async (tx) => {
+    const { orderId } = await retryLostRace(() => prisma.$transaction(async (tx) => {
       // Reserve stock
       for (const item of pricedItems) {
         const taken = await takeStock(tx, item, { id: buyerId, type: "user" });
@@ -207,7 +208,7 @@ export const paystackService = {
       });
 
       return { orderId: order.id };
-    });
+    }));
 
     void dispatchNotificationsAfterCommit();
 
@@ -259,10 +260,15 @@ export const paystackService = {
     } catch (error: unknown) {
       // Unique constraint violation = duplicate webhook
       if ((error as any)?.code === "P2002") {
-        logger.info("Paystack webhook: duplicate (unique constraint)", { reference });
-        return;
+        // Written down but never finished means the save after it failed. Carry on, or the paid order stays unpaid for good.
+        const before = await prisma.webhookEvent.findUnique({ where: { stripeEventId: `paystack:${reference}` }, select: { status: true } });
+        if (before?.status !== "PROCESSING") {
+          logger.info("Paystack webhook: duplicate (unique constraint)", { reference });
+          return;
+        }
+      } else {
+        throw error;
       }
-      throw error;
     }
 
     // Amount-tampering guard — mirrors the equivalent check on the Stripe
@@ -283,7 +289,7 @@ export const paystackService = {
       return;
     }
 
-    await prisma.$transaction(async (db) => {
+    const firstTime = await retryLostRace(() => prisma.$transaction(async (db) => {
       // Mark transaction SUCCESS (conditional — mirrors the Stripe webhook's
       // updateMany guard so a replayed/out-of-order event can't reprocess).
       const txUpdate = await db.paystackTransaction.updateMany({
@@ -333,7 +339,9 @@ export const paystackService = {
         where: { stripeEventId: `paystack:${reference}` },
         data: { status: "PROCESSED", processedAt: new Date() },
       });
-    });
+      return txUpdate.count > 0;
+    }));
+    if (!firstTime) return;
 
     // Notify vendor
     const order = await prisma.order.findUnique({

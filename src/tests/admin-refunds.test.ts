@@ -95,6 +95,19 @@ beforeEach(() => {
 });
 
 describe("adminRefundOrder — provider branching", () => {
+  it("STRIPE: a refund Stripe accepted is never recorded as failed when saving afterwards breaks", async () => {
+    mockedPrisma.order.findUnique.mockResolvedValue({
+      id: "ord-9", status: "PAID", totalAmount: 10000, currency: "gbp", checkoutCurrency: null, exchangeRate: null, paystackTransaction: null,
+      payment: { id: "pay-9", stripePaymentIntentId: "pi_9", status: "SUCCEEDED", amount: 10000, provider: "stripe" },
+    } as never);
+    mockedStripeRefundCreate.mockResolvedValue({ id: "re_9", amount: 10000, status: "succeeded" } as never);
+    mockedPrisma.order.update.mockRejectedValueOnce(new Error("database went away"));
+
+    await expect(adminRefundOrder(createMockReq("ord-9", { amount: 10000 }), createMockRes() as unknown as Response)).rejects.toMatchObject({ code: "REFUND_SENT" });
+    const saved = mockedPrisma.refund.update.mock.calls.map(([call]) => (call as { data: { status: string } }).data.status);
+    expect(saved).toEqual(["COMPLETED"]);
+  });
+
   it("STRIPE: calls stripe.refunds.create with idempotencyKey and marks order REFUNDED", async () => {
     mockedPrisma.order.findUnique.mockResolvedValue({
       id: "ord-1",

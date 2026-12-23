@@ -1,3 +1,4 @@
+import { retryLostRace } from "../../lib/lost-race";
 import { OrderStatus, PaymentStatus, Prisma } from "@prisma/client";
 import type { Request } from "express";
 import { markSellerDiscountsUsed } from "../growth/seller-discounts";
@@ -23,7 +24,7 @@ export const adminOrdersService = {
   async completeOrder(orderId: string, adminId: string, request?: Request): Promise<{ orderId: string; status: OrderStatus }> {
     let beforeStatus: OrderStatus | undefined;
     try {
-      const result = await prisma.$transaction(async (tx) => {
+      const result = await retryLostRace(() => prisma.$transaction(async (tx) => {
         const order = await tx.order.findUnique({
           where: { id: orderId },
           include: {
@@ -52,7 +53,7 @@ export const adminOrdersService = {
         }
 
         return { orderId, status: OrderStatus.COMPLETED };
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
 
       // Financial-state mutation (force-completes an order, triggers wallet
       // release below) — acceptance audit gap: this previously had zero
@@ -122,7 +123,7 @@ export const adminOrdersService = {
 
     let result: { amount: number };
     try {
-      result = await prisma.$transaction(async (tx) => {
+      result = await retryLostRace(() => prisma.$transaction(async (tx) => {
         if (order.payment) {
           await tx.payment.updateMany({
             where: { id: order.payment.id, status: PaymentStatus.PENDING },
@@ -149,7 +150,7 @@ export const adminOrdersService = {
           await tx.wallet.update({ where: { id: wallet.id }, data: { pendingBalance: { increment: order.payment.vendorEarningsAmount } } });
         }
         return { amount: order.payment?.vendorEarningsAmount ?? 0 };
-      }, { isolationLevel: "Serializable" });
+      }, { isolationLevel: "Serializable" }));
     } catch (error) {
       if ((error as any)?.code === "P2002") {
         throw new AppError("This order's payment has already been processed", 409);
