@@ -53,11 +53,15 @@ import { vendorAccountRouter } from "../modules/subscriptions/subscriptions.rout
 import { uploadsRouter } from "../modules/uploads/uploads.routes";
 import { vendorsRouter } from "../modules/vendors/vendors.routes";
 
+/** The full list of endpoints helps an attacker more than a visitor, so the live site keeps it closed. */
+export const docsOpen = (settings: NodeJS.ProcessEnv): boolean =>
+  settings.DISABLE_DOCS !== "true" && (settings.NODE_ENV !== "production" || settings.ENABLE_DOCS === "true");
+
 export const apiRouter = Router();
 
-// Swagger UI — enabled unless DISABLE_DOCS=true
+// Swagger UI: for developers. Closed on the live site unless ENABLE_DOCS=true, and anywhere with DISABLE_DOCS=true.
 // Serves a custom HTML page that loads Swagger UI from CDN (serverless-compatible)
-const enableDocs = process.env.DISABLE_DOCS !== "true";
+const enableDocs = docsOpen(process.env);
 if (enableDocs) {
   const serveSpec = (_req: import("express").Request, res: import("express").Response) => {
     res.json(swaggerSpec);

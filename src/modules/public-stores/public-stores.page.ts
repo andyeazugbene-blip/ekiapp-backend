@@ -135,6 +135,7 @@ export function baseStyles(title: string, description: string, extraHead = ""): 
       background:#f6faf6;
       color:#111827;
       line-height:1.45;
+      overflow-wrap:break-word;
       -webkit-font-smoothing:antialiased;
     }
     a{text-decoration:none;color:inherit}

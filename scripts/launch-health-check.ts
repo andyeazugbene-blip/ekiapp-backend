@@ -26,9 +26,9 @@ async function main() {
   check("Stripe live mode", hdData?.checks?.stripe?.detail === "live", hdData?.checks?.stripe?.detail ?? "unknown");
   check("Storage connectivity", hdData?.checks?.storage?.status === "ok", hdData?.checks?.storage?.status ?? "missing");
 
-  // 3. OpenAPI spec
-  const spec = await fetch(`${BASE}/openapi.json`);
-  check("OpenAPI spec", spec.status === 200, `${spec.status}`);
+  // 3. The API documentation is for developers and stays closed on the live site
+  const spec = await fetch(`${BASE}/api/openapi.json`);
+  check("API documentation closed", spec.status === 404, `${spec.status}`);
 
   // 4. Auth endpoint
   const auth = await fetch(`${BASE}/api/auth/me`);

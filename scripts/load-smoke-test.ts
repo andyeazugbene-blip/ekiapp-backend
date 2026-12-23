@@ -28,7 +28,6 @@ async function main() {
   const endpoints = [
     "/api/products",
     "/api/health",
-    "/openapi.json",
     "/api/auth/me", // should return 401
     "/api/products",
   ];

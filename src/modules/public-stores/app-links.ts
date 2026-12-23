@@ -17,6 +17,7 @@ export function getAppRedirect(request: Request, response: Response): void {
   <meta name="robots" content="noindex" />
   <title>Get the Eki app</title>
   <style>
+    *{box-sizing:border-box}
     body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:#f6faf6;color:#111827;font-family:Inter,-apple-system,'Segoe UI',sans-serif}
     main{max-width:420px;width:100%;background:#fff;border:1px solid #dbe7dd;border-radius:18px;padding:28px;text-align:center}
     h1{margin:0 0 8px;font-size:24px}p{margin:0 0 20px;color:#5f6b66;line-height:1.5}

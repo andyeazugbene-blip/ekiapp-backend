@@ -33,6 +33,7 @@ function emptyOverviewMocks() {
   m.order.count.mockResolvedValue(0);
   m.user.count.mockResolvedValue(0);
   m.vendor.count.mockResolvedValue(0);
+  m.vendor.findMany.mockResolvedValue([]);
   m.order.findMany.mockResolvedValue([]);
   m.vendorSubscription.findMany.mockResolvedValue([]);
   m.wallet.aggregate.mockResolvedValue({ _sum: { pendingBalance: 0 } });
@@ -47,6 +48,14 @@ beforeEach(() => {
 });
 
 describe("adminAnalyticsService.getOverview — GMV, Eki revenue, avgOrderValue", () => {
+  it("leaves out demo stores' plans by store id, because a subscription has no vendor relation to filter on", async () => {
+    m.vendor.findMany.mockResolvedValue([{ id: "demo-1" }]);
+    await adminAnalyticsService.getOverview();
+    expect(m.vendorSubscription.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { status: "ACTIVE", sellerPlanId: { not: null }, vendorId: { notIn: ["demo-1"] } } }),
+    );
+  });
+
   it("computes GMV and Eki revenue from real aggregates, avgOrderValue rounded from gmv/paidOrderCount", async () => {
     m.order.aggregate.mockResolvedValue({ _sum: { totalAmount: 100000 }, _count: { _all: 3 } });
     m.payment.aggregate.mockResolvedValue({ _sum: { platformFeeAmount: 5000 } });

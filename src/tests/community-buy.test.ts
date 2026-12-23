@@ -1573,6 +1573,17 @@ describe("campaignContributionsService.getSupplierPaymentAggregate — real cros
     expect(usd.totalHeld).toBe(20000);
   });
 
+  it("still counts a payment whose campaign lost its supplier, without a supplier line", async () => {
+    const orphan = { id: "sp-5", campaignId: "camp-5", currency: "GBP", amount: 700, netAmount: null, status: "NOT_RELEASED", releasedAt: null, campaign: { id: "camp-5", title: "Campaign Five", supplierId: null, supplier: null } };
+    m.campaignSupplierPayment.findMany.mockResolvedValue([orphan] as never);
+
+    const result = await campaignContributionsService.getSupplierPaymentAggregate();
+
+    expect(result.totalsByCurrency[0].totalAmount).toBe(700);
+    expect(result.byCampaign).toHaveLength(1);
+    expect(result.bySupplier).toEqual([]);
+  });
+
   it("buckets by real status — released uses the actual netAmount, not the gross amount", async () => {
     m.campaignSupplierPayment.findMany.mockResolvedValue(rows as never);
 

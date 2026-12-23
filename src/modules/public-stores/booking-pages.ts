@@ -51,6 +51,7 @@ const STYLES = `<style>
   .bk-box{margin-bottom:16px;padding:16px;border:1px solid #dbe7dd;border-radius:12px;background:#fff}
   .bk-line{display:flex;justify-content:space-between;gap:16px;padding:8px 0;font-size:15px}
   .bk-line+.bk-line{border-top:1px solid #ecf1ed}
+  .bk-line small,.bk-line b{overflow-wrap:anywhere}
   .bk-line small{display:block;font-size:13px;color:#6b7280}
   .bk-line strong{max-width:72%;text-align:right;overflow-wrap:break-word}
   .bk-total{font-size:18px;font-weight:800}

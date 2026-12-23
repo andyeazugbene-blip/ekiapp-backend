@@ -20,6 +20,7 @@ const STYLES = `<style>
     .rv fieldset label:has(input:focus-visible){outline:3px solid #f59e0b;border-radius:8px}
     .rv textarea{display:block;width:100%;min-height:96px;margin:4px 0 12px;padding:10px 12px;border:1px solid #cbd8ce;border-radius:8px;background:#fff;font:inherit;font-size:16px;resize:vertical}
     .rv .rv-share{display:flex;gap:10px;align-items:flex-start;margin-bottom:12px;font-size:14px;line-height:1.45;color:#374151}
+    .rv .rv-share span{min-width:0}
     .rv .rv-share input{flex-shrink:0;width:22px;height:22px;margin:0;accent-color:#134f3b}
     .rv button{width:100%;min-height:48px;border:1px solid #134f3b;border-radius:10px;background:#134f3b;color:#fff;font:inherit;font-size:15px;font-weight:700;cursor:pointer}
     .rv button:disabled{opacity:.6;cursor:default}

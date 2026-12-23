@@ -457,7 +457,7 @@ function renderHomeLayout(page: PageDefinition): string {
     .pricing-header{text-align:center;margin-bottom:48px}
     .pricing-header h2{margin:0;font-size:clamp(26px,4vw,38px);font-weight:800;letter-spacing:-.03em;line-height:1.12;color:#111}
     .pricing-header p{margin:14px auto 0;color:#6b7280;font-size:16px;max-width:560px}
-    .pricing-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;max-width:960px;margin:0 auto}
+    .pricing-grid{display:grid;grid-template-columns:repeat(var(--plans,3),minmax(0,1fr));gap:20px;max-width:960px;margin:0 auto}
     .pricing-card{background:#fff;border:1px solid #e5e7eb;border-radius:20px;padding:32px 28px;display:flex;flex-direction:column;transition:transform .2s ease,box-shadow .2s ease}
     .pricing-card:hover{transform:translateY(-4px);box-shadow:0 16px 36px rgba(19,79,59,.1)}
     .pricing-card.popular{border-color:#076b51;box-shadow:0 0 0 2px #076b51}
@@ -514,6 +514,7 @@ function renderHomeLayout(page: PageDefinition): string {
     }
     @media(max-width:600px){
       .shell{width:min(100% - 24px,1200px)}
+      .pricing-card{padding:26px 20px}
       .topnav{gap:16px}
       .topnav a:not(.nav-cta){display:none}
       .hero{padding:32px 0 40px}
@@ -521,12 +522,17 @@ function renderHomeLayout(page: PageDefinition): string {
       .hero-intro{font-size:15px}
       .hero-actions{gap:10px}
       .btn-app{min-width:0;flex:1;height:50px;padding:0 14px}
+      .btn-main{white-space:nowrap}
       .features-grid{grid-template-columns:1fr}
       .features-header h2{font-size:26px}
       .footer-grid{grid-template-columns:1fr}
       .footer-bottom{flex-direction:column;text-align:center}
       .order-form{flex-direction:column}
       .order-form button{width:100%}
+    }
+    @media(max-width:359px){
+      .hero-actions{flex-direction:column}
+      .btn-app{flex:none;width:100%}
     }
   </style>
 </head>
@@ -737,7 +743,7 @@ function renderHomeLayout(page: PageDefinition): string {
       plans.sort(function(a,b){return(a.displayOrder||0)-(b.displayOrder||0)});
       if(!plans.length){fallback();return}
       grid.innerHTML='';
-      grid.style.gridTemplateColumns='repeat('+Math.min(plans.length,3)+',minmax(0,1fr))';
+      grid.style.setProperty('--plans',String(Math.min(plans.length,3)));
       plans.forEach(function(p){
         var k=String(p.plan||p.id||'').toUpperCase();
         var isFree=!p.monthlyPriceCents;
