@@ -6,6 +6,7 @@ import { MAX_REVIEW_PHOTOS, photosOf } from "../reviews/review-photos";
 import { shareWording } from "../reviews/review-share";
 import { esc } from "./page-widgets";
 import { scriptJson } from "./public-seo";
+import { photoSrc } from "./small-photo";
 
 const STYLES = `<style>
     .rv{margin:14px 0 18px;padding:16px;border:1px solid #dbe7dd;border-radius:12px;background:#fff}
@@ -53,7 +54,7 @@ export async function renderReviewSection(orderId: string, token: string): Promi
   const share = (on: boolean) => `<label class="rv-share"><input type="checkbox" name="shareOk"${on ? " checked" : ""} /><span>${esc(shareWording(store))}</span></label>`;
   const status = review && { PENDING: "We check every review before it shows.", APPROVED: "It shows on the store page.", HIDDEN: "It isn't showing right now.", REJECTED: "It broke our review rules, so it isn't showing." }[review.status];
   const inner = review
-    ? `<h2>Your review</h2><p class="rv-stars" role="img" aria-label="${review.rating} out of 5 stars">${"★".repeat(review.rating)}${"☆".repeat(5 - review.rating)}</p><p>${esc(review.comment ?? "")}</p>${shown.length > 0 ? `<div class="rv-photos">${shown.map((url, at) => `<span><img src="${esc(url)}" alt="Your photo ${at + 1}" /></span>`).join("")}</div>` : ""}<p>${status}</p>${review.comment ? share(review.shareOk) : ""}`
+    ? `<h2>Your review</h2><p class="rv-stars" role="img" aria-label="${review.rating} out of 5 stars">${"★".repeat(review.rating)}${"☆".repeat(5 - review.rating)}</p><p>${esc(review.comment ?? "")}</p>${shown.length > 0 ? `<div class="rv-photos">${shown.map((url, at) => `<span><img ${photoSrc(url, "list")} alt="Your photo ${at + 1}" /></span>`).join("")}</div>` : ""}<p>${status}</p>${review.comment ? share(review.shareOk) : ""}`
     : `<h2>How was ${order.bookingId ? `it with ${esc(store)}` : order.sessionId ? "your experience" : isFood ? "your meal" : "your order"}?</h2><p>Tell ${esc(store)} and other buyers what you really thought. Reviews come from completed orders only.</p>
         <form id="rv-form">
           <fieldset><legend>Your rating</legend><div>${[5, 4, 3, 2, 1].map((n) => `<label title="${n} ${n === 1 ? "star" : "stars"}"><input type="radio" name="rating" value="${n}" aria-label="${n} ${n === 1 ? "star" : "stars"}" /><span aria-hidden="true">★</span></label>`).join("")}</div></fieldset>

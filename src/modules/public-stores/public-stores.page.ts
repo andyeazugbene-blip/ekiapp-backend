@@ -32,6 +32,7 @@ import { NO_INDEX, productHead, publicOrigin, scriptJson, storeHead } from "./pu
 import { publicStoresService, type PlacedOrder } from "./public-stores.service";
 import type { PublicProduct, PublicStore, PublicStoreTrackedOrder } from "./public-stores.types";
 import { getExchangeRates } from "../../shared/exchange-rates";
+import { photoSrc, SMALL_PHOTO_JS, USE_ORIGINAL, type PhotoSize } from "./small-photo";
 
 const PAGE_PRODUCTS_LIMIT = 48;
 const MENU_CACHE = "public, max-age=0, s-maxage=20";
@@ -83,10 +84,10 @@ function productCode(title: string): string {
   return code || "EK";
 }
 
-function productImage(product: PublicProduct): string {
+function productImage(product: PublicProduct, size: PhotoSize = "list"): string {
   const image = product.images[0];
   if (image) {
-    return `<img src="${escape(image)}" alt="${escape(product.title)}" loading="lazy" />`;
+    return `<img ${photoSrc(image, size)} alt="${escape(product.title)}" loading="lazy" />`;
   }
   return `<div class="placeholder-pill">${escape(productCode(product.title))}</div>`;
 }
@@ -797,7 +798,7 @@ export function renderTopbar(right: string, line = "Pay securely, no app needed"
 
 function renderStoreHeader(store: PublicStore, features: WebStoreFeatures, quotes = false): string {
   const avatar = store.avatar
-    ? `<div class="avatar"><img src="${escape(store.avatar)}" alt="${escape(store.storeName)}" /></div>`
+    ? `<div class="avatar"><img ${photoSrc(store.avatar, "list")} alt="${escape(store.storeName)}" /></div>`
     : `<div class="avatar">${escape(store.storeName.slice(0, 2).toUpperCase())}</div>`;
 
   return `
@@ -1052,7 +1053,7 @@ function renderStoreDirectoryPage(stores: PublicStore[]): string {
       <a class="store-card" href="/store/${encodeURIComponent(store.storeSlug)}">
         <div class="store-card-cover">
           ${store.coverImage
-            ? `<img src="${escape(store.coverImage)}" alt="${escape(store.storeName)}" loading="lazy" />`
+            ? `<img ${photoSrc(store.coverImage, "list")} alt="${escape(store.storeName)}" loading="lazy" />`
             : `<div class="store-card-placeholder">${escape(productCode(store.storeName))}</div>`}
         </div>
         <div class="store-card-body">
@@ -1401,7 +1402,7 @@ function renderProductPage(store: PublicStore, product: PublicProduct, features:
       <div class="split">
         <div class="panel-media">
           <a class="back-link" href="/store/${encodeURIComponent(store.storeSlug)}">←</a>
-          <div class="hero-image">${productImage(product)}</div>
+          <div class="hero-image">${productImage(product, "full")}</div>
         </div>
         <div class="panel-copy">
           <div class="inline-badges">
@@ -1570,6 +1571,7 @@ function renderCartPage(store: PublicStore, products: PublicProduct[], menu: Pub
         catch(e) { return []; }
       }
       function writeCart(cart){ localStorage.setItem(cartKey, JSON.stringify(cart)); }
+      ${SMALL_PHOTO_JS}
       function esc(v){ return String(v||'').replace(/[&<>"']/g,function(c){return({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]}) }
       function fmt(n,c){ try{return new Intl.NumberFormat('en-GB',{style:'currency',currency:(c||'EUR').toUpperCase()}).format(n/100)}catch(e){return (n/100).toFixed(2)+' '+c} }
 
@@ -1613,7 +1615,7 @@ function renderCartPage(store: PublicStore, products: PublicProduct[], menu: Pub
           itemCount += qty;
 
           var imgHtml = product.image
-            ? '<img src="'+esc(product.image)+'" style="width:72px;height:72px;border-radius:10px;object-fit:cover;flex-shrink:0" />'
+            ? '<img src="'+esc(smallPhoto(product.image))+'" data-full="'+esc(product.image)+'" onerror="${USE_ORIGINAL}" style="width:72px;height:72px;border-radius:10px;object-fit:cover;flex-shrink:0" />'
             : '<div style="width:72px;height:72px;border-radius:10px;background:#eef8f2;display:flex;align-items:center;justify-content:center;font-weight:800;color:#134f3b;font-size:16px;flex-shrink:0">'+esc(product.title.slice(0,2).toUpperCase())+'</div>';
 
           itemsHtml += '<div class="cart-item" data-index="'+idx+'" style="display:flex;gap:14px;padding:16px;border:1px solid #dbe7dd;border-radius:12px;background:#fff;align-items:center">'+
@@ -1875,6 +1877,7 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
         catch (_error) { return []; }
       }
       function writeCart(cart){ localStorage.setItem(cartKey, JSON.stringify(cart)); }
+      ${SMALL_PHOTO_JS}
       function escapeHtml(value){ return String(value||'').replace(/[&<>"']/g,function(c){return({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]}); }
       function formatPrice(amount, currency){
         try { return new Intl.NumberFormat('en-GB', { style:'currency', currency:String(currency || 'EUR').toUpperCase() }).format(amount / 100); }
@@ -1962,7 +1965,7 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
           var product = products.find(function(entry){ return entry.id === item.productId; });
           if(!product) return '';
           subtotal += product.priceInCents * Number(item.quantity || 0);
-          return '<div class="summary-item"><div class="summary-item-name"><span class="mini-code" style="background:#eef8ee;min-width:36px;height:36px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center">' + (product.image ? '<img src="' + escapeHtml(product.image) + '" style="width:36px;height:36px;border-radius:6px;object-fit:cover" />' : product.title.split(/\\s+/).map(function(p){return p[0]||'';}).join('').slice(0,2).toUpperCase()) + '</span><div><strong>' + escapeHtml(product.title) + '</strong><br><span class="muted">' + product.weightLabel + ' · Qty ' + Number(item.quantity || 0) + '</span></div></div><div style="display:flex;align-items:center;gap:8px"><strong>' + formatPrice(product.priceInCents * Number(item.quantity || 0), currency) + '</strong><button class="cart-remove" data-index="' + idx + '" style="width:28px;height:28px;border-radius:6px;border:1px solid #e5e7eb;background:#fff;color:#ef4444;font-weight:700;cursor:pointer;font-size:14px">✕</button></div></div>';
+          return '<div class="summary-item"><div class="summary-item-name"><span class="mini-code" style="background:#eef8ee;min-width:36px;height:36px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center">' + (product.image ? '<img src="' + escapeHtml(smallPhoto(product.image)) + '" data-full="' + escapeHtml(product.image) + '" onerror="${USE_ORIGINAL}" style="width:36px;height:36px;border-radius:6px;object-fit:cover" />' : product.title.split(/\\s+/).map(function(p){return p[0]||'';}).join('').slice(0,2).toUpperCase()) + '</span><div><strong>' + escapeHtml(product.title) + '</strong><br><span class="muted">' + product.weightLabel + ' · Qty ' + Number(item.quantity || 0) + '</span></div></div><div style="display:flex;align-items:center;gap:8px"><strong>' + formatPrice(product.priceInCents * Number(item.quantity || 0), currency) + '</strong><button class="cart-remove" data-index="' + idx + '" style="width:28px;height:28px;border-radius:6px;border:1px solid #e5e7eb;background:#fff;color:#ef4444;font-weight:700;cursor:pointer;font-size:14px">✕</button></div></div>';
         }).join('');
         if(promo){
           var allowed = new Set(Array.isArray(promo.productIds) ? promo.productIds : []);

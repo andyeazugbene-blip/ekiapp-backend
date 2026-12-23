@@ -7,6 +7,7 @@ import { esc } from "./page-widgets";
 import { publicOrigin } from "./public-seo";
 import { baseStyles, renderTopbar } from "./public-stores.page";
 import { cardPhoto, cardSvg, renderSvgSharePage, type CardFormat } from "./share-cards";
+import { photoSrc } from "./small-photo";
 
 type Page = Awaited<ReturnType<typeof seasonsService.publicPage>>;
 
@@ -36,7 +37,7 @@ const price = (minor: number, currency: string) => {
   try { return new Intl.NumberFormat("en-GB", { style: "currency", currency: currency.toUpperCase() }).format(minor / 100); } catch { return `${(minor / 100).toFixed(2)} ${currency}`; }
 };
 const longDay = (day: string) => new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${day}T00:00:00Z`));
-const photo = (url: string | null) => (url ? `<img src="${esc(url)}" alt="" loading="lazy" />` : `<span class="sn-blank"></span>`);
+const photo = (url: string | null) => (url ? `<img ${photoSrc(url, "list")} alt="" loading="lazy" />` : `<span class="sn-blank"></span>`);
 
 /** Photos come from uploads, so the first one that is Eki's own can go on the card and link previews. */
 const firstPhoto = (content: SeasonContent) => cardPhoto([...content.days.flatMap((day) => day.meals.map((meal) => meal.image)), ...content.products.map((product) => product.image)].filter((url): url is string => Boolean(url)).slice(0, 1));
