@@ -16,7 +16,8 @@ import { publicStalls } from "../home-cook/stalls.service";
 
 export interface Upcoming { key: string; kind: "COOKING_DAY" | "STALL" | "EVENT" | "TOGETHER"; storeName: string; image: string | null; title: string; date: string; note: string | null; path: string }
 export interface AgainItem { mealId: string; title: string; image: string | null; storeName: string; path: string }
-export interface YourKitchens { on: boolean; following: number; upcoming: Upcoming[]; again: AgainItem[] }
+export interface FollowedKitchen { vendorId: string; storeName: string; image: string | null }
+export interface YourKitchens { on: boolean; following: number; kitchens: FollowedKitchen[]; upcoming: Upcoming[]; again: AgainItem[] }
 
 const KITCHENS = 20;
 const DONE: OrderStatus[] = ["DELIVERED", "COMPLETED", "AUTO_RELEASED"];
@@ -67,7 +68,7 @@ async function orderedBefore(userId: string): Promise<AgainItem[]> {
 }
 
 export async function yourKitchens(userId: string, now = new Date()): Promise<YourKitchens> {
-  if (!(await launchSettingsService.isOn("HOME_COOK"))) return { on: false, following: 0, upcoming: [], again: [] };
+  if (!(await launchSettingsService.isOn("HOME_COOK"))) return { on: false, following: 0, kitchens: [], upcoming: [], again: [] };
   const [follows, following, again] = await Promise.all([
     prisma.vendorFollow.findMany({ where: { userId, vendor: { isSuspended: false, homeCookProfile: { isNot: null } } }, orderBy: { createdAt: "desc" }, take: KITCHENS, select: { vendor: { select: { id: true, storeName: true, storeSlug: true, avatar: true, coverImage: true } } } }),
     prisma.vendorFollow.count({ where: { userId, vendor: { isSuspended: false, homeCookProfile: { isNot: null } } } }),
@@ -75,5 +76,6 @@ export async function yourKitchens(userId: string, now = new Date()): Promise<Yo
   ]);
   // One kitchen with a problem never hides the others.
   const found = await Promise.all(follows.map(({ vendor }) => comingUp(vendor, userId, now).catch((error: unknown) => { logger.error("Could not read a followed kitchen", { vendorId: vendor.id, error: String(error) }); return []; })));
-  return { on: true, following, again, upcoming: found.flat().sort((a, b) => a.date.localeCompare(b.date) || a.storeName.localeCompare(b.storeName)).slice(0, 12) };
+  const kitchens = follows.map(({ vendor }): FollowedKitchen => ({ vendorId: vendor.id, storeName: vendor.storeName, image: vendor.avatar ?? vendor.coverImage }));
+  return { on: true, following, kitchens, again, upcoming: found.flat().sort((a, b) => a.date.localeCompare(b.date) || a.storeName.localeCompare(b.storeName)).slice(0, 12) };
 }

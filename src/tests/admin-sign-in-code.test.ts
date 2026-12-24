@@ -1,6 +1,6 @@
 import bcrypt from "bcryptjs";
 import { authenticator } from "otplib";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
   user: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
@@ -19,6 +19,10 @@ const signIn = (code?: string) => authService.login({ email: "a@example.test", p
 const wrongCode = () => (authenticator.generate(secret) === "000000" ? "111111" : "000000");
 
 describe("an admin with two-factor on", () => {
+  // Codes change every 30 seconds, so the clock stands still: a code can't run out between two lines.
+  beforeAll(() => void vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-24T12:00:05Z") }));
+  afterAll(() => void vi.useRealTimers());
+
   beforeEach(() => {
     vi.clearAllMocks();
     db.auditLog.create.mockResolvedValue({});

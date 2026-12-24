@@ -34,4 +34,11 @@ describe("your kitchens is a space of its own", () => {
     expect(home).toMatchObject({ on: true, following: 0, upcoming: [] });
     expect(m.count).toHaveBeenCalledWith({ where: { userId: "buyer", vendor: { isSuspended: false, homeCookProfile: { isNot: null } } } });
   });
+
+  it("lists the kitchens a buyer follows, also when none of them has planned anything", async () => {
+    m.findMany.mockResolvedValue([store("Mama T", true)]);
+    m.count.mockResolvedValue(1);
+    const home = await yourKitchens("buyer");
+    expect(home).toMatchObject({ following: 1, upcoming: [], kitchens: [{ vendorId: "Mama T", storeName: "Mama T", image: null }] });
+  });
 });
