@@ -2,6 +2,7 @@ import crypto from "crypto";
 
 import { logger } from "./logger";
 import { constantTimeEqual } from "../shared/utils/crypto";
+import { ProviderRefused } from "./provider-refused";
 
 /**
  * Paystack API client — lightweight wrapper (no SDK dependency).
@@ -211,7 +212,9 @@ export const paystack = {
 
     const res = await paystackFetch("POST", "/refund", body);
     if (!res.ok) {
-      throw new Error(`Paystack refund failed: ${res.message ?? "Unknown error"}`);
+      const why = `Paystack refund failed: ${res.message ?? "Unknown error"}`;
+      // An answer below 500 is Paystack saying no. Anything else may have gone through.
+      throw res.status < 500 && res.message ? new ProviderRefused(why) : new Error(why);
     }
   },
 

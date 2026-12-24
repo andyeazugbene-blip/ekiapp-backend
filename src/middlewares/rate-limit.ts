@@ -170,7 +170,7 @@ function personOrNetwork(request: Request): string {
 }
 
 /** Payment and email companies call these from a few addresses. Each checks the sender's signature itself. */
-const SIGNED_WEBHOOKS = /^\/api\/(stripe|paystack|resend)\/webhook\/?(\?|$)/;
+const SIGNED_WEBHOOKS = /^\/api\/(stripe|paystack|nomba|resend)\/webhook\/?(\?|$)/;
 
 export const generalRateLimiter = createRateLimiter({
   windowMs: 60 * 1000,

@@ -14,6 +14,25 @@ export interface ResolveDisputeInput {
   fraudulent?: boolean;
 }
 
+/**
+ * True when this dispute's own refund went out through the African payment company but the dispute wasn't closed,
+ * for example because the company answered late. Resolving it again must not send the money twice.
+ */
+async function refundAlreadySent(disputeId: string, orderId: string, input: ResolveDisputeInput): Promise<boolean> {
+  const mark = `dispute_resolution:${disputeId}:`;
+  const earlier = await prisma.refund.findFirst({
+    where: { orderId, provider: { in: ["paystack", "nomba"] }, reason: { startsWith: mark }, status: { in: ["REQUESTED", "PROCESSING", "COMPLETED"] } },
+    orderBy: { createdAt: "desc" },
+  });
+  if (!earlier) return false;
+  if (earlier.status !== "COMPLETED") throw new AppError("A refund for this dispute has no answer yet. Record what happened in Refunds first.", 409, undefined, "REFUND_UNCLEAR");
+  const sent = `${(earlier.amountMinor / 100).toFixed(2)} ${earlier.currency.toUpperCase()}`;
+  if (input.resolution === "vendor") throw new AppError(`${sent} was already sent back to the buyer for this dispute, so it can't be resolved for the seller.`, 409);
+  if (input.resolution === "partial" && input.refundAmount !== earlier.amountMinor) throw new AppError(`${sent} was already sent back to the buyer for this dispute. Resolve it with that amount.`, 409);
+  // A part was sent and the buyer now gets everything: the rest still has to go.
+  return earlier.reason === `${mark}${input.resolution}`;
+}
+
 export const disputeService = {
   /**
    * Buyer opens a dispute on a DISPATCHED escrow order.
@@ -236,7 +255,8 @@ export const disputeService = {
     // approval execution-ordering bug fixed earlier: execute the real
     // side-effect first, only commit the terminal state on success.
     const needsRefund = input.resolution === "buyer" || (input.resolution === "partial" && !!input.refundAmount);
-    if (needsRefund) {
+    const alreadySent = await refundAlreadySent(disputeId, dispute.orderId, input);
+    if (needsRefund && !alreadySent) {
       // Acceptance audit fix (Defect E): this used to call
       // paystack.refundTransaction() directly against the order's
       // PaystackTransaction reference — a Stripe-paid order has none, so
@@ -259,7 +279,10 @@ export const disputeService = {
         const message = err instanceof AppError ? err.message : String(err);
         const statusCode = err instanceof AppError ? err.statusCode : 502;
         logger.error("Dispute refund failed — dispute left OPEN for retry", { disputeId, error: message });
-        throw new AppError(`Refund failed: ${message} The dispute was not resolved — you can retry.`, statusCode);
+        // Without a clear answer the money may be on its way, so never invite another try.
+        const unclear = err instanceof AppError && err.code === "REFUND_UNCLEAR";
+        const next = unclear ? "The dispute stays open. Once the answer is recorded, resolve it again." : "The dispute was not resolved — you can retry.";
+        throw new AppError(`Refund failed: ${message} ${next}`, statusCode, undefined, err instanceof AppError ? err.code : undefined);
       }
     }
 

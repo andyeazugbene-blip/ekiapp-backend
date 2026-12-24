@@ -27,6 +27,8 @@ import { campaignSupplierProposalService } from "../community-buy/campaign-suppl
 import { campaignAuthorisationService } from "../community-buy/campaign-authorisation.service";
 import { privacyExpirySweep } from "../community-buy/community-buy-privacy.service";
 import { escrowService } from "../paystack/escrow.service";
+import { closeStaleLocalOrders } from "../local-payments/local-payment.service";
+import { retryOwedRefunds } from "../local-payments/local-refund.service";
 import { escrowHealthService } from "../paystack/escrow-health.service";
 import { reconciliationService } from "../ledger/reconciliation.service";
 import { paymentAnomalyService } from "../ledger/payment-anomaly.service";
@@ -280,7 +282,9 @@ async function runPrivacyExpirySweep() {
 async function runEscrowSweep() {
   const cancelled = await escrowService.processVendorTimeouts();
   const released = await escrowService.processAutoReleases();
-  return { vendorTimeoutsCancelled: cancelled, autoReleased: released };
+  const unpaid = await closeStaleLocalOrders();
+  const refunds = await retryOwedRefunds();
+  return { vendorTimeoutsCancelled: cancelled, autoReleased: released, unpaidClosed: unpaid.closed, latePaymentsFound: unpaid.paid, refundsSent: refunds.sent, refundsFailed: refunds.failed };
 }
 
 // Same dead-worker problem as runEscrowSweep — alerts ops when outstanding

@@ -49,7 +49,7 @@ import {
   setOwnVendorMarketEnabled,
 } from "./vendor-markets.controller";
 import { getStoreOptions, setStoreOptions } from "./store-options.controller";
-import { vendorConfirmEscrowOrder, vendorDispatchOrder, registerBankAccount, listBankAccounts } from "../paystack/escrow.controller";
+import { vendorConfirmEscrowOrder, vendorDispatchOrder, registerBankAccount, listBankAccounts, listVendorBanks, checkBankAccount } from "../paystack/escrow.controller";
 import { getVendorPublicStoreAnalytics } from "../public-stores/public-stores.controller";
 import {
   getStripeConnectStatus,
@@ -137,4 +137,6 @@ vendorsRouter.patch("/me/orders/:id/status", requireVendorProfileOrAdmin(), asyn
 vendorsRouter.post("/me/orders/:id/confirm-escrow", requireVendorProfileOrAdmin(), asyncHandler(vendorConfirmEscrowOrder));
 vendorsRouter.post("/me/orders/:id/dispatch", requireVendorProfileOrAdmin(), asyncHandler(vendorDispatchOrder));
 vendorsRouter.post("/me/bank-accounts", requireVendorProfileOrAdmin(), asyncHandler(registerBankAccount));
+vendorsRouter.get("/me/banks", requireVendorProfileOrAdmin(), asyncHandler(listVendorBanks));
+vendorsRouter.post("/me/bank-accounts/check", requireVendorProfileOrAdmin(), asyncHandler(checkBankAccount));
 vendorsRouter.get("/me/bank-accounts", requireVendorProfileOrAdmin(), asyncHandler(listBankAccounts));

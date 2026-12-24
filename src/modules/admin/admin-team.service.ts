@@ -7,6 +7,7 @@ import { isAdmin2faEnforced } from "../../config/admin-2fa";
 import { env } from "../../config/env";
 import { enqueueEmail } from "../../lib/email-queue";
 import { emailTemplates } from "../../lib/email-templates";
+import { nomba } from "../../lib/nomba";
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
 import { storedToken } from "../../shared/utils/link-token";
@@ -313,6 +314,7 @@ export function integrationsStatus() {
       { key: "resend", label: "Email (Resend)", configured: has("RESEND_API_KEY"), detail: has("RESEND_API_KEY") ? "API key present" : "Not configured: emails are logged, not sent", checks: [{ label: "From address set", ok: has("EMAIL_FROM") }] },
       { key: "expo_push", label: "Push (Expo)", configured: has("EXPO_ACCESS_TOKEN"), detail: has("EXPO_ACCESS_TOKEN") ? "Access token present" : "Access token missing", checks: [] },
       { key: "paystack", label: "Paystack", configured: has("PAYSTACK_SECRET_KEY"), detail: has("PAYSTACK_SECRET_KEY") ? "Secret key present" : "Not configured", checks: [] },
+      { key: "nomba", label: "Nomba (Nigeria)", ...nomba.status(), checks: [{ label: "Webhook key", ok: has("NOMBA_WEBHOOK_KEY") }] },
       { key: "storage", label: "File storage (S3)", configured: has("S3_BUCKET") && has("S3_ACCESS_KEY_ID") && has("S3_SECRET_ACCESS_KEY"), detail: has("S3_BUCKET") ? "Bucket configured" : "Not configured", checks: [] },
       { key: "redis", label: "Redis", configured: has("REDIS_URL"), detail: has("REDIS_URL") ? "URL present" : "Not configured", checks: [] },
       { key: "sentry", label: "Error monitoring (Sentry)", configured: has("SENTRY_DSN"), detail: has("SENTRY_DSN") ? "DSN present" : "Not configured", checks: [] },

@@ -10,7 +10,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("../lib/prisma", () => ({
   prisma: {
     order: { findMany: vi.fn() },
-    escrowProviderConfig: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
+    escrowProviderConfig: { findMany: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn().mockResolvedValue(null), update: vi.fn() },
   },
 }));
 vi.mock("../lib/logger", () => ({ logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn() } }));

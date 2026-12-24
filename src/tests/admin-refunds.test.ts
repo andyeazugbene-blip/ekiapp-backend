@@ -8,8 +8,10 @@ import type { Request, Response } from "express";
 // Path is relative to this test file (src/tests/) → "../lib/..." resolves to src/lib/...
 vi.mock("../lib/prisma", () => ({
   prisma: {
-    order: { findUnique: vi.fn(), update: vi.fn() },
-    paystackTransaction: { update: vi.fn() },
+    order: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
+    paystackTransaction: { update: vi.fn(), findUnique: vi.fn(), findUniqueOrThrow: vi.fn() },
+    $queryRaw: vi.fn(),
+    ledgerEntry: { findMany: async () => [] },
     auditLog: { create: vi.fn() },
     giftCardPayment: { findUnique: async () => null, findMany: async () => [], aggregate: async () => ({ _sum: { amountMinor: null } }), updateMany: async () => ({ count: 0 }) },
     refund: {
@@ -19,10 +21,13 @@ vi.mock("../lib/prisma", () => ({
       update: vi.fn().mockResolvedValue({}),
       findUnique: vi.fn().mockResolvedValue(null),
       findMany: vi.fn().mockResolvedValue([]),
+      findUniqueOrThrow: vi.fn(),
+      updateMany: vi.fn(),
     },
     // Four-eyes gate (admin-approvals.service.ts) checks for a configured
     // rule before every refund now — null (no rule) means it stays
     // ungated, exactly matching this file's pre-four-eyes behavior.
+    paymentAnomaly: { upsert: vi.fn().mockResolvedValue({}) },
     adminApprovalRule: { findUnique: vi.fn().mockResolvedValue(null) },
     $transaction: vi.fn(),
   },
@@ -52,6 +57,7 @@ import { stripe } from "../lib/stripe";
 import { paystack } from "../lib/paystack";
 import { notificationsService } from "../modules/notifications/notifications.service";
 
+import { ProviderRefused } from "../lib/provider-refused";
 import { adminRefundOrder } from "../modules/admin/admin-refunds.controller";
 
 const mockedPrisma = vi.mocked(prisma, true);
@@ -85,8 +91,23 @@ function createMockRes(): Response & { statusCode: number; data: unknown } {
   return res as unknown as Response & { statusCode: number; data: unknown };
 }
 
+/** A Paystack payment as the refund code reads it back inside its transactions. */
+function paidWithPaystack(orderId: string, buyerId: string, reference: string, amount: number) {
+  const payment = { id: "tx-1", orderId, reference, amount, provider: "paystack", status: "SUCCESS", providerTransactionId: null, order: { currency: "ngn", status: "PAID", buyerId, orderNumber: "Eki-1", items: [] } };
+  mockedPrisma.paystackTransaction.findUnique.mockResolvedValue(payment as never);
+  mockedPrisma.paystackTransaction.findUniqueOrThrow.mockResolvedValue(payment as never);
+  mockedPrisma.refund.create.mockResolvedValue({ id: "refund-row-1", amountMinor: amount, currency: "ngn" } as never);
+  mockedPrisma.refund.findUniqueOrThrow.mockResolvedValue({ id: "refund-row-1", orderId, amountMinor: amount, currency: "ngn" } as never);
+  mockedPrisma.refund.updateMany.mockResolvedValue({ count: 1 } as never);
+  mockedPrisma.order.updateMany.mockResolvedValue({ count: 1 } as never);
+  // Nothing refunded when it is asked for, all of it once it is recorded.
+  mockedPrisma.refund.aggregate.mockImplementation((async ({ where }: { where: { status: unknown } }) => ({ _sum: { amountMinor: where.status === "COMPLETED" ? amount : 0 } })) as never);
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  mockedPrisma.refund.aggregate.mockResolvedValue({ _sum: { amountMinor: 0 } } as never);
+  mockedPrisma.refund.create.mockResolvedValue({ id: "refund-row-1" } as never);
   // $transaction simply runs the callback with the mocked prisma client
   mockedPrisma.$transaction.mockImplementation(async (cb: any) => cb(mockedPrisma));
   mockedPrisma.order.update.mockResolvedValue({} as never);
@@ -337,6 +358,7 @@ describe("adminRefundOrder — provider branching", () => {
 
     mockedPaystackRefund.mockResolvedValue(undefined as never);
 
+    paidWithPaystack("ord-3", "buyer-3", "psk-ref-789", 20000);
     const req = createMockReq("ord-3", { amount: 20000 });
     const res = createMockRes();
 
@@ -348,12 +370,12 @@ describe("adminRefundOrder — provider branching", () => {
 
     expect(mockedPrisma.paystackTransaction.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { reference: "psk-ref-789" },
+        where: { id: "tx-1" },
         data: { status: "REVERSED" },
       }),
     );
-    expect(mockedPrisma.order.update).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: "ord-3" }, data: { status: "REFUNDED" } }),
+    expect(mockedPrisma.order.updateMany).toHaveBeenCalledWith(
+      { where: { id: "ord-3", status: { notIn: ["REFUNDED", "CANCELLED"] } }, data: { status: "REFUNDED" } },
     );
 
     expect(res.statusCode).toBe(202);
@@ -377,6 +399,7 @@ describe("adminRefundOrder — provider branching", () => {
 
     mockedPaystackRefund.mockResolvedValue(undefined as never);
 
+    paidWithPaystack("ord-9", "buyer-9", "psk-ref-999", 5000);
     const req = createMockReq("ord-9");
     const res = createMockRes();
 
@@ -388,6 +411,16 @@ describe("adminRefundOrder — provider branching", () => {
         data: expect.objectContaining({ type: "order_refunded", orderIds: ["ord-9"] }),
       }),
     );
+  });
+
+  it.each([["a clear no can be tried again", new ProviderRefused("no"), "FAILED", "REFUND_REFUSED"], ["silence blocks another try", new Error("socket hang up"), "PROCESSING", "REFUND_UNCLEAR"]])("PAYSTACK: %s", async (_, error, status, code) => {
+    mockedPrisma.order.findUnique.mockResolvedValue({ id: "ord-12", buyerId: "b", status: "PAID", totalAmount: 5000, currency: "ngn", payment: null, paystackTransaction: { reference: "psk-12", status: "SUCCESS", amount: 5000 } } as never);
+    paidWithPaystack("ord-12", "b", "psk-12", 5000);
+    mockedPaystackRefund.mockRejectedValueOnce(error);
+    await expect(adminRefundOrder(createMockReq("ord-12"), createMockRes() as unknown as Response)).rejects.toMatchObject({ statusCode: 502, code });
+    expect(mockedPrisma.refund.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status }) }));
+    expect(mockedPrisma.order.updateMany).not.toHaveBeenCalled();
+    expect(mockedNotifyEnqueue).not.toHaveBeenCalled();
   });
 
   it("DUPLICATE: returns 409 when order already REFUNDED", async () => {

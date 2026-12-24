@@ -4,8 +4,10 @@ import crypto from "crypto";
 import { Prisma } from "@prisma/client";
 
 import { deliveryCharge } from "../delivery/delivery-charge";
+import { env } from "../../config/env";
 import { prisma } from "../../lib/prisma";
 import { assertNoBreak } from "../vendors/store-break";
+import { nomba } from "../../lib/nomba";
 import { paystack } from "../../lib/paystack";
 import { logger } from "../../lib/logger";
 import { AppError } from "../../shared/errors/app-error";
@@ -18,11 +20,48 @@ import { takeStock, type KitPartSnapshot } from "../products/kit-stock";
 import { dispatchNotificationsAfterCommit } from "../events/dispatch-notifications";
 import { businessBuyer, linkShoppingLists, priceBasket } from "../supply/trade-prices";
 import { assertSameAccountWorld, viewerIsTest } from "../../shared/test-accounts";
+import { closeUnpaidLocalOrder, settleNombaPayment } from "../local-payments/local-payment.service";
+import { asLocalProvider, isProviderReady, localMarket, PROVIDER_NAME } from "../local-payments/local-provider";
+import { refundLocalPayment, SYSTEM_ACTOR } from "../local-payments/local-refund.service";
 
 export interface InitializeEscrowInput {
   cartId: string;
   deliveryAddress: string;
   deliveryCountry: string;
+}
+
+/** Where the payment page sends the buyer back to. */
+function returnUrl(reference: string): string {
+  const base = (process.env.PUBLIC_API_URL ?? `${env.publicStoreBaseUrl}/api`).replace(/\/+$/, "");
+  return `${base}/local-payments/return?ref=${encodeURIComponent(reference)}`;
+}
+
+/** This buyer's unpaid order for exactly the same things, made in the last half hour. */
+async function openCheckout(buyerId: string, vendorId: string, deliveryAddress: string, totalAmount: number, items: { productId: string; quantity: number }[]) {
+  const recent = await prisma.order.findMany({
+    where: {
+      buyerId, vendorId, deliveryAddress, totalAmount, status: "PENDING", escrowType: "DOMESTIC_AFRICA", createdAt: { gt: new Date(Date.now() - 30 * 60_000) },
+      paystackTransaction: { is: { provider: "nomba", status: "PENDING", checkoutUrl: { not: null } } },
+    },
+    include: { items: { select: { productId: true, quantity: true } }, paystackTransaction: true },
+    orderBy: { createdAt: "desc" }, take: 5,
+  });
+  const list = (lines: { productId: string; quantity: number }[]) => lines.map((line) => `${line.productId}:${line.quantity}`).sort().join("|");
+  const same = recent.find((order) => list(order.items) === list(items));
+  const payment = same?.paystackTransaction;
+  return same && payment?.checkoutUrl
+    ? { authorizationUrl: payment.checkoutUrl, reference: payment.reference, orderId: same.id, amount: payment.amount, currency: payment.currency }
+    : null;
+}
+
+/** What was just paid for leaves the basket. Anything else in it stays. */
+async function clearPaidItems(orderId: string): Promise<void> {
+  try {
+    const order = await prisma.order.findUnique({ where: { id: orderId }, select: { buyerId: true, items: { select: { productId: true } } } });
+    if (order?.items) await prisma.cartItem.deleteMany({ where: { cart: { buyerId: order.buyerId }, productId: { in: order.items.map((item) => item.productId) } } });
+  } catch (error) {
+    logger.error("Basket could not be cleared after payment", { orderId, error: String(error) });
+  }
 }
 
 export const paystackService = {
@@ -35,7 +74,7 @@ export const paystackService = {
     buyerId: string,
     input: InitializeEscrowInput,
   ): Promise<{ authorizationUrl: string; reference: string; orderId: string; amount: number; currency: string }> {
-    if (!paystack.isConfigured()) {
+    if (!paystack.isConfigured() && !nomba.isConfigured()) {
       throw new AppError("Paystack is not configured", 503);
     }
 
@@ -75,22 +114,26 @@ export const paystackService = {
     }
 
     // Determine currency
-    const currency = ["nigeria", "ng"].includes(domesticVendorCountry) ? "NGN" : "GHS";
-    const countryCode = ["nigeria", "ng"].includes(domesticVendorCountry) ? "NG" : ["ghana", "gh"].includes(domesticVendorCountry) ? "GH" : "";
-    const providerConfig = countryCode
+    const market = localMarket(domesticVendorCountry);
+    const currency = market?.currency ?? "GHS";
+    // Admin allows one company per country at a time, so there is never a choice to make here.
+    const providerConfig = market
       ? await prisma.escrowProviderConfig.findFirst({
           where: {
-            countryCode,
+            countryCode: market.countryCode,
             currency,
-            provider: "paystack",
+            provider: { in: ["nomba", "paystack"] },
             enabled: true,
             payoutSupported: true,
           },
+          orderBy: { provider: "asc" },
         })
       : null;
     if (!providerConfig) {
       throw new AppError("Checkout is not available for this vendor country yet", 409, { country: domesticVendorCountry, currency });
     }
+    const provider = asLocalProvider(providerConfig.provider);
+    if (!isProviderReady(provider)) throw new AppError(`${PROVIDER_NAME[provider]} is not configured`, 503);
 
     // Calculate totals (single vendor group for domestic)
     const vendorId = cart.items[0].product.vendorId;
@@ -144,6 +187,10 @@ export const paystackService = {
     const accountIsTest = await viewerIsTest(buyerId);
     const buyer = await prisma.user.findUnique({ where: { id: buyerId }, select: { email: true } });
     if (!buyer) throw new AppError("Buyer not found", 404);
+
+    // Tapping Pay again, or coming back to it, opens the page already made instead of a second order.
+    const already = provider === "nomba" ? await openCheckout(buyerId, vendorId, input.deliveryAddress, grandTotal, pricedItems) : null;
+    if (already) return already;
 
     // Create order + paystack transaction in a single DB transaction
     const { orderId } = await retryLostRace(() => prisma.$transaction(async (tx) => {
@@ -210,6 +257,7 @@ export const paystackService = {
           amount: grandTotal,
           currency,
           status: "PENDING",
+          provider,
         },
       });
 
@@ -217,6 +265,21 @@ export const paystackService = {
     }));
 
     void dispatchNotificationsAfterCommit();
+
+    if (provider === "nomba") {
+      try {
+        const checkout = await nomba.createCheckout({
+          reference, amountKobo: grandTotal, email: buyer.email, callbackUrl: returnUrl(reference), metadata: { orderId },
+        });
+        await prisma.paystackTransaction.update({ where: { reference }, data: { providerOrderId: checkout.orderId || null, checkoutUrl: checkout.url } });
+        return { authorizationUrl: checkout.url, reference, orderId, amount: grandTotal, currency };
+      } catch (error) {
+        logger.error("Nomba checkout could not be opened", { orderId, error: error instanceof Error ? error.message : String(error) });
+        // The buyer never got a page to pay on, so nothing can have been paid.
+        await closeUnpaidLocalOrder(orderId).catch((closeError) => logger.error("Unpaid order could not be closed", { orderId, error: String(closeError) }));
+        throw new AppError("We couldn't open the payment page. You haven't been charged. Please try again.", 502, undefined, "PAYMENT_PAGE_FAILED");
+      }
+    }
 
     // Initialize Paystack payment
     const paystackResult = await paystack.initializeTransaction({
@@ -240,10 +303,14 @@ export const paystackService = {
    * Handle Paystack webhook (charge.success).
    * Marks order as PAYMENT_SECURED and notifies vendor.
    */
-  async handleChargeSuccess(reference: string, paystackData: unknown): Promise<void> {
+  async handleChargeSuccess(reference: string, paystackData: unknown, from: { provider: "paystack" | "nomba"; transactionId?: string } = { provider: "paystack" }): Promise<void> {
     const tx = await prisma.paystackTransaction.findUnique({ where: { reference } });
     if (!tx) {
       logger.warn("Paystack webhook: unknown reference", { reference });
+      return;
+    }
+    if (asLocalProvider(tx.provider) !== from.provider) {
+      logger.error("Payment message came from the wrong company", { reference, from: from.provider });
       return;
     }
 
@@ -256,9 +323,9 @@ export const paystackService = {
     try {
       await prisma.webhookEvent.create({
         data: {
-          stripeEventId: `paystack:${reference}`, // reuse stripeEventId field for Paystack
-          eventType: "paystack.charge.success",
-          provider: "paystack",
+          stripeEventId: `${from.provider}:${reference}`, // reuse stripeEventId field for Paystack
+          eventType: `${from.provider}.charge.success`,
+          provider: from.provider,
           status: "PROCESSING",
           orderId: tx.orderId,
         },
@@ -267,7 +334,7 @@ export const paystackService = {
       // Unique constraint violation = duplicate webhook
       if ((error as any)?.code === "P2002") {
         // Written down but never finished means the save after it failed. Carry on, or the paid order stays unpaid for good.
-        const before = await prisma.webhookEvent.findUnique({ where: { stripeEventId: `paystack:${reference}` }, select: { status: true } });
+        const before = await prisma.webhookEvent.findUnique({ where: { stripeEventId: `${from.provider}:${reference}` }, select: { status: true } });
         if (before?.status !== "PROCESSING") {
           logger.info("Paystack webhook: duplicate (unique constraint)", { reference });
           return;
@@ -289,7 +356,7 @@ export const paystackService = {
     if (confirmedAmount !== tx.amount) {
       logger.error("Paystack webhook: amount mismatch", { reference, expected: tx.amount, got: confirmedAmount });
       await prisma.webhookEvent.updateMany({
-        where: { stripeEventId: `paystack:${reference}` },
+        where: { stripeEventId: `${from.provider}:${reference}` },
         data: { status: "IGNORED", processedAt: new Date() },
       });
       return;
@@ -300,8 +367,9 @@ export const paystackService = {
       // updateMany guard so a replayed/out-of-order event can't reprocess).
       const txUpdate = await db.paystackTransaction.updateMany({
         where: { id: tx.id, status: { not: "SUCCESS" } },
-        data: { status: "SUCCESS", paystackResponse: paystackData as object },
+        data: { status: "SUCCESS", paystackResponse: paystackData as object, ...(from.transactionId ? { providerTransactionId: from.transactionId } : {}) },
       });
+      let late = false;
 
       if (txUpdate.count > 0) {
         // Only PENDING orders transition — an already-secured/cancelled order
@@ -310,6 +378,7 @@ export const paystackService = {
           where: { id: tx.orderId, status: "PENDING" },
           data: { status: "PAYMENT_SECURED" },
         });
+        late = orderUpdate.count === 0;
 
         if (orderUpdate.count > 0) {
           const securedOrder = await db.order.findUnique({
@@ -326,7 +395,7 @@ export const paystackService = {
               businessRefType: "Order",
               businessRefId: tx.orderId,
               providerRef: reference,
-              description: `Paystack escrow payment secured for order ${tx.orderId}`,
+              description: `${PROVIDER_NAME[from.provider]} payment secured for order ${tx.orderId}`,
               legs: [
                 { accountType: LedgerAccountType.PROVIDER_CASH, ownerType: LedgerOwnerType.PLATFORM, direction: LedgerDirection.DEBIT, amount: securedOrder.vendorEarnings + securedOrder.platformFeeAmount },
                 { accountType: LedgerAccountType.VENDOR_PAYABLE, ownerType: LedgerOwnerType.VENDOR, ownerId: securedOrder.vendorId, direction: LedgerDirection.CREDIT, amount: securedOrder.vendorEarnings },
@@ -342,12 +411,20 @@ export const paystackService = {
       // behavior) permanently blocks the row from ever being inspected as
       // resolved and gives no visibility that this event actually completed.
       await db.webhookEvent.updateMany({
-        where: { stripeEventId: `paystack:${reference}` },
+        where: { stripeEventId: `${from.provider}:${reference}` },
         data: { status: "PROCESSED", processedAt: new Date() },
       });
-      return txUpdate.count > 0;
+      return late ? "late" : txUpdate.count > 0;
     }));
     if (!firstTime) return;
+    if (firstTime === "late") {
+      // Paid on a page left open after the order closed. The goods are no longer held, so the money goes back.
+      logger.warn("Payment arrived after its order closed, refunding", { reference, orderId: tx.orderId });
+      await refundLocalPayment({ orderId: tx.orderId, actorId: SYSTEM_ACTOR, reason: "Paid after the order was closed", finalStatus: "CANCELLED" })
+        .catch((error) => logger.error("Late payment refund failed, it will be tried again", { orderId: tx.orderId, error: String(error) }));
+      return;
+    }
+    await clearPaidItems(tx.orderId);
 
     // Notify vendor
     const order = await prisma.order.findUnique({
@@ -397,6 +474,11 @@ export const paystackService = {
 
     if (tx.status === "SUCCESS") {
       return { status: "success", orderId: tx.orderId };
+    }
+
+    if (asLocalProvider(tx.provider) === "nomba") {
+      const state = await settleNombaPayment(reference);
+      return { status: state === "paid" ? "success" : state === "failed" ? "failed" : "pending", orderId: tx.orderId };
     }
 
     // Call Paystack verify API

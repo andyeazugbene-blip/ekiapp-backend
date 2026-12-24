@@ -1229,6 +1229,10 @@ enum PaymentAnomalyKind {
   MULTIPLE_SUCCESSFUL_ATTEMPTS
   MISSING_LEDGER_ENTRY
   OUTBOX_EVENT_FAILURE
+  PAYMENT_AMOUNT_MISMATCH
+  REFUND_FAILED
+  REFUND_NOT_CONFIRMED
+  PAYMENT_REVERSED
 }
 
 enum PaymentAnomalySeverity {
@@ -2062,6 +2066,13 @@ model PaystackTransaction {
   currency         String           @default("NGN")
   status           PaystackTxStatus @default(PENDING)
   paystackResponse Json?
+  /// "paystack" or "nomba". The table is older than the second provider.
+  provider              String  @default("paystack")
+  /// The provider's own id for the checkout, used to cancel an unpaid one.
+  providerOrderId       String?
+  /// The provider's id for the money that arrived. Refunds need it.
+  providerTransactionId String? @unique
+  checkoutUrl           String?
   order            Order            @relation(fields: [orderId], references: [id], onDelete: Restrict)
   createdAt        DateTime         @default(now())
   updatedAt        DateTime         @updatedAt
@@ -2069,6 +2080,14 @@ model PaystackTransaction {
   @@index([reference])
   @@index([orderId])
   @@index([status, createdAt])
+}
+
+/// A payment provider's signed-in session, shared by every copy of the server. Encrypted with the provider's own secret.
+model ProviderSession {
+  provider  String   @id
+  sealed    String
+  expiresAt DateTime
+  updatedAt DateTime @updatedAt
 }
 
 model VendorBankAccount {
@@ -2081,6 +2100,9 @@ model VendorBankAccount {
   currency              String   @default("NGN")
   isDefault             Boolean  @default(false)
   paystackRecipientCode String?
+  provider              String    @default("paystack")
+  /// When the bank confirmed the name on this account.
+  nameCheckedAt         DateTime?
   vendor                Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt

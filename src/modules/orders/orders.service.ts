@@ -262,6 +262,11 @@ export const ordersService = {
       );
     }
 
+    // These orders have no Payment row, so the check above can't see that nobody has paid yet.
+    if (newStatus !== "CANCELLED" && order.escrowType === "DOMESTIC_AFRICA" && order.status === "PENDING") {
+      throw new AppError("This order's payment has not been confirmed yet, so it cannot be confirmed, processed, or dispatched.", 409, null, "PAYMENT_NOT_CONFIRMED");
+    }
+
     const allowedTransitions = VENDOR_STATUS_TRANSITIONS[order.status] ?? [];
     if (!allowedTransitions.includes(newStatus)) {
       throw new AppError(

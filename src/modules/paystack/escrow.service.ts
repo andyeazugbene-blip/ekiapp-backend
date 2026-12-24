@@ -10,6 +10,9 @@ import { AppError } from "../../shared/errors/app-error";
 import { releaseVendorEarnings } from "../../shared/utils/wallet-release";
 import { notificationsService } from "../notifications/notifications.service";
 import { returnStock } from "../products/kit-stock";
+import { saveNigerianAccount } from "../local-payments/bank-accounts.service";
+import { bankProviderFor } from "../local-payments/local-provider";
+import { refundLocalPayment, SYSTEM_ACTOR } from "../local-payments/local-refund.service";
 
 const VENDOR_TIMEOUT_HOURS = Number(process.env.ESCROW_VENDOR_TIMEOUT_HOURS ?? "48");
 const AUTO_RELEASE_HOURS = Number(process.env.ESCROW_AUTO_RELEASE_HOURS ?? "24");
@@ -94,13 +97,10 @@ export const escrowService = {
 
         if (order.paystackTransaction?.reference) {
           try {
-            await paystack.refundTransaction(order.paystackTransaction.reference);
-            await prisma.paystackTransaction.update({
-              where: { reference: order.paystackTransaction.reference },
-              data: { status: "REVERSED" },
-            });
+            await refundLocalPayment({ orderId: order.id, actorId: SYSTEM_ACTOR, reason: "The seller did not confirm the order in time", finalStatus: "CANCELLED" });
           } catch (refundError) {
-            logger.error("Escrow timeout: Paystack refund failed", {
+            // An admin sees it in Payment anomalies, and retryOwedRefunds tries again.
+            logger.error("Escrow timeout: refund failed", {
               orderId: order.id,
               reference: order.paystackTransaction.reference,
               error: refundError instanceof Error ? refundError.message : String(refundError),
@@ -111,13 +111,13 @@ export const escrowService = {
         await notificationsService.enqueue({
           userId: order.buyerId,
           type: "ORDER_PAID",
-          title: "Order Cancelled - Refund Issued",
-          body: `Order ${order.orderNumber} was cancelled because the vendor did not confirm within ${VENDOR_TIMEOUT_HOURS} hours. A full refund has been issued.`,
+          title: "Order Cancelled",
+          body: `Order ${order.orderNumber} was cancelled because the vendor did not confirm within ${VENDOR_TIMEOUT_HOURS} hours. You'll get a full refund, and we'll tell you when it has been sent.`,
           data: { orderId: order.id },
         });
 
         processed++;
-        logger.info("Escrow timeout: order cancelled and refunded", { orderId: order.id });
+        logger.info("Escrow timeout: order cancelled", { orderId: order.id });
       } catch (error) {
         logger.error("Escrow timeout: failed to process order", {
           orderId: order.id,
@@ -507,14 +507,16 @@ export const escrowService = {
 
   async registerBankAccount(
     userId: string,
-    input: { bankCode: string; accountNumber: string; currency?: string },
+    input: { bankCode: string; accountNumber: string; currency?: string; accountName?: string },
   ): Promise<{ id: string; bankName: string; accountName: string; accountNumber: string }> {
-    if (!paystack.isConfigured()) {
-      throw new AppError("Paystack is not configured", 503);
-    }
-
-    const vendor = await prisma.vendor.findUnique({ where: { userId }, select: { id: true, storeName: true } });
+    const vendor = await prisma.vendor.findUnique({ where: { userId }, select: { id: true, storeName: true, country: true } });
     if (!vendor) throw new AppError("Vendor profile required", 403);
+
+    if (await bankProviderFor(vendor.country) === "nomba") {
+      const saved = await saveNigerianAccount(userId, vendor.id, input);
+      logger.info("Vendor bank account registered", { vendorId: vendor.id, accountId: saved.id });
+      return { id: saved.id, bankName: saved.bankName, accountName: saved.accountName, accountNumber: saved.accountNumber };
+    }
 
     const currency = (input.currency ?? "NGN").toUpperCase();
     const resolved = await paystack.resolveAccountNumber(input.accountNumber, input.bankCode);
@@ -556,6 +558,7 @@ export const escrowService = {
   async listBankAccounts(userId: string): Promise<Array<{
     id: string;
     bankCode: string;
+    bankName: string | null;
     accountNumber: string;
     accountName: string;
     currency: string;
@@ -564,11 +567,13 @@ export const escrowService = {
     const vendor = await prisma.vendor.findUnique({ where: { userId }, select: { id: true } });
     if (!vendor) throw new AppError("Vendor profile required", 403);
 
-    return prisma.vendorBankAccount.findMany({
+    const accounts = await prisma.vendorBankAccount.findMany({
       where: { vendorId: vendor.id },
       orderBy: [{ isDefault: "desc" }, { createdAt: "desc" }],
-      select: { id: true, bankCode: true, accountNumber: true, accountName: true, currency: true, isDefault: true },
+      select: { id: true, bankCode: true, bankName: true, accountNumber: true, accountName: true, currency: true, isDefault: true, provider: true },
     });
+    // Paystack accounts were saved with the holder's name in the bank name's place.
+    return accounts.map(({ provider, ...account }) => ({ ...account, bankName: provider === "nomba" ? account.bankName : null }));
   },
 
   async initiateVendorPayout(orderId: string): Promise<void> {
@@ -579,10 +584,14 @@ export const escrowService = {
 
     const order = await prisma.order.findUnique({
       where: { id: orderId },
-      select: { id: true, vendorId: true, vendorEarnings: true, currency: true, orderNumber: true },
+      select: { id: true, vendorId: true, vendorEarnings: true, currency: true, orderNumber: true, paystackTransaction: { select: { provider: true } } },
     });
 
     if (!order || !order.vendorId) return;
+    if (order.paystackTransaction?.provider === "nomba") {
+      logger.warn("Vendor payout held - payouts through Nomba aren't built yet", { orderId });
+      return;
+    }
 
     // The same rule as every other way of taking money out: identity checked, not suspended, not a demo.
     const vendor = await prisma.vendor.findUnique({ where: { id: order.vendorId }, select: { isSuspended: true, verificationStatus: true, isTest: true } });
@@ -592,7 +601,7 @@ export const escrowService = {
     }
 
     const bankAccount = await prisma.vendorBankAccount.findFirst({
-      where: { vendorId: order.vendorId, isDefault: true },
+      where: { vendorId: order.vendorId, isDefault: true, provider: "paystack" },
       select: { paystackRecipientCode: true },
     });
 
