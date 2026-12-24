@@ -88,6 +88,14 @@ async function sendEarningsReleasedNotification(vendorId: string, orderId: strin
   });
 }
 
+/** The seller's name for each order, so a buyer sees who they bought from. */
+async function sellerNames(orders: { vendorId: string | null }[]): Promise<Map<string, string>> {
+  const ids = [...new Set(orders.flatMap((order) => order.vendorId ?? []))];
+  if (ids.length === 0) return new Map();
+  const vendors = await prisma.vendor.findMany({ where: { id: { in: ids } }, select: { id: true, storeName: true } });
+  return new Map(vendors.map((vendor) => [vendor.id, vendor.storeName]));
+}
+
 export const ordersService = {
   async listBuyerOrders(
     buyerId: string,
@@ -113,7 +121,8 @@ export const ordersService = {
 
     // What the buyer paid, after an Eki offer that Eki paid for.
     const checkouts = new Map((await prisma.checkout.findMany({ where: { id: { in: items.flatMap((order) => order.checkoutId ?? []) } }, select: { id: true, metadata: true } })).map((row) => [row.id, row.metadata]));
-    return { items: items.map((order) => Object.assign(order, { paidAmount: paidFor(checkouts.get(order.checkoutId ?? ""), order).paidMinor })), nextCursor };
+    const names = await sellerNames(items);
+    return { items: items.map((order) => Object.assign(order, { vendorName: names.get(order.vendorId ?? "") ?? null, paidAmount: paidFor(checkouts.get(order.checkoutId ?? ""), order).paidMinor })), nextCursor };
   },
 
   async getBuyerOrder(buyerId: string, orderId: string): Promise<Order> {
@@ -129,7 +138,7 @@ export const ordersService = {
       throw new AppError("Forbidden", 403);
     }
 
-    return Object.assign(order, { handover: await buyerHandoverOf(order), dateChange: await openChangeFor(order), giftCardPaid: await giftCardPaidOn(order.id), paidAmount: (await orderPaid(prisma, order)).paidMinor, gift: payerGift(await giftOfOrder(order.id), order.status) });
+    return Object.assign(order, { vendorName: (await sellerNames([order])).get(order.vendorId ?? "") ?? null, handover: await buyerHandoverOf(order), dateChange: await openChangeFor(order), giftCardPaid: await giftCardPaidOn(order.id), paidAmount: (await orderPaid(prisma, order)).paidMinor, gift: payerGift(await giftOfOrder(order.id), order.status) });
   },
 
   async listVendorOrders(

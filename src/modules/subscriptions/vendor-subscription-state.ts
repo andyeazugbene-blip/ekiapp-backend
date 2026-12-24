@@ -89,5 +89,5 @@ export function deriveVendorSubscriptionState(
       return { lifecycle: "TRIAL_EXPIRED", ...empty };
     }
   }
-  return { lifecycle: "PAID_ACTIVE", ...empty, billingStarted: true };
+  return { lifecycle: "PAID_ACTIVE", ...empty, billingStarted: !!input.stripeSubscriptionId };
 }

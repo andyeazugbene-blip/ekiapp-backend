@@ -20,7 +20,10 @@ vi.mock("../lib/prisma", () => ({
   },
 }));
 
+vi.mock("../modules/notifications/notifications.service", () => ({ notificationsService: { enqueue: vi.fn().mockResolvedValue({}) } }));
+
 import { prisma } from "../lib/prisma";
+import { notificationsService } from "../modules/notifications/notifications.service";
 import { subscriptionsService } from "../modules/subscriptions/subscriptions.service";
 
 const m = vi.mocked(prisma, true) as any;
@@ -153,5 +156,47 @@ describe("assignVendorPlan — manual per-vendor plan change", () => {
     expect(m.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ actorId: ADMIN_ID, action: "VENDOR_SELLER_PLAN_ASSIGNED", entityId: "vendor-1", reason: "manual upgrade after support call" }),
     }));
+  });
+
+  const growth = { id: "plan-growth", slug: "growth", name: "Growth", legacyPlan: "GROWTH", monthlyPriceCents: 999, deletedAt: null, commissionTiers: [] };
+  const starter = { id: "plan-starter", slug: "starter", name: "Starter", legacyPlan: "FREE", monthlyPriceCents: 0, deletedAt: null, commissionTiers: [] };
+  const saved = { id: "vs-1", vendorId: "vendor-1", plan: "GROWTH", status: "ACTIVE", sellerPlan: null };
+
+  it("clears an ended trial and a finished card plan, so the new plan doesn't look ended, and tells the seller", async () => {
+    m.vendor.findUnique.mockResolvedValue({ id: "vendor-1", userId: "seller-1" });
+    m.sellerPlan.findFirst.mockResolvedValue(growth);
+    m.vendorSubscription.findUnique.mockResolvedValueOnce({ status: "CANCELLED", stripeSubscriptionId: "sub_old", sellerPlan: { slug: "growth" } });
+    m.vendorSubscription.upsert.mockResolvedValue(saved);
+
+    await subscriptionsService.assignVendorPlan(ADMIN_ID, "vendor-1", { plan: "GROWTH" } as any, "goodwill");
+
+    expect(m.vendorSubscription.upsert.mock.calls[0][0].update).toMatchObject({ status: "ACTIVE", stripeSubscriptionId: null, trialEndsAt: null, currentPeriodEnd: null, cancelledAt: null });
+    expect(notificationsService.enqueue).toHaveBeenCalledWith(expect.objectContaining({ userId: "seller-1", title: "Your Growth plan is on", data: { type: "membership" } }));
+  });
+
+  it("does not tell the seller again when nothing changed", async () => {
+    m.vendor.findUnique.mockResolvedValue({ id: "vendor-1", userId: "seller-1" });
+    m.sellerPlan.findFirst.mockResolvedValue(growth);
+    m.vendorSubscription.findUnique.mockResolvedValueOnce({ status: "ACTIVE", stripeSubscriptionId: null, sellerPlan: { slug: "growth" } });
+    m.vendorSubscription.upsert.mockResolvedValue(saved);
+    await subscriptionsService.assignVendorPlan(ADMIN_ID, "vendor-1", { plan: "GROWTH" } as any, "again");
+    expect(notificationsService.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("refuses to end a plan the seller pays for by card, because Stripe would keep charging", async () => {
+    m.vendor.findUnique.mockResolvedValue({ id: "vendor-1", userId: "seller-1" });
+    m.sellerPlan.findFirst.mockResolvedValue(starter);
+    m.vendorSubscription.findUnique.mockResolvedValueOnce({ status: "PAST_DUE", stripeSubscriptionId: "sub_live", sellerPlan: { slug: "growth" } });
+    await expect(subscriptionsService.assignVendorPlan(ADMIN_ID, "vendor-1", { plan: "FREE" } as any, "end")).rejects.toMatchObject({ statusCode: 409, code: "PAID_BY_CARD" });
+    expect(m.vendorSubscription.upsert).not.toHaveBeenCalled();
+  });
+
+  it("keeps the card details when a seller who pays is moved to another paid plan", async () => {
+    m.vendor.findUnique.mockResolvedValue({ id: "vendor-1", userId: "seller-1" });
+    m.sellerPlan.findFirst.mockResolvedValue(growth);
+    m.vendorSubscription.findUnique.mockResolvedValueOnce({ status: "ACTIVE", stripeSubscriptionId: "sub_live", sellerPlan: { slug: "pro" } });
+    m.vendorSubscription.upsert.mockResolvedValue(saved);
+    await subscriptionsService.assignVendorPlan(ADMIN_ID, "vendor-1", { plan: "GROWTH" } as any, "fix");
+    expect(m.vendorSubscription.upsert.mock.calls[0][0].update).not.toHaveProperty("stripeSubscriptionId");
   });
 });

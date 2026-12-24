@@ -12,6 +12,7 @@ import cors from "cors";
 import express from "express";
 import { trafficClock } from "./modules/internal/home-cook-tick";
 import { followCampaignLink } from "./modules/growth/campaigns.routes";
+import { getResetPasswordPage } from "./modules/auth/reset-password.page";
 import { getAppRedirect } from "./modules/public-stores/app-links";
 import { getRobotsTxt, getSitemap } from "./modules/public-stores/public-seo";
 import helmet from "helmet";
@@ -115,7 +116,7 @@ const publicPageHelmet = helmet({
 // Private pages opened from a signed link run their own inline scripts and show
 // uploaded photos. They hold order details, so everything else stays closed:
 // no outside scripts, and nothing on the page can send data to another site.
-const PRIVATE_LINK_PAGES = ["/track/", "/gift/", "/gift-cards", "/group/", "/group-organiser/", "/meal-box/", "/stall/", "/together/", "/pay/", "/booking/", "/kitchen-sheets/", "/statement/", "/question/", "/order-again/"];
+const PRIVATE_LINK_PAGES = ["/track/", "/gift/", "/gift-cards", "/group/", "/group-organiser/", "/meal-box/", "/stall/", "/together/", "/pay/", "/booking/", "/kitchen-sheets/", "/statement/", "/question/", "/order-again/", "/reset-password"];
 const privateLinkHelmet = helmet({
   contentSecurityPolicy: { directives: { "script-src": ["'self'", "'unsafe-inline'"], "script-src-attr": ["'unsafe-inline'"], "img-src": ["'self'", "data:", "https:"], "connect-src": ["'self'"] } },
 });
@@ -403,6 +404,9 @@ app.get("/statement/:token", (req, res, next) => {
 });
 app.get("/kitchen-sheets/:token", (req, res, next) => {
   Promise.resolve(getKitchenSheets(req, res)).catch(next);
+});
+app.get("/reset-password", (req, res, next) => {
+  Promise.resolve(getResetPasswordPage(req, res)).catch(next);
 });
 app.get("/get-app", getAppRedirect);
 app.get("/c/:token", (req, res, next) => {

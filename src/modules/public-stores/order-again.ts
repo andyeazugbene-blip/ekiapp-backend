@@ -130,7 +130,7 @@ export async function getOrderAgainPage(request: Request, response: Response): P
   const money = (cents: number) => esc(menuMoney(cents, order.currency, locale));
   const rows = lines.map((line) => `<li class="${line.nowInCents === null ? "is-out" : ""}"><div class="row"><span>${line.quantity > 1 ? `${line.quantity} × ` : ""}${esc(line.title)}</span>${line.nowInCents === null ? "" : `<span>${money(line.nowInCents * line.quantity)}</span>`}</div>
         ${line.choices ? `<div>${esc(line.choices)}</div>` : ""}
-        ${line.nowInCents !== null && line.nowInCents !== line.wasInCents ? `<span class="new-price">The price of ${esc(line.title)} is now ${money(line.nowInCents)}. It was ${money(line.wasInCents)}.</span>` : ""}
+        ${line.nowInCents !== null && line.nowInCents !== line.wasInCents ? `<span class="new-price">The price has changed. Was ${money(line.wasInCents)}. Now ${money(line.nowInCents)}.</span>` : ""}
         ${line.notes.map((note) => `<div${note.startsWith("Changed") ? ` class="new-price"` : ""}>${esc(note)}</div>`).join("")}
         ${line.href && (line.nowInCents === null || apart) ? `<a href="${esc(line.href)}">Open ${esc(line.title)}</a>` : ""}</li>`).join("");
   const data = {
