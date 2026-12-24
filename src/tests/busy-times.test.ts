@@ -9,6 +9,9 @@ import { createRateLimiter, signInRateLimiter } from "../middlewares/rate-limit"
 import { uploadsRouter } from "../modules/uploads/uploads.routes";
 import { kept } from "../shared/utils/kept";
 
+// The live settings refuse a short secret, and these tests load them.
+vi.hoisted(() => { process.env.JWT_SECRET = "a-long-secret-used-only-by-this-test-file"; });
+
 const from = (address: string) => ({ "x-forwarded-for": address });
 
 function app(...handlers: express.RequestHandler[]) {
