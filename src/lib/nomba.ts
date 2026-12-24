@@ -298,5 +298,3 @@ export const nomba = {
     renewing = null;
   },
 };
-
-if (!settings()) logger.info("Nomba is not configured, so payments in Nigeria through it are off");

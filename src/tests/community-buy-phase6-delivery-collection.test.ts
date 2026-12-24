@@ -33,7 +33,7 @@ vi.mock("../lib/prisma", () => ({
   },
 }));
 vi.mock("../lib/stripe", () => ({ stripe: { paymentIntents: { create: vi.fn() }, transfers: { create: vi.fn() } } }));
-vi.mock("../lib/logger", () => ({ logger: { error: vi.fn() } }));
+vi.mock("../lib/logger", () => ({ logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 vi.mock("../modules/notifications/notifications.service", () => ({ notificationsService: { enqueue: vi.fn() } }));
 vi.mock("../modules/automation/automation.service", () => ({ automationService: { trigger: vi.fn() } }));
 vi.mock("../modules/community-buy/support-case.service", () => ({ supportCaseService: { create: vi.fn() } }));

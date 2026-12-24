@@ -28,12 +28,23 @@ export interface InitializeEscrowInput {
   cartId: string;
   deliveryAddress: string;
   deliveryCountry: string;
+  /** The total on the buyer's screen, in minor units. Nothing is charged if it is no longer right. */
+  expectedTotal?: number;
 }
 
 /** Where the payment page sends the buyer back to. */
 function returnUrl(reference: string): string {
   const base = (process.env.PUBLIC_API_URL ?? `${env.publicStoreBaseUrl}/api`).replace(/\/+$/, "");
   return `${base}/local-payments/return?ref=${encodeURIComponent(reference)}`;
+}
+
+/** How much of these products this buyer's own unpaid orders are holding, so coming back to pay for the last one still works. */
+async function heldByBuyer(buyerId: string, productId: string): Promise<number> {
+  const held = await prisma.orderItem.aggregate({
+    where: { productId, order: { buyerId, status: "PENDING", escrowType: "DOMESTIC_AFRICA", createdAt: { gt: new Date(Date.now() - 30 * 60_000) }, paystackTransaction: { is: { provider: "nomba", status: "PENDING", checkoutUrl: { not: null } } } } },
+    _sum: { quantity: true },
+  });
+  return held._sum.quantity ?? 0;
 }
 
 /** This buyer's unpaid order for exactly the same things, made in the last half hour. */
@@ -64,7 +75,133 @@ async function clearPaidItems(orderId: string): Promise<void> {
   }
 }
 
+/** Everything a local payment for this buyer's basket needs: who takes it, the items, the delivery and the total. */
+async function priceLocalBasket(buyerId: string, deliveryCountry: string) {
+  if (!paystack.isConfigured() && !nomba.isConfigured()) {
+    throw new AppError("Paystack is not configured", 503);
+  }
+
+  // Load cart
+  const cart = await prisma.cart.findUnique({
+    where: { buyerId },
+    include: { items: { include: { product: { include: { vendor: true } } } } },
+  });
+  if (!cart || cart.items.length === 0) {
+    throw new AppError("Cart is empty", 400);
+  }
+
+  // Validate all products are active and in stock
+  for (const item of cart.items) {
+    if (!item.product.isActive) throw new AppError(`Product "${item.product.title}" is not available`, 400);
+    if (item.product.stock < item.quantity && item.product.stock + await heldByBuyer(buyerId, item.productId) < item.quantity) throw new AppError(`Insufficient stock for "${item.product.title}"`, 400);
+  }
+
+  // Domestic escrow is one vendor per secured order. Multi-vendor African
+  // carts must be split before reaching this provider-specific checkout.
+  const vendorIds = new Set(cart.items.map(i => i.product.vendorId));
+  // PAY-03 fix: buyer-facing error copy uses "secured/protected payment"
+  // (matching order-status screens), never "escrow" — the internal
+  // escrowType/EscrowProviderConfig naming is unchanged, this is copy-only.
+  if (vendorIds.size !== 1) {
+    throw new AppError("Checkout supports one vendor per order. Please check out each vendor separately.", 400);
+  }
+
+  // For domestic escrow, all items must be from same configured country vendor
+  const vendorCountries = new Set(cart.items.map(i => i.product.vendor.country?.toLowerCase()).filter(Boolean) as string[]);
+  const domesticVendorCountry = [...vendorCountries][0] as string;
+  if (!domesticVendorCountry) {
+    throw new AppError("Checkout is not available because the vendor country is not configured", 409);
+  }
+  if (vendorCountries.size > 1) {
+    throw new AppError("Checkout only supports items from a single vendor country", 400);
+  }
+
+  // Determine currency
+  const market = localMarket(domesticVendorCountry);
+  const currency = market?.currency ?? "GHS";
+  // Admin allows one company per country at a time, so there is never a choice to make here.
+  const providerConfig = market
+    ? await prisma.escrowProviderConfig.findFirst({
+        where: {
+          countryCode: market.countryCode,
+          currency,
+          provider: { in: ["nomba", "paystack"] },
+          enabled: true,
+          payoutSupported: true,
+        },
+        orderBy: { provider: "asc" },
+      })
+    : null;
+  if (!providerConfig) {
+    throw new AppError("Checkout is not available for this vendor country yet", 409, { country: domesticVendorCountry, currency });
+  }
+  const provider = asLocalProvider(providerConfig.provider);
+  if (!isProviderReady(provider)) throw new AppError(`${PROVIDER_NAME[provider]} is not configured`, 503);
+  // Prices are charged as they stand, so a store priced in another currency can't be paid this way.
+  if (cart.items.some((item) => item.product.currency.toUpperCase() !== currency)) {
+    throw new AppError(`This store's prices aren't in ${currency}, so it can't be paid this way`, 409, undefined, "PRICE_CURRENCY");
+  }
+
+  // Calculate totals (single vendor group for domestic)
+  const vendorId = cart.items[0].product.vendorId;
+  let subtotal = 0;
+  const prices = await priceBasket(buyerId, cart.items);
+  const business = await businessBuyer(buyerId, [vendorId]);
+  const pricedItems = cart.items.map(item => {
+    const { unitMinor, atTrade } = prices.get(item.productId)!;
+    const total = unitMinor * item.quantity;
+    subtotal += total;
+    return {
+      productId: item.productId,
+      vendorId: item.product.vendorId,
+      quantity: item.quantity,
+      unitAmount: unitMinor,
+      atTradePrice: atTrade,
+      totalAmount: total,
+      costAmount: item.product.costAmount,
+      costCurrency: item.product.costCurrency ?? item.product.currency,
+      currency,
+      productTitle: item.product.title,
+      isKit: item.product.isKit,
+      kitParts: undefined as KitPartSnapshot[] | undefined,
+    };
+  });
+
+  // The same delivery price as every other checkout: this seller's own zone first.
+  const delivery = await deliveryCharge({
+    vendorId,
+    country: deliveryCountry,
+    weightGrams: cart.items.reduce((sum, item) => sum + (item.product.weightGrams ?? 0) * item.quantity, 0),
+    currency,
+  });
+  if (!delivery.ok) throw new AppError(`This store doesn't deliver to ${deliveryCountry}.`, 400, undefined, "DELIVERY_NOT_AVAILABLE");
+  const zone = delivery.zone;
+  const deliveryFee = delivery.feeMinor;
+  const commission = await resolveVendorCommission(vendorId, subtotal);
+  if (!commission.canReceiveOrders) {
+    throw new AppError("This vendor's plan does not allow receiving orders", 403);
+  }
+  const platformFee = calculatePlatformFee(subtotal, commission.platformFeeBps);
+  const grandTotal = subtotal + deliveryFee;
+  const vendorEarnings = grandTotal - platformFee;
+  return { cart, vendorId, market, provider, currency, pricedItems, business, zone, subtotal, deliveryFee, commission, platformFee, grandTotal, vendorEarnings };
+}
+
 export const paystackService = {
+  /** How this basket can be paid inside its own country, with the exact total. Null when it can't, for any reason. */
+  async localOption(buyerId: string, deliveryCountry: string) {
+    const to = localMarket(deliveryCountry);
+    if (!to) return null;
+    try {
+      const priced = await priceLocalBasket(buyerId, deliveryCountry);
+      if (priced.market?.countryCode !== to.countryCode) return null;
+      return { provider: priced.provider, countryCode: to.countryCode, currency: priced.currency, subtotal: priced.subtotal, delivery: priced.deliveryFee, total: priced.grandTotal };
+    } catch (error) {
+      if (error instanceof AppError) return null;
+      throw error;
+    }
+  },
+
   /**
    * Initialize a domestic escrow checkout via Paystack.
    * Creates Order(s) in PENDING state, creates PaystackTransaction,
@@ -74,109 +211,11 @@ export const paystackService = {
     buyerId: string,
     input: InitializeEscrowInput,
   ): Promise<{ authorizationUrl: string; reference: string; orderId: string; amount: number; currency: string }> {
-    if (!paystack.isConfigured() && !nomba.isConfigured()) {
-      throw new AppError("Paystack is not configured", 503);
+    const { cart, vendorId, provider, currency, pricedItems, business, zone, subtotal, deliveryFee, commission, platformFee, grandTotal, vendorEarnings } =
+      await priceLocalBasket(buyerId, input.deliveryCountry);
+    if (input.expectedTotal !== undefined && input.expectedTotal !== grandTotal) {
+      throw new AppError("The price changed. Check the new total, then pay.", 409, undefined, "TOTAL_CHANGED");
     }
-
-    // Load cart
-    const cart = await prisma.cart.findUnique({
-      where: { buyerId },
-      include: { items: { include: { product: { include: { vendor: true } } } } },
-    });
-    if (!cart || cart.items.length === 0) {
-      throw new AppError("Cart is empty", 400);
-    }
-
-    // Validate all products are active and in stock
-    for (const item of cart.items) {
-      if (!item.product.isActive) throw new AppError(`Product "${item.product.title}" is not available`, 400);
-      if (item.product.stock < item.quantity) throw new AppError(`Insufficient stock for "${item.product.title}"`, 400);
-    }
-
-    // Domestic escrow is one vendor per secured order. Multi-vendor African
-    // carts must be split before reaching this provider-specific checkout.
-    const vendorIds = new Set(cart.items.map(i => i.product.vendorId));
-    // PAY-03 fix: buyer-facing error copy uses "secured/protected payment"
-    // (matching order-status screens), never "escrow" — the internal
-    // escrowType/EscrowProviderConfig naming is unchanged, this is copy-only.
-    if (vendorIds.size !== 1) {
-      throw new AppError("Checkout supports one vendor per order. Please check out each vendor separately.", 400);
-    }
-
-    // For domestic escrow, all items must be from same configured country vendor
-    const vendorCountries = new Set(cart.items.map(i => i.product.vendor.country?.toLowerCase()).filter(Boolean) as string[]);
-    const domesticVendorCountry = [...vendorCountries][0] as string;
-    if (!domesticVendorCountry) {
-      throw new AppError("Checkout is not available because the vendor country is not configured", 409);
-    }
-    if (vendorCountries.size > 1) {
-      throw new AppError("Checkout only supports items from a single vendor country", 400);
-    }
-
-    // Determine currency
-    const market = localMarket(domesticVendorCountry);
-    const currency = market?.currency ?? "GHS";
-    // Admin allows one company per country at a time, so there is never a choice to make here.
-    const providerConfig = market
-      ? await prisma.escrowProviderConfig.findFirst({
-          where: {
-            countryCode: market.countryCode,
-            currency,
-            provider: { in: ["nomba", "paystack"] },
-            enabled: true,
-            payoutSupported: true,
-          },
-          orderBy: { provider: "asc" },
-        })
-      : null;
-    if (!providerConfig) {
-      throw new AppError("Checkout is not available for this vendor country yet", 409, { country: domesticVendorCountry, currency });
-    }
-    const provider = asLocalProvider(providerConfig.provider);
-    if (!isProviderReady(provider)) throw new AppError(`${PROVIDER_NAME[provider]} is not configured`, 503);
-
-    // Calculate totals (single vendor group for domestic)
-    const vendorId = cart.items[0].product.vendorId;
-    let subtotal = 0;
-    const prices = await priceBasket(buyerId, cart.items);
-    const business = await businessBuyer(buyerId, [vendorId]);
-    const pricedItems = cart.items.map(item => {
-      const { unitMinor, atTrade } = prices.get(item.productId)!;
-      const total = unitMinor * item.quantity;
-      subtotal += total;
-      return {
-        productId: item.productId,
-        vendorId: item.product.vendorId,
-        quantity: item.quantity,
-        unitAmount: unitMinor,
-        atTradePrice: atTrade,
-        totalAmount: total,
-        costAmount: item.product.costAmount,
-        costCurrency: item.product.costCurrency ?? item.product.currency,
-        currency,
-        productTitle: item.product.title,
-        isKit: item.product.isKit,
-        kitParts: undefined as KitPartSnapshot[] | undefined,
-      };
-    });
-
-    // The same delivery price as every other checkout: this seller's own zone first.
-    const delivery = await deliveryCharge({
-      vendorId,
-      country: input.deliveryCountry,
-      weightGrams: cart.items.reduce((sum, item) => sum + (item.product.weightGrams ?? 0) * item.quantity, 0),
-      currency,
-    });
-    if (!delivery.ok) throw new AppError(`This store doesn't deliver to ${input.deliveryCountry}.`, 400, undefined, "DELIVERY_NOT_AVAILABLE");
-    const zone = delivery.zone;
-    const deliveryFee = delivery.feeMinor;
-    const commission = await resolveVendorCommission(vendorId, subtotal);
-    if (!commission.canReceiveOrders) {
-      throw new AppError("This vendor's plan does not allow receiving orders", 403);
-    }
-    const platformFee = calculatePlatformFee(subtotal, commission.platformFeeBps);
-    const grandTotal = subtotal + deliveryFee;
-    const vendorEarnings = grandTotal - platformFee;
 
     // Generate unique reference
     const reference = `eki-escrow-${crypto.randomBytes(12).toString("hex")}`;
@@ -464,7 +503,7 @@ export const paystackService = {
   /**
    * Verify a Paystack transaction manually (fallback for mobile).
    */
-  async verifyTransaction(reference: string, buyerId: string): Promise<{ status: string; orderId: string }> {
+  async verifyTransaction(reference: string, buyerId: string): Promise<{ status: string; orderId: string; payUrl?: string }> {
     const tx = await prisma.paystackTransaction.findUnique({ where: { reference } });
     if (!tx) throw new AppError("Transaction not found", 404);
 
@@ -472,13 +511,22 @@ export const paystackService = {
     const order = await prisma.order.findUnique({ where: { id: tx.orderId }, select: { buyerId: true } });
     if (!order || order.buyerId !== buyerId) throw new AppError("Forbidden", 403);
 
-    if (tx.status === "SUCCESS") {
-      return { status: "success", orderId: tx.orderId };
-    }
+    // Paid after the order closed: the money goes back, so it must not look like a finished order.
+    const paid = async () => {
+      const now = await prisma.order.findUnique({ where: { id: tx.orderId }, select: { status: true } });
+      return { status: now && ["FAILED", "CANCELLED", "REFUNDED"].includes(now.status) ? "returned" : "success", orderId: tx.orderId };
+    };
+    if (tx.status === "SUCCESS" || tx.status === "REVERSED") return paid();
 
     if (asLocalProvider(tx.provider) === "nomba") {
-      const state = await settleNombaPayment(reference);
-      return { status: state === "paid" ? "success" : state === "failed" ? "failed" : "pending", orderId: tx.orderId };
+      // Nomba not answering says nothing about the money, so the buyer is told it isn't confirmed yet.
+      const state = await settleNombaPayment(reference).catch((error: unknown) => {
+        logger.warn("Nomba could not be asked about a payment", { reference, error: error instanceof Error ? error.message : String(error) });
+        return "open" as const;
+      });
+      if (state === "paid") return paid();
+      if (state === "failed" || (tx.status === "FAILED" && state !== "held")) return { status: "failed", orderId: tx.orderId };
+      return { status: "pending", orderId: tx.orderId, ...(state !== "held" && tx.checkoutUrl ? { payUrl: tx.checkoutUrl } : {}) };
     }
 
     // Call Paystack verify API
@@ -487,7 +535,7 @@ export const paystackService = {
     if (result.status === "success" && (tx.status as string) !== "SUCCESS") {
       // Process it as if webhook came
       await this.handleChargeSuccess(reference, result);
-      return { status: "success", orderId: tx.orderId };
+      return paid();
     }
 
     return { status: result.status, orderId: tx.orderId };

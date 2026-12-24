@@ -23,6 +23,7 @@ export async function handleNombaWebhook(request: Request, response: Response): 
 const PAGES = {
   paid: { title: "Payment received", text: "Thank you. Your order is confirmed and the seller has been told." },
   failed: { title: "Payment not completed", text: "You haven't paid for this order. Open the app to try again." },
+  returned: { title: "Your money is going back", text: "This payment arrived after the order had closed, so we're refunding it. A card can take up to 7 working days to show it." },
   open: { title: "Checking your payment", text: "Your bank hasn't confirmed it yet. We'll update your order in the app as soon as it does. Don't pay twice." },
 };
 
@@ -32,9 +33,10 @@ export async function localPaymentReturn(request: Request, response: Response): 
   let page: keyof typeof PAGES = "open";
   if (/^eki-escrow-[0-9a-f]{24}$/.test(reference)) {
     try {
-      const payment = await prisma.paystackTransaction.findUnique({ where: { reference }, select: { status: true } });
-      const state = payment?.status === "PENDING" ? await settleNombaPayment(reference) : payment?.status === "SUCCESS" ? "paid" : "failed";
-      page = state === "paid" ? "paid" : state === "failed" ? "failed" : "open";
+      const payment = await prisma.paystackTransaction.findUnique({ where: { reference }, select: { status: true, orderId: true } });
+      const state = payment?.status === "PENDING" ? await settleNombaPayment(reference) : payment?.status === "SUCCESS" || payment?.status === "REVERSED" ? "paid" : "failed";
+      const order = payment && state === "paid" ? await prisma.order.findUnique({ where: { id: payment.orderId }, select: { status: true } }) : null;
+      page = state === "paid" ? (order && ["FAILED", "CANCELLED", "REFUNDED"].includes(order.status) ? "returned" : "paid") : state === "failed" ? "failed" : "open";
     } catch (error) {
       logger.error("Payment could not be checked on return", { reference, error: error instanceof Error ? error.message : String(error) });
     }
@@ -57,7 +59,7 @@ export async function localPaymentReturn(request: Request, response: Response): 
     a{display:block;padding:14px;border-radius:12px;background:#076b51;color:#fff;font-weight:700;text-decoration:none}
   </style>
 </head>
-<body><main><h1>${title}</h1><p>${text}</p><a href="ekiapp://">Open the Eki app</a></main></body>
+<body><main><h1>${title}</h1><p>${text}</p><a href="ekiapp://local-payment${page === "open" || page === "paid" ? `?ref=${encodeURIComponent(reference)}` : ""}">Open the Eki app</a></main></body>
 </html>`);
 }
 

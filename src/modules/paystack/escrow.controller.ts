@@ -1,7 +1,7 @@
 import type { Request, Response } from "express";
 
 import { AppError } from "../../shared/errors/app-error";
-import { checkNigerianAccount, listBanks } from "../local-payments/bank-accounts.service";
+import { canCheckAccounts, checkNigerianAccount, listBanks } from "../local-payments/bank-accounts.service";
 import { bankProviderFor } from "../local-payments/local-provider";
 import { prisma } from "../../lib/prisma";
 import { escrowService } from "./escrow.service";
@@ -106,6 +106,9 @@ export async function checkBankAccount(request: Request, response: Response): Pr
  */
 export async function listBankAccounts(request: Request, response: Response): Promise<void> {
   if (!request.user) throw new AppError("Unauthorized", 401);
-  const accounts = await escrowService.listBankAccounts(request.user.id);
-  response.status(200).json({ accounts });
+  const [accounts, vendor] = await Promise.all([
+    escrowService.listBankAccounts(request.user.id),
+    prisma.vendor.findUnique({ where: { userId: request.user.id }, select: { country: true } }),
+  ]);
+  response.status(200).json({ accounts, canAdd: await canCheckAccounts(vendor?.country) });
 }

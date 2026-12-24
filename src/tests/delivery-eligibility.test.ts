@@ -228,7 +228,8 @@ describe("country spellings (2026-12-08: demo buyers saved as \"GB\" could not c
     for (const input of ["GB", "gb", "UK", "United Kingdom"]) {
       expect(countrySpellings(input)).toEqual(expect.arrayContaining(["United Kingdom", "UK", "GB"]));
     }
-    expect(countrySpellings("Nigeria")).toEqual(["Nigeria"]);
+    expect(countrySpellings("Nigeria")).toEqual(["Nigeria", "NG"]);
+    expect(countrySpellings("Kenya")).toEqual(["Kenya"]);
   });
 
   it("finds a vendor's \"United Kingdom\" zone for a buyer whose country is \"GB\"", async () => {

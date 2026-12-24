@@ -1,3 +1,5 @@
+import { sendEmail } from "../../lib/email";
+import { emailTemplates } from "../../lib/email-templates";
 import { logger } from "../../lib/logger";
 import { nomba, type NombaBank } from "../../lib/nomba";
 import { prisma } from "../../lib/prisma";
@@ -33,6 +35,20 @@ export async function checkNigerianAccount(userId: string, input: { bankCode: st
   return { bankCode: bank.code, bankName: bank.name, accountNumber: input.accountNumber, accountName };
 }
 
+async function tellOwner(userId: string, bankName: string, accountNumber: string): Promise<void> {
+  try {
+    const owner = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, name: true } });
+    if (owner?.email) await sendEmail({ to: owner.email, ...emailTemplates.bankAccountChanged({ name: owner.name, bankName, last4: accountNumber.slice(-4) }) });
+  } catch (error) {
+    logger.error("Bank account email failed", { userId, error: error instanceof Error ? error.message : String(error) });
+  }
+}
+
+/** Whether this seller can add a bank account the bank itself confirms. */
+export async function canCheckAccounts(country: string | null | undefined): Promise<boolean> {
+  try { return await bankProviderFor(country) === "nomba"; } catch { return false; }
+}
+
 function unavailable(what: string, error: unknown): never {
   logger.error(`${what} failed`, { error: error instanceof Error ? error.message : String(error) });
   throw new AppError("We couldn't reach the bank service. Please try again in a few minutes.", 503, undefined, "BANK_SERVICE_DOWN");
@@ -44,13 +60,17 @@ export async function saveNigerianAccount(userId: string, vendorId: string, inpu
   if (input.accountName !== undefined && input.accountName !== checked.accountName) {
     throw new AppError("The name on this account has changed. Check it again before saving.", 409, undefined, "ACCOUNT_NAME_CHANGED");
   }
-  return prisma.$transaction(async (tx) => {
+  const { saved, changed } = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "Vendor" WHERE "id" = ${vendorId} FOR UPDATE`;
+    const before = await tx.vendorBankAccount.findFirst({ where: { vendorId, isDefault: true }, select: { id: true } });
     await tx.vendorBankAccount.updateMany({ where: { vendorId, isDefault: true }, data: { isDefault: false } });
     const same = await tx.vendorBankAccount.findFirst({ where: { vendorId, bankCode: checked.bankCode, accountNumber: checked.accountNumber, provider: "nomba" } });
     const data = { bankName: checked.bankName, accountName: checked.accountName, isDefault: true, nameCheckedAt: new Date() };
-    return same
-      ? tx.vendorBankAccount.update({ where: { id: same.id }, data })
-      : tx.vendorBankAccount.create({ data: { ...data, vendorId, bankCode: checked.bankCode, accountNumber: checked.accountNumber, currency: "NGN", provider: "nomba" } });
+    const saved = same
+      ? await tx.vendorBankAccount.update({ where: { id: same.id }, data })
+      : await tx.vendorBankAccount.create({ data: { ...data, vendorId, bankCode: checked.bankCode, accountNumber: checked.accountNumber, currency: "NGN", provider: "nomba" } });
+    return { saved, changed: before?.id !== saved.id };
   });
+  if (changed) await tellOwner(userId, saved.bankName, saved.accountNumber);
+  return saved;
 }

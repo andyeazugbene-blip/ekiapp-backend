@@ -43,6 +43,8 @@ const orderInclude = {
       withdrawalFeeBps: true,
     },
   },
+  // Paid through a local company in Africa instead: who took it, and whether it arrived. Nothing private.
+  paystackTransaction: { select: { provider: true, status: true } },
   deliveryZone: {
     select: { id: true, name: true, country: true },
   },

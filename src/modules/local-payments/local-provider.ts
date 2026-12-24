@@ -23,6 +23,15 @@ export function localMarket(country: string | null | undefined): { countryCode: 
   return null;
 }
 
+/** African countries where buyers can really pay right now: switched on in Admin, sellers can be paid, and the keys are there. */
+export async function openLocalCountries(): Promise<string[]> {
+  const on = await prisma.escrowProviderConfig.findMany({
+    where: { countryCode: { in: ["NG", "GH"] }, provider: { in: ["nomba", "paystack"] }, enabled: true, payoutSupported: true },
+    select: { countryCode: true, provider: true },
+  });
+  return [...new Set(on.filter((row) => isProviderReady(asLocalProvider(row.provider))).map((row) => row.countryCode))].sort();
+}
+
 /** Who holds sellers' bank details in this country: the company that is switched on, or else the one with keys. */
 export async function bankProviderFor(country: string | null | undefined): Promise<LocalProvider> {
   const market = localMarket(country);

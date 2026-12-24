@@ -41,6 +41,19 @@ export function formatAmountDisplay(cents: number, currency: string): string {
 }
 
 export const emailTemplates = {
+  /** Sent when the account a seller is paid into changes, so a stolen login can't move it quietly. */
+  bankAccountChanged(params: { name: string | null; bankName: string; last4: string }) {
+    return {
+      subject: "Your Eki bank account was changed",
+      html: baseLayout(`
+        <h2 style="color: #111827; margin: 0 0 16px;">Your bank account was changed</h2>
+        <p style="color: #374151;">Hi ${escapeHtml(params.name?.trim() || "there")},</p>
+        <p style="color: #374151;">Your store's earnings will now go to <strong>${escapeHtml(params.bankName)}</strong>, account ending ${escapeHtml(params.last4)}.</p>
+        <p style="color: #374151;">If this wasn't you, change your password now and contact Eki support from the app.</p>
+      `),
+    };
+  },
+
   adminInvite(params: { name: string; inviterName: string; roleName: string; setPasswordUrl: string; expiresHours: number }): { subject: string; html: string } {
     return {
       subject: "You have been invited to the Eki admin panel",

@@ -12,7 +12,7 @@ import { paystackService } from "./paystack.service";
 export async function initializePaystackPayment(request: Request, response: Response): Promise<void> {
   if (!request.user) throw new AppError("Unauthorized", 401);
 
-  const { cartId, deliveryAddress, deliveryCountry } = request.body as Record<string, unknown>;
+  const { cartId, deliveryAddress, deliveryCountry, expectedTotal } = request.body as Record<string, unknown>;
 
   if (!deliveryAddress || typeof deliveryAddress !== "string") {
     throw new AppError("deliveryAddress is required", 400);
@@ -20,14 +20,23 @@ export async function initializePaystackPayment(request: Request, response: Resp
   if (!deliveryCountry || typeof deliveryCountry !== "string") {
     throw new AppError("deliveryCountry is required", 400);
   }
+  if (expectedTotal !== undefined && !Number.isSafeInteger(expectedTotal)) throw new AppError("expectedTotal must be a whole number", 400);
 
   const result = await paystackService.initializeEscrowCheckout(request.user.id, {
     cartId: typeof cartId === "string" ? cartId : "",
     deliveryAddress: deliveryAddress.trim(),
     deliveryCountry: deliveryCountry.trim(),
+    expectedTotal: expectedTotal as number | undefined,
   });
 
   response.status(201).json(result);
+}
+
+/** GET /api/local-payments/option?country=Nigeria: can this buyer's basket be paid inside its own country, and for how much? */
+export async function getLocalPaymentOption(request: Request, response: Response): Promise<void> {
+  if (!request.user) throw new AppError("Unauthorized", 401);
+  const country = typeof request.query.country === "string" ? request.query.country.trim().slice(0, 80) : "";
+  response.status(200).json({ option: await paystackService.localOption(request.user.id, country) });
 }
 
 /**
