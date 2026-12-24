@@ -53,7 +53,10 @@ describe("publicStoresService.getStoreBySlug", () => {
       createdAt: new Date("2026-05-01T00:00:00Z"),
     });
     productCount.mockResolvedValue(7);
-    deliveryZoneFindMany.mockResolvedValue([{ country: "IT" }, { country: "FR" }]);
+    deliveryZoneFindMany.mockResolvedValue([
+      { country: "IT", estimatedDays: null, deliveryMethods: [{ minDays: 1, maxDays: 2 }] },
+      { country: "FR", estimatedDays: "3-5 days", deliveryMethods: [] },
+    ]);
 
     const store = await publicStoresService.getStoreBySlug("mama-chi-foodstuff");
 
@@ -72,6 +75,7 @@ describe("publicStoresService.getStoreBySlug", () => {
       reviewCount: 0,
       totalProducts: 7,
       deliveryCountries: ["IT", "FR"],
+      deliveryTime: "1-5 days",
       createdAt: new Date("2026-05-01T00:00:00Z"),
       awayText: null,
       firstSection: undefined,

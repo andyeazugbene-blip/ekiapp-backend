@@ -12,19 +12,25 @@ vi.mock("../lib/prisma", () => ({
     vendor: { findUnique: vi.fn() },
     wallet: { findUnique: vi.fn() },
     orderItem: { findMany: vi.fn() },
-    payment: { findMany: vi.fn(), aggregate: vi.fn() },
+    payment: { findMany: vi.fn(), groupBy: vi.fn() },
     paystackTransaction: { findMany: vi.fn() },
-    payoutRequest: { aggregate: vi.fn() },
+    payoutRequest: { groupBy: vi.fn() },
   },
 }));
+
+vi.mock("../shared/exchange-rates", () => ({
+  getExchangeRates: vi.fn(async () => ({ GBP: 1, EUR: 2, NGN: 2000 })),
+}));
+vi.mock("../config/env", async (original) => {
+  const real = await original<typeof import("../config/env")>();
+  return { ...real, env: { ...real.env, defaultCurrency: "eur" } };
+});
 
 import { prisma } from "../lib/prisma";
 import { getVendorRevenue } from "../modules/vendors/vendors-revenue.controller";
 import { getAdminRevenue } from "../modules/admin/admin-revenue.controller";
 
 const m = vi.mocked(prisma, true);
-m.payment.aggregate.mockResolvedValue({ _sum: { platformFeeAmount: 0, vendorEarningsAmount: 0 } } as never);
-m.payoutRequest.aggregate.mockResolvedValue({ _sum: { amount: 0 } } as never);
 
 function createMockReq(opts: { user?: { id: string; role: string; email: string }; query?: Record<string, unknown> } = {}): Request {
   return {
@@ -51,6 +57,8 @@ function createMockRes(): Response & { statusCode: number; data: unknown } {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.payment.groupBy.mockResolvedValue([] as never);
+  m.payoutRequest.groupBy.mockResolvedValue([] as never);
 });
 
 describe("getVendorRevenue", () => {
@@ -205,5 +213,29 @@ describe("getAdminRevenue", () => {
     expect(bucket!.stripeRevenue).toBe(4000);
     expect(bucket!.paystackRevenue).toBe(3000);
     expect(bucket!.orders).toBe(3);
+  });
+
+  it("converts each currency before adding, and never takes seller payouts out of Eki's income", async () => {
+    const today = new Date();
+    today.setUTCHours(12, 0, 0, 0);
+    m.payment.findMany.mockResolvedValue([
+      { amount: 1000, currency: "EUR", processedAt: today, orderId: "ord-1" },
+      { amount: 1000, currency: "GBP", processedAt: today, orderId: "ord-2" },
+    ] as never);
+    m.paystackTransaction.findMany.mockResolvedValue([
+      { amount: 1_000_000, currency: "NGN", updatedAt: today, orderId: "ord-3" },
+    ] as never);
+    m.payment.groupBy.mockResolvedValue([
+      { currency: "GBP", _sum: { platformFeeAmount: 50, vendorEarningsAmount: 950 } },
+    ] as never);
+    m.payoutRequest.groupBy.mockResolvedValue([{ currency: "GBP", _sum: { amount: 900 } }] as never);
+
+    const res = createMockRes();
+    await getAdminRevenue(createMockReq({ user: { id: "a1", role: "ADMIN", email: "a@a.com" } }), res as unknown as Response);
+
+    expect(res.data).toMatchObject({
+      grossRevenue: 4000, stripeRevenue: 3000, paystackRevenue: 1000,
+      platformFees: 100, vendorEarnings: 1900, totalPayouts: 1800, netRevenue: 100,
+    });
   });
 });

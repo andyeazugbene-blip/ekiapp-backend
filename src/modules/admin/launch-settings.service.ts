@@ -367,13 +367,13 @@ export const LAUNCH_SETTINGS = {
   },
   SELLER_SUGGESTIONS: {
     group: "Growth",
-    label: "Full buyer home",
-    help: "On: buyers keep the full home: deals, popular foodstuff, Community Buy, stores and best sellers, with Cart and Wallet in the bottom bar. Their own kitchens and orders are added below the deals. Off: home shows only the kitchens a buyer follows, their orders and a search by name or link. Only counts while Home Cook is on.",
+    label: "Suggest stores on the shop home",
+    help: "On: the shop's home shows featured stores, best sellers and new vendors. Off: it keeps search, deals, foodstuff and Community Buy only. Kitchens are never suggested: \"Your kitchens\" always shows only the ones a buyer follows.",
     default: 1,
     min: 0,
     max: 1,
     kind: "toggle",
-    source: "Owner's decision, 23 Dec 2026: the buyer side keeps its features. Off is the Figma G01 home from the handbook, section 6",
+    source: "Owner's decision, 24 Dec 2026: the shop stays as it was and \"Your kitchens\" is a space of its own",
   },
   SHARE_RESULTS: {
     group: "Growth",

@@ -20,6 +20,8 @@ export interface PublicStore {
   reviewCount: number;
   totalProducts: number;
   deliveryCountries: string[];
+  /** How long the seller says delivery takes; null when they haven't said. */
+  deliveryTime?: string | null;
   createdAt: Date;
   /** Said to buyers while the seller is on a break; null when the store is open. */
   awayText?: string | null;

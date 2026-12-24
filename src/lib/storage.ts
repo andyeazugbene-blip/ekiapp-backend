@@ -123,6 +123,7 @@ export async function generatePresignedUpload(
   category: string,
 ): Promise<PresignedUpload | null> {
   if (!s3 || !BUCKET) {
+    if (process.env.NODE_ENV === "production") return null;
     // If not configured, return a mock upload URL for local dev/testing
     const mockBaseUrl = process.env.PUBLIC_URL_BASE?.trim().replace(/\/+$/, "")
       ?? `http://localhost:${process.env.PORT ?? 4000}`;
@@ -183,6 +184,7 @@ export async function objectExists(key: string): Promise<boolean> {
 
 export async function generatePresignedRead(key: string, expiresIn = 300): Promise<string> {
   if (!s3 || !BUCKET) {
+    if (process.env.NODE_ENV === "production") throw new Error("Storage is not configured");
     const mockBaseUrl = process.env.PUBLIC_URL_BASE?.trim().replace(/\/+$/, "")
       ?? `http://localhost:${process.env.PORT ?? 4000}`;
     return `${mockBaseUrl}/api/uploads/mock-download?key=${encodeURIComponent(key)}`;

@@ -16,6 +16,8 @@ export interface FollowedStore {
   city: string | null;
   country: string | null;
   followedAt: Date;
+  /** Sells home cooked food, so it belongs in "Your kitchens". */
+  kitchen: boolean;
 }
 
 async function assertOn(): Promise<void> {
@@ -35,9 +37,9 @@ export const followsService = {
       where: { userId, vendor: { isSuspended: false } },
       orderBy: { createdAt: "desc" },
       take: 200,
-      select: { createdAt: true, vendor: { select: { id: true, storeName: true, storeSlug: true, avatar: true, coverImage: true, city: true, country: true } } },
+      select: { createdAt: true, vendor: { select: { id: true, storeName: true, storeSlug: true, avatar: true, coverImage: true, city: true, country: true, homeCookProfile: { select: { vendorId: true } } } } },
     });
-    return rows.map(({ createdAt, vendor: { id, ...store } }) => ({ vendorId: id, ...store, followedAt: createdAt }));
+    return rows.map(({ createdAt, vendor: { id, homeCookProfile, ...store } }) => ({ vendorId: id, ...store, followedAt: createdAt, kitchen: homeCookProfile !== null }));
   },
 
   async status(userId: string, vendorId: string): Promise<{ following: boolean; available: boolean }> {

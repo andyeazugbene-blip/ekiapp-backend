@@ -10,12 +10,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../lib/prisma", () => ({
   prisma: {
     vendor: { findUnique: vi.fn() },
-    wallet: { findUnique: vi.fn() },
+    wallet: { findUnique: vi.fn(), count: vi.fn() },
     orderItem: { count: vi.fn(), groupBy: vi.fn(), findMany: vi.fn(), aggregate: vi.fn() },
     product: { count: vi.fn() },
     message: { count: vi.fn() },
     review: { aggregate: vi.fn() },
-    order: { groupBy: vi.fn(), findMany: vi.fn() },
+    order: { groupBy: vi.fn(), findMany: vi.fn(), count: vi.fn() },
     bundle: { count: vi.fn() },
     flashSale: { count: vi.fn() },
     payoutRequest: { findMany: vi.fn() },
@@ -69,6 +69,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.vendor.findUnique.mockResolvedValue({ id: "vendor-1", storeName: "Test Store", country: "GB", verificationStatus: "VERIFIED" } as never);
   m.wallet.findUnique.mockResolvedValue({ pendingBalance: 500, availableBalance: 1000, currency: "gbp" } as never);
+  m.wallet.count.mockResolvedValue(1);
+  m.order.count.mockResolvedValue(0);
   m.orderItem.count.mockResolvedValue(0);
   m.orderItem.aggregate.mockResolvedValue({ _sum: { totalAmount: 0 } } as never);
   m.product.count.mockResolvedValue(0);
@@ -157,7 +159,7 @@ describe("vendorDashboardService.getDashboard — recommended_action (exactly on
     m.product.count.mockResolvedValueOnce(0).mockResolvedValueOnce(3); // has products
     m.bundle.count.mockResolvedValue(0);
     m.flashSale.count.mockResolvedValue(0);
-    m.orderItem.findMany.mockResolvedValue([{ orderId: "o1" }] as never); // has sold something
+    m.order.count.mockResolvedValue(1); // has sold something
 
     const result = await vendorDashboardService.getDashboard("user-1");
 
@@ -170,7 +172,7 @@ describe("vendorDashboardService.getDashboard — recommended_action (exactly on
     m.product.count.mockResolvedValueOnce(0).mockResolvedValueOnce(3);
     m.bundle.count.mockResolvedValue(0);
     m.flashSale.count.mockResolvedValue(0);
-    m.orderItem.findMany.mockResolvedValue([{ orderId: "o1" }] as never);
+    m.order.count.mockResolvedValue(1);
     getVendorAccount.mockResolvedValue({ ...BASE_ACCOUNT, limits: { ...BASE_ACCOUNT.limits, bundles: false } } as never);
 
     const result = await vendorDashboardService.getDashboard("user-1");
@@ -349,8 +351,36 @@ describe("vendorDashboardService.getEarnings — self-heals a dispatch-release t
         OR: [{ fulfilment: null }, { earningsDueAt: { lte: expect.any(Date) } }],
       },
       select: { id: true },
+      orderBy: { createdAt: "asc" },
+      take: 200,
     });
     expect(mockedReleaseVendorEarnings).toHaveBeenCalledWith("order-stuck-1");
+  });
+
+  it("answers in time when many releases are slow, and leaves the rest for the next visit", async () => {
+    m.order.findMany.mockResolvedValue([{ id: "o1" }, { id: "o2" }, { id: "o3" }] as never);
+    const clock = vi.spyOn(Date, "now");
+    const start = Date.now();
+    mockedReleaseVendorEarnings.mockImplementationOnce(async () => {
+      clock.mockReturnValue(start + 5_000);
+      return { released: true, amount: 1 } as never;
+    });
+
+    try {
+      const result = await vendorDashboardService.getEarnings("user-1");
+      expect(mockedReleaseVendorEarnings).toHaveBeenCalledTimes(1);
+      expect(result.availableBalance).toBe(1000);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("doesn't search for missed releases before the seller has a wallet", async () => {
+    m.wallet.count.mockResolvedValue(0);
+
+    await vendorDashboardService.getEarnings("user-1");
+
+    expect(mockedReleaseVendorEarnings).not.toHaveBeenCalled();
   });
 
   it("never calls releaseVendorEarnings when nothing is stuck", async () => {

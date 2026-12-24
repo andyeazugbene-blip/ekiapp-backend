@@ -26,8 +26,9 @@ function requireIdParam(request: Request, param = "id"): string {
 
 // ─── Public ──────────────────────────────────────────────────────────────────
 
-export async function listActiveZones(_request: Request, response: Response): Promise<void> {
-  const zones = await deliveryZonesService.listActiveZones();
+export async function listActiveZones(request: Request, response: Response): Promise<void> {
+  const { vendorId } = request.query;
+  const zones = await deliveryZonesService.listActiveZones(typeof vendorId === "string" && vendorId ? vendorId : undefined);
   response.status(200).json({ zones });
 }
 

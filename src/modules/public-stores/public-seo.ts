@@ -146,10 +146,10 @@ export function getRobotsTxt(_request: Request, response: Response): void {
 }
 
 const STATIC_PAGES = ["/", "/store", "/sell", "/help", "/find-order", "/privacy", "/terms", "/refund-policy", "/cookie-policy"];
-/** A sitemap file may hold 50,000 addresses. */
-const MAX_SITEMAP_PRODUCTS = 35_000;
-const MAX_SITEMAP_MEALS = 10_000;
-const MAX_SITEMAP_SEASONS = 2_000;
+/** A sitemap file may hold 50,000 addresses, but the server can send at most 4.5 MB at once: about 28,000 of ours. */
+const MAX_SITEMAP_PRODUCTS = 18_000;
+const MAX_SITEMAP_MEALS = 4_000;
+const MAX_SITEMAP_SEASONS = 1_000;
 
 /** Every open, real store with something on sale, its products and its meals. Demo and suspended stores stay out. */
 export async function getSitemap(_request: Request, response: Response): Promise<void> {

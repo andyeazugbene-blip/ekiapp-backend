@@ -6,6 +6,7 @@ import { CURSOR_ORDER_BY } from "../../shared/constants";
 import { notTest, notTestOf } from "../../shared/utils/test-records";
 import { ofRealVendors } from "./real-vendors";
 import { getActionCentre } from "./admin-action-centre.service";
+import { reportCurrencyConverter, sumInReportCurrency } from "./report-currency";
 import type {
   AdminAnalyticsData,
   AdminAuditLogItem,
@@ -55,9 +56,11 @@ export const adminDashboardService = {
       totalBuyers,
       newVendorsThisWeek,
       newOrdersThisWeek,
-      revenueAgg,
+      revenueByCurrency,
       pendingPayoutsCount,
       expiringSubscriptionsCount,
+      openDisputes,
+      convert,
     ] = await Promise.all([
       prisma.vendor.count({ where: notTest() }),
       prisma.vendor.count({ where: { verificationStatus: "PENDING", ...notTest() } }),
@@ -67,7 +70,8 @@ export const adminDashboardService = {
       prisma.user.count({ where: { role: UserRole.BUYER, ...notTest() } }),
       prisma.vendor.count({ where: { createdAt: { gte: weekStart }, ...notTest() } }),
       prisma.order.count({ where: { createdAt: { gte: weekStart }, ...notTest() } }),
-      prisma.payment.aggregate({
+      prisma.payment.groupBy({
+        by: ["currency"],
         where: { status: "SUCCEEDED", ...notTest() },
         _sum: { amount: true },
       }),
@@ -75,6 +79,8 @@ export const adminDashboardService = {
       prisma.vendorSubscription.count({
         where: { status: "ACTIVE", currentPeriodEnd: { not: null, lte: sevenDaysFromNow }, ...realVendors },
       }),
+      prisma.dispute.count({ where: { status: "OPEN", ...notTestOf("order") } }),
+      reportCurrencyConverter(),
     ]);
 
     const activeVendors = totalVendors - suspendedVendors;
@@ -86,7 +92,8 @@ export const adminDashboardService = {
       suspendedVendors,
       totalOrders,
       pendingOrders,
-      totalRevenue: revenueAgg._sum.amount ?? 0,
+      openDisputes,
+      totalRevenue: sumInReportCurrency(revenueByCurrency, (row) => row._sum.amount, convert),
       totalBuyers,
       newVendorsThisWeek,
       newOrdersThisWeek,
@@ -101,21 +108,26 @@ export const adminDashboardService = {
     const weekStart = startOfWeek();
     const monthStart = startOfMonth();
 
-    // Revenue aggregations
+    // Each currency is converted before it is added to a total.
+    const convert = await reportCurrencyConverter();
     const [revenueToday, revenueWeek, revenueMonth, revenueAll] = await Promise.all([
-      prisma.payment.aggregate({
+      prisma.payment.groupBy({
+        by: ["currency"],
         where: { status: "SUCCEEDED", processedAt: { gte: todayStart }, ...notTest() },
         _sum: { amount: true },
       }),
-      prisma.payment.aggregate({
+      prisma.payment.groupBy({
+        by: ["currency"],
         where: { status: "SUCCEEDED", processedAt: { gte: weekStart }, ...notTest() },
         _sum: { amount: true },
       }),
-      prisma.payment.aggregate({
+      prisma.payment.groupBy({
+        by: ["currency"],
         where: { status: "SUCCEEDED", processedAt: { gte: monthStart }, ...notTest() },
         _sum: { amount: true },
       }),
-      prisma.payment.aggregate({
+      prisma.payment.groupBy({
+        by: ["currency"],
         where: { status: "SUCCEEDED", ...notTest() },
         _sum: { amount: true },
       }),
@@ -131,30 +143,31 @@ export const adminDashboardService = {
         prisma.order.count({ where: { status: "FAILED", ...notTest() } }),
       ]);
 
-    // Top vendors by revenue (from order items)
-    const topVendorItems = await prisma.orderItem.groupBy({
-      by: ["vendorId"],
-      where: {
-        order: { status: { in: PAID_STATUSES }, ...notTest() },
-      },
+    // Top sellers: converted first, so a naira total can't outrank a pound total by its size alone.
+    const sellerRows = await prisma.orderItem.groupBy({
+      by: ["vendorId", "currency"],
+      where: { order: { status: { in: PAID_STATUSES }, ...notTest() } },
       _sum: { totalAmount: true },
       _count: { orderId: true },
-      orderBy: { _sum: { totalAmount: "desc" } },
-      take: 10,
     });
-
-    const vendorIds = topVendorItems.map((v) => v.vendorId);
-    const vendors = await prisma.vendor.findMany({
-      where: { id: { in: vendorIds } },
+    const sellers = new Map<string, { totalOrders: number; totalRevenue: number }>();
+    for (const row of sellerRows) {
+      const seller = sellers.get(row.vendorId) ?? { totalOrders: 0, totalRevenue: 0 };
+      seller.totalOrders += row._count.orderId;
+      seller.totalRevenue += convert(row._sum.totalAmount, row.currency);
+      sellers.set(row.vendorId, seller);
+    }
+    const best = [...sellers.entries()].sort((a, b) => b[1].totalRevenue - a[1].totalRevenue).slice(0, 10);
+    const names = await prisma.vendor.findMany({
+      where: { id: { in: best.map(([id]) => id) } },
       select: { id: true, storeName: true },
     });
-    const vendorMap = new Map(vendors.map((v) => [v.id, v.storeName]));
-
-    const topVendors = topVendorItems.map((v) => ({
-      vendorId: v.vendorId,
-      storeName: vendorMap.get(v.vendorId) ?? "Unknown",
-      totalOrders: v._count.orderId,
-      totalRevenue: v._sum.totalAmount ?? 0,
+    const nameOf = new Map(names.map((vendor) => [vendor.id, vendor.storeName]));
+    const topVendors = best.map(([vendorId, seller]) => ({
+      vendorId,
+      storeName: nameOf.get(vendorId) ?? "Unknown",
+      totalOrders: seller.totalOrders,
+      totalRevenue: Math.round(seller.totalRevenue),
     }));
 
     // Growth + active counts
@@ -168,10 +181,10 @@ export const adminDashboardService = {
 
     return {
       revenue: {
-        today: revenueToday._sum.amount ?? 0,
-        thisWeek: revenueWeek._sum.amount ?? 0,
-        thisMonth: revenueMonth._sum.amount ?? 0,
-        allTime: revenueAll._sum.amount ?? 0,
+        today: sumInReportCurrency(revenueToday, (row) => row._sum.amount, convert),
+        thisWeek: sumInReportCurrency(revenueWeek, (row) => row._sum.amount, convert),
+        thisMonth: sumInReportCurrency(revenueMonth, (row) => row._sum.amount, convert),
+        allTime: sumInReportCurrency(revenueAll, (row) => row._sum.amount, convert),
         currency: env.defaultCurrency,
       },
       orders: {

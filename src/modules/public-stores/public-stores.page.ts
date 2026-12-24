@@ -128,6 +128,7 @@ export function baseStyles(title: string, description: string, extraHead = ""): 
   <meta name="description" content="${escape(description)}" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" />
+  <script>/* A photo that can't load leaves its soft background, not a broken icon. */addEventListener('error',function(e){var t=e.target;if(t&&t.tagName==='IMG')t.style.visibility='hidden'},true)</script>
   ${extraHead}
   <style>
     *,*::before,*::after{box-sizing:border-box}
@@ -842,7 +843,7 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
         <div class="product-body">
           <a class="product-link" href="${productHref}">
             <h3 class="product-title">${escape(product.title)}</h3>
-            <p class="product-meta">${escape(formatWeight(product.weightGrams))} · 2-4 days</p>
+            <p class="product-meta">${escape([formatWeight(product.weightGrams), store.deliveryTime].filter(Boolean).join(" · "))}</p>
           </a>
           <div class="product-row">
             <p class="product-price" data-product-price="${escape(product.id)}" data-base-price="${product.priceInCents}" data-currency="${escape(product.currency)}">${escape(formatPrice(product.priceInCents, product.currency))}</p>
@@ -1046,7 +1047,15 @@ function renderMealPage(store: PublicStore, menu: PublicMenu, meal: MenuMeal, fe
 </html>`;
 }
 
-function renderStoreDirectoryPage(stores: PublicStore[]): string {
+function renderStoreDirectoryPage({ stores, total, page, pages }: Awaited<ReturnType<typeof publicStoresService.listPublicStores>>): string {
+  const at = (to: number) => (to === 1 ? "/store" : `/store?page=${to}`);
+  const pager = pages > 1
+    ? `<nav class="pager" aria-label="Pages">
+        ${page > 1 ? `<a href="${at(page - 1)}" rel="prev">Previous</a>` : ""}
+        <span>Page ${page} of ${pages}</span>
+        ${page < pages ? `<a href="${at(page + 1)}" rel="next">Next</a>` : ""}
+      </nav>`
+    : "";
   const cards = stores.length > 0
     ? stores.map((store) => `
       <a class="store-card" href="/store/${encodeURIComponent(store.storeSlug)}">
@@ -1059,11 +1068,11 @@ function renderStoreDirectoryPage(stores: PublicStore[]): string {
           <div class="store-card-top">
             <div>
               <h3>${escape(store.storeName)}</h3>
-              <span class="store-card-location">${escape([store.city, store.country].filter(Boolean).join(", ") || "United Kingdom")}</span>
+              <span class="store-card-location">${escape([store.city, store.country].filter(Boolean).join(", "))}</span>
             </div>
-            <span class="store-card-count">${escape(store.totalProducts)} ${store.totalProducts === 1 ? "item" : "items"}</span>
+            <span class="store-card-count">${store.totalProducts === 0 ? "Opening soon" : `${escape(store.totalProducts)} ${store.totalProducts === 1 ? "item" : "items"}`}</span>
           </div>
-          <p class="store-card-desc">${escape(store.description || "Browse products, add to cart and checkout securely.")}</p>
+          <p class="store-card-desc">${escape(store.description || "")}</p>
           <span class="store-card-cta">Visit store →</span>
         </div>
       </a>
@@ -1076,7 +1085,7 @@ function renderStoreDirectoryPage(stores: PublicStore[]): string {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#134f3b" />
-  <link rel="canonical" href="${publicOrigin()}/store" />
+  <link rel="canonical" href="${publicOrigin()}${at(page)}" />
   <title>Vendors | Eki</title>
   <meta name="description" content="Browse Eki vendor storefronts" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -1192,6 +1201,8 @@ function renderStoreDirectoryPage(stores: PublicStore[]): string {
       margin:0;font-size:20px;font-weight:800;letter-spacing:-.02em;
     }
     .stores-header span{font-size:13px;color:#6b7280}
+    .pager{display:flex;align-items:center;justify-content:center;gap:16px;margin-top:32px;font-size:14px;color:#4b5563}
+    .pager a{display:inline-flex;align-items:center;height:44px;padding:0 20px;border-radius:10px;border:1px solid #134f3b;color:#134f3b;font-weight:700}
     .stores-grid{
       display:grid;
       grid-template-columns:repeat(3,minmax(0,1fr));
@@ -1287,7 +1298,10 @@ function renderStoreDirectoryPage(stores: PublicStore[]): string {
     }
     @media (max-width:600px){
       .shell{width:min(100% - 24px,1200px)}
-      .topnav{gap:16px}
+      .topnav{gap:14px}
+      .topnav a{white-space:nowrap;font-size:13px}
+      .topnav .home-link{display:none}
+      .topnav .nav-cta{padding:0 14px}
       .topnav a:not(.nav-cta):not(.always-visible){display:none}
       .stores-grid{grid-template-columns:1fr}
       .stores-header{flex-direction:column;align-items:flex-start;gap:6px}
@@ -1315,7 +1329,7 @@ function renderStoreDirectoryPage(stores: PublicStore[]): string {
     <div class="shell hero">
       <div>
         <div class="hero-badge">
-          <span class="hero-badge-dot" style="width:6px;height:6px;border-radius:999px;background:#4ade80;display:inline-block;margin-right:4px"></span> Verified vendors
+          <span class="hero-badge-dot" style="width:6px;height:6px;border-radius:999px;background:#4ade80;display:inline-block;margin-right:4px"></span> Open now on Eki
         </div>
         <h1>Browse vendor stores.</h1>
         <p>Open any Eki vendor storefront, add foodstuff to your cart, pay securely, and track the order on the web or in the app.</p>
@@ -1335,11 +1349,12 @@ function renderStoreDirectoryPage(stores: PublicStore[]): string {
     <div class="shell">
       <div class="stores-header">
         <h2>All vendor stores</h2>
-        <span>${stores.length} ${stores.length === 1 ? "store" : "stores"}</span>
+        <span>${total.toLocaleString("en-GB")} ${total === 1 ? "store" : "stores"}</span>
       </div>
       <div class="stores-grid">
         ${cards}
       </div>
+      ${pager}
     </div>
   </section>
 
@@ -1350,7 +1365,7 @@ function renderStoreDirectoryPage(stores: PublicStore[]): string {
           <div class="footer-brand">
             <span class="brand-dot"></span>eki.
           </div>
-          <p>Your favourite foodstuff vendors, all in one trusted app. Buy, sell, and receive authentic African and Caribbean foodstuff.</p>
+          <p>Your favourite foodstuff vendors, all in one app. Buy, sell, and receive authentic African and Caribbean foodstuff.</p>
         </div>
         <div>
           <h4>Platform</h4>
@@ -1412,10 +1427,10 @@ function renderProductPage(store: PublicStore, product: PublicProduct, features:
           <div class="lead-row">
             <span>${escape(formatWeight(product.weightGrams))}</span>
             ${store.city || store.country ? `<span>Ships from ${escape(store.city || store.country)}</span>` : ""}
-            <span>Delivery 2-4 days</span>
+            ${store.deliveryTime ? `<span>Delivery ${escape(store.deliveryTime)}</span>` : ""}
           </div>
           <p class="product-price" id="detail-price" style="font-size:34px;margin-top:12px" data-base-price="${product.priceInCents}" data-currency="${escape(product.currency)}">${escape(formatPrice(product.priceInCents, product.currency))}</p>
-          ${product.kit && !product.description ? "" : `<div class="desc">${escape(product.description || `Freshly packed ${product.title}. Sourced directly from trusted African foodstuff vendors and prepared for fast secure checkout.`)}</div>`}
+          ${product.description ? `<div class="desc">${escape(product.description)}</div>` : ""}
           ${product.kit ? renderKitContents(product.kit) : ""}
           <div class="qty-row">
             <label>Quantity</label>
@@ -2368,7 +2383,7 @@ function renderTrackPage(store: PublicStore, order: PublicStoreTrackedOrder, end
 
 function renderNotFound(slug: string): string {
   return `${baseStyles("Store not found | Eki", "Store not found")}
-  <div class="shell" style="display:flex;align-items:center;justify-content:center;min-height:100vh">
+  <div class="shell" style="display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px 16px">
     <div class="empty-state" style="max-width:460px">
       <h1 style="margin:0 0 10px;font-size:32px">Store not found</h1>
       <p style="margin:0 0 18px">The store <strong>${escape(slug)}</strong> could not be found or is currently unavailable.</p>
@@ -2381,7 +2396,7 @@ function renderNotFound(slug: string): string {
 
 function renderOrderNotFound(): string {
   return `${baseStyles("Order not found | Eki", "Order not found", NO_INDEX)}
-  <div class="shell" style="display:flex;align-items:center;justify-content:center;min-height:100vh">
+  <div class="shell" style="display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px 16px">
     <div class="empty-state" style="max-width:460px">
       <h1 style="margin:0 0 10px;font-size:28px">We can't open this order</h1>
       <p style="margin:0 0 18px">Use the link in your receipt email, or find your order with the email you used at checkout.</p>
@@ -2394,7 +2409,7 @@ function renderOrderNotFound(): string {
 
 function renderError(): string {
   return `${baseStyles("Error | Eki", "Something went wrong")}
-  <div class="shell" style="display:flex;align-items:center;justify-content:center;min-height:100vh">
+  <div class="shell" style="display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px 16px">
     <div class="empty-state" style="max-width:460px">
       <h1 style="margin:0 0 10px;font-size:32px">Something went wrong</h1>
       <p style="margin:0">Please try again in a moment.</p>
@@ -2475,8 +2490,8 @@ export async function getPublicStoreDirectoryPage(request: Request, response: Re
   response.setHeader("Cache-Control", "public, max-age=60, s-maxage=300");
 
   try {
-    const stores = await publicStoresService.listPublicStores();
-    response.status(200).send(renderStoreDirectoryPage(stores));
+    const page = Number(request.query.page);
+    response.status(200).send(renderStoreDirectoryPage(await publicStoresService.listPublicStores(Number.isInteger(page) ? page : 1)));
   } catch (error) {
     pageFailure(request, response, error);
     response.status(500).send(renderError());

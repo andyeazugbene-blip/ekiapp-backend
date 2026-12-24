@@ -43,6 +43,10 @@ async function dashboardState(vendorId: string, totalOrders: number): Promise<Ve
   return repeat.length > 0 ? "REPEAT_BUYERS" : "HAS_SALES";
 }
 
+/** How much catching up one visit to Earnings may do before the page answers. */
+const RELEASE_RETRY_LIMIT = 200;
+const RELEASE_RETRY_MS = 2_000;
+
 export const vendorDashboardService = {
   async getDashboard(userId: string): Promise<VendorDashboardData> {
     const vendor = await prisma.vendor.findUnique({
@@ -117,12 +121,9 @@ export const vendorDashboardService = {
       take: 1,
     });
 
-    const totalOrdersRows = await prisma.orderItem.findMany({
-      where: { vendorId: vendor.id, order: { status: { notIn: ["PENDING", "FAILED"] } } },
-      select: { orderId: true },
-      distinct: ["orderId"],
+    const totalOrders = await prisma.order.count({
+      where: { items: { some: { vendorId: vendor.id } }, status: { notIn: ["PENDING", "FAILED"] } },
     });
-    const totalOrders = totalOrdersRows.length;
 
     const totalProducts = await prisma.product.count({
       where: { vendorId: vendor.id, isActive: true },
@@ -296,9 +297,14 @@ export const vendorDashboardService = {
         OR: [{ fulfilment: null }, { earningsDueAt: { lte: new Date() } }],
       },
       select: { id: true },
+      orderBy: { createdAt: "asc" },
+      take: RELEASE_RETRY_LIMIT,
     });
 
+    const stopAt = Date.now() + RELEASE_RETRY_MS;
     for (const order of stuckOrders) {
+      // The rest are picked up the next time, so the page never waits long.
+      if (Date.now() > stopAt) break;
       try {
         await releaseVendorEarnings(order.id);
       } catch (error) {
@@ -318,7 +324,8 @@ export const vendorDashboardService = {
       throw new AppError("Vendor profile required", 403);
     }
 
-    await this.retryMissedEarningsReleases(vendor.id);
+    // Without a wallet nothing has been earned yet, so there is nothing to catch up.
+    if (await prisma.wallet.count({ where: { vendorId: vendor.id } })) await this.retryMissedEarningsReleases(vendor.id);
 
     const wallet = await prisma.wallet.findUnique({
       where: { vendorId: vendor.id },

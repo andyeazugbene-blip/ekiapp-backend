@@ -10,36 +10,55 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("../lib/prisma", () => ({
   prisma: {
-    order: { aggregate: vi.fn(), count: vi.fn(), findMany: vi.fn(), groupBy: vi.fn() },
-    payment: { aggregate: vi.fn(), findMany: vi.fn() },
+    order: { count: vi.fn(), findMany: vi.fn(), groupBy: vi.fn() },
+    payment: { groupBy: vi.fn(), findMany: vi.fn() },
     user: { count: vi.fn(), findMany: vi.fn() },
     vendor: { count: vi.fn(), findMany: vi.fn() },
     vendorSubscription: { findMany: vi.fn() },
     sellerPlan: { findMany: vi.fn() },
-    wallet: { aggregate: vi.fn() },
-    payoutRequest: { aggregate: vi.fn() },
+    wallet: { groupBy: vi.fn() },
+    payoutRequest: { groupBy: vi.fn() },
     dispute: { count: vi.fn() },
   },
 }));
+
+// Fixed rates: £1 = €2 = ₦2,000, so a wrong or missing conversion is easy to see.
+vi.mock("../shared/exchange-rates", () => ({
+  getExchangeRates: vi.fn(async () => ({ GBP: 1, EUR: 2, NGN: 2000 })),
+}));
+vi.mock("../config/env", async (original) => {
+  const real = await original<typeof import("../config/env")>();
+  return { ...real, env: { ...real.env, defaultCurrency: "eur" } };
+});
 
 import { prisma } from "../lib/prisma";
 import { adminAnalyticsService } from "../modules/admin/admin-analytics.service";
 
 const m = vi.mocked(prisma, true) as any;
 
+type Money = { currency: string; total: number; count: number };
+
+/** Orders are grouped twice: by currency for the money, by buyer for retention. */
+function orderGroups(money: Money[], buyers: unknown[] = []) {
+  m.order.groupBy.mockImplementation(async ({ by }: { by: string[] }) =>
+    by.includes("currency")
+      ? money.map((g) => ({ currency: g.currency, _sum: { totalAmount: g.total }, _count: { _all: g.count } }))
+      : buyers,
+  );
+}
+
 function emptyOverviewMocks() {
-  m.order.aggregate.mockResolvedValue({ _sum: { totalAmount: 0 }, _count: { _all: 0 } });
-  m.payment.aggregate.mockResolvedValue({ _sum: { platformFeeAmount: 0 } });
+  orderGroups([]);
+  m.payment.groupBy.mockResolvedValue([]);
   m.order.count.mockResolvedValue(0);
   m.user.count.mockResolvedValue(0);
   m.vendor.count.mockResolvedValue(0);
   m.vendor.findMany.mockResolvedValue([]);
   m.order.findMany.mockResolvedValue([]);
   m.vendorSubscription.findMany.mockResolvedValue([]);
-  m.wallet.aggregate.mockResolvedValue({ _sum: { pendingBalance: 0 } });
-  m.payoutRequest.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
+  m.wallet.groupBy.mockResolvedValue([]);
+  m.payoutRequest.groupBy.mockResolvedValue([]);
   m.dispute.count.mockResolvedValue(0);
-  m.order.groupBy.mockResolvedValue([]);
 }
 
 beforeEach(() => {
@@ -57,8 +76,8 @@ describe("adminAnalyticsService.getOverview — GMV, Eki revenue, avgOrderValue"
   });
 
   it("computes GMV and Eki revenue from real aggregates, avgOrderValue rounded from gmv/paidOrderCount", async () => {
-    m.order.aggregate.mockResolvedValue({ _sum: { totalAmount: 100000 }, _count: { _all: 3 } });
-    m.payment.aggregate.mockResolvedValue({ _sum: { platformFeeAmount: 5000 } });
+    orderGroups([{ currency: "EUR", total: 100000, count: 3 }]);
+    m.payment.groupBy.mockResolvedValue([{ currency: "EUR", _sum: { platformFeeAmount: 5000 } }]);
 
     const result = await adminAnalyticsService.getOverview();
 
@@ -68,8 +87,31 @@ describe("adminAnalyticsService.getOverview — GMV, Eki revenue, avgOrderValue"
     expect(result.ekiRevenue).toBe(5000); // no active subscriptions in this test
   });
 
+  it("converts every currency before adding: £10 + €20 + ₦20,000 is €60, never 22,030 of anything", async () => {
+    orderGroups([
+      { currency: "GBP", total: 1000, count: 1 },
+      { currency: "EUR", total: 2000, count: 1 },
+      { currency: "NGN", total: 2000000, count: 1 },
+    ]);
+    m.payment.groupBy.mockResolvedValue([{ currency: "GBP", _sum: { platformFeeAmount: 100 } }]);
+    m.wallet.groupBy.mockResolvedValue([{ currency: "NGN", _sum: { pendingBalance: 2000 } }]);
+    m.payoutRequest.groupBy.mockResolvedValue([{ currency: "GBP", _sum: { amount: 50 } }]);
+
+    const result = await adminAnalyticsService.getOverview();
+
+    expect(result).toMatchObject({ gmv: 6000, avgOrderValue: 2000, ekiRevenue: 200, escrowBalance: 2, pendingPayouts: 100 });
+  });
+
+  it("leaves out a currency with no exchange rate instead of counting it one for one", async () => {
+    orderGroups([
+      { currency: "EUR", total: 2000, count: 1 },
+      { currency: "XXX", total: 999999, count: 1 },
+    ]);
+    expect((await adminAnalyticsService.getOverview()).gmv).toBe(2000);
+  });
+
   it("returns 0 avgOrderValue when there are no paid orders — never divides by zero", async () => {
-    m.order.aggregate.mockResolvedValue({ _sum: { totalAmount: 0 }, _count: { _all: 0 } });
+    orderGroups([]);
 
     const result = await adminAnalyticsService.getOverview();
 
@@ -77,15 +119,15 @@ describe("adminAnalyticsService.getOverview — GMV, Eki revenue, avgOrderValue"
   });
 
   it("sums subscription revenue across distinct plans, deduped by plan id, and adds it to platform fee revenue", async () => {
-    m.payment.aggregate.mockResolvedValue({ _sum: { platformFeeAmount: 1000 } });
+    m.payment.groupBy.mockResolvedValue([{ currency: "EUR", _sum: { platformFeeAmount: 1000 } }]);
     m.vendorSubscription.findMany.mockResolvedValue([
       { sellerPlanId: "plan-growth" },
       { sellerPlanId: "plan-growth" }, // two vendors on the same plan
       { sellerPlanId: "plan-pro" },
     ]);
     m.sellerPlan.findMany.mockResolvedValue([
-      { id: "plan-growth", monthlyPriceCents: 2900 },
-      { id: "plan-pro", monthlyPriceCents: 9900 },
+      { id: "plan-growth", monthlyPriceCents: 2900, currency: "EUR" },
+      { id: "plan-pro", monthlyPriceCents: 9900, currency: "EUR" },
     ]);
 
     const result = await adminAnalyticsService.getOverview();
@@ -109,7 +151,7 @@ describe("adminAnalyticsService.getOverview — GMV, Eki revenue, avgOrderValue"
 
 describe("adminAnalyticsService.getOverview — buyer/vendor retention rates", () => {
   it("buyer retention: percentage of active buyers with more than one paid order", async () => {
-    m.order.groupBy.mockResolvedValue([
+    orderGroups([], [
       { buyerId: "b1", _count: { _all: 3 } }, // repeat
       { buyerId: "b2", _count: { _all: 1 } }, // one-time
       { buyerId: "b3", _count: { _all: 2 } }, // repeat
@@ -123,7 +165,7 @@ describe("adminAnalyticsService.getOverview — buyer/vendor retention rates", (
   });
 
   it("buyer retention is 0 (not NaN) when there are no active buyers at all", async () => {
-    m.order.groupBy.mockResolvedValue([]);
+    orderGroups([]);
     const result = await adminAnalyticsService.getOverview();
     expect(result.buyerRetentionRate).toBe(0);
   });
@@ -159,8 +201,8 @@ describe("adminAnalyticsService.getGrowth — real UTC day-bucketing", () => {
     dayBefore.setUTCHours(15, 0, 0, 0); // any time that day — bucketing is by date, not time
 
     m.order.findMany.mockResolvedValue([
-      { totalAmount: 500, createdAt: dayBefore },
-      { totalAmount: 300, createdAt: dayBefore },
+      { totalAmount: 500, currency: "EUR", createdAt: dayBefore },
+      { totalAmount: 150, currency: "GBP", createdAt: dayBefore },
     ]);
     m.payment.findMany.mockResolvedValue([]);
     m.user.findMany.mockResolvedValue([]);

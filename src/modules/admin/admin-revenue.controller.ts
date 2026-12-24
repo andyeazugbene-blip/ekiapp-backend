@@ -3,6 +3,7 @@ import { env } from "../../config/env";
 import { prisma } from "../../lib/prisma";
 import { notTest, notTestOf } from "../../shared/utils/test-records";
 import { AppError } from "../../shared/errors/app-error";
+import { reportCurrencyConverter, sumInReportCurrency } from "./report-currency";
 
 const VALID_RANGES = new Set(["7d", "30d", "90d"]);
 const RANGE_DAYS: Record<string, number> = { "7d": 7, "30d": 30, "90d": 90 };
@@ -37,13 +38,14 @@ export async function getAdminRevenue(request: Request, response: Response): Pro
   since.setUTCHours(0, 0, 0, 0);
   since.setUTCDate(since.getUTCDate() - (days - 1));
 
+  const convert = await reportCurrencyConverter();
   const stripePayments = await prisma.payment.findMany({
     where: { status: "SUCCEEDED", provider: "stripe", processedAt: { gte: since }, ...notTest() },
-    select: { amount: true, processedAt: true, orderId: true },
+    select: { amount: true, currency: true, processedAt: true, orderId: true },
   });
   const paystackTxs = await prisma.paystackTransaction.findMany({
     where: { status: "SUCCESS", updatedAt: { gte: since }, ...notTestOf("order") },
-    select: { amount: true, updatedAt: true, orderId: true },
+    select: { amount: true, currency: true, updatedAt: true, orderId: true },
   });
 
   type DayBucket = { date: string; stripeRevenue: number; paystackRevenue: number; revenue: number; orderIds: Set<string> };
@@ -58,16 +60,18 @@ export async function getAdminRevenue(request: Request, response: Response): Pro
   for (const p of stripePayments) {
     if (!p.processedAt) continue;
     const b = bucket(dayKey(p.processedAt));
-    b.stripeRevenue += p.amount; b.revenue += p.amount; b.orderIds.add(p.orderId);
+    const amount = convert(p.amount, p.currency);
+    b.stripeRevenue += amount; b.revenue += amount; b.orderIds.add(p.orderId);
   }
   for (const t of paystackTxs) {
     const b = bucket(dayKey(t.updatedAt));
-    b.paystackRevenue += t.amount; b.revenue += t.amount; b.orderIds.add(t.orderId);
+    const amount = convert(t.amount, t.currency);
+    b.paystackRevenue += amount; b.revenue += amount; b.orderIds.add(t.orderId);
   }
 
   const series = buildEmptySeries(days).map((row) => {
     const b = byDay.get(row.date);
-    return { date: row.date, revenue: b?.revenue ?? 0, stripeRevenue: b?.stripeRevenue ?? 0, paystackRevenue: b?.paystackRevenue ?? 0, orders: b?.orderIds.size ?? 0 };
+    return { date: row.date, revenue: Math.round(b?.revenue ?? 0), stripeRevenue: Math.round(b?.stripeRevenue ?? 0), paystackRevenue: Math.round(b?.paystackRevenue ?? 0), orders: b?.orderIds.size ?? 0 };
   });
 
   const totalRevenue = series.reduce((s, r) => s + r.revenue, 0);
@@ -79,12 +83,13 @@ export async function getAdminRevenue(request: Request, response: Response): Pro
   const averageOrderValue = orderCount > 0 ? Math.round(totalRevenue / orderCount) : 0;
 
   // Platform net calculations
-  const feeAgg = await prisma.payment.aggregate({ where: { status: "SUCCEEDED", processedAt: { gte: since }, ...notTest() }, _sum: { platformFeeAmount: true, vendorEarningsAmount: true } });
-  const totalPlatformFees = feeAgg._sum.platformFeeAmount ?? 0;
-  const totalVendorEarnings = feeAgg._sum.vendorEarningsAmount ?? 0;
-  const payoutAgg = await prisma.payoutRequest.aggregate({ where: { status: "PAID", paidAt: { gte: since }, ...notTestOf("vendor") }, _sum: { amount: true } });
-  const totalPayouts = payoutAgg._sum.amount ?? 0;
-  const netRevenue = totalPlatformFees - totalPayouts;
+  const feeRows = await prisma.payment.groupBy({ by: ["currency"], where: { status: "SUCCEEDED", processedAt: { gte: since }, ...notTest() }, _sum: { platformFeeAmount: true, vendorEarningsAmount: true } });
+  const totalPlatformFees = sumInReportCurrency(feeRows, (row) => row._sum.platformFeeAmount, convert);
+  const totalVendorEarnings = sumInReportCurrency(feeRows, (row) => row._sum.vendorEarningsAmount, convert);
+  const payoutRows = await prisma.payoutRequest.groupBy({ by: ["currency"], where: { status: "PAID", paidAt: { gte: since }, ...notTestOf("vendor") }, _sum: { amount: true } });
+  const totalPayouts = sumInReportCurrency(payoutRows, (row) => row._sum.amount, convert);
+  // Payouts hand sellers their own earnings, so they never come out of what Eki earned.
+  const netRevenue = totalPlatformFees;
 
   response.status(200).json({
     range, currency: env.defaultCurrency,

@@ -1,8 +1,10 @@
+import { logger } from "../../lib/logger";
 import { prisma } from "../../lib/prisma";
 import type { Request, Response } from "express";
 
 import { authService } from "../auth/auth.service";
 import { EVENT_NAMES, eventsService } from "../events/events.service";
+import { subscriptionsService } from "../subscriptions/subscriptions.service";
 
 const VENDOR_PORTAL_COOKIE = "eki_vp_session";
 
@@ -301,7 +303,7 @@ function renderLayout(page: PageDefinition): string {
       h1{font-size:36px;max-width:none}
       .intro{font-size:15px}
       .card{grid-column:span 12;padding:18px}
-      .topbar-inner{padding:6px 0}
+      .topbar-inner{padding-top:6px;padding-bottom:6px}
       .nav{gap:12px}
     }
   </style>
@@ -402,26 +404,15 @@ function renderHomeLayout(page: PageDefinition): string {
     .phone-top-brand{font-weight:800;font-size:14px;display:flex;align-items:center;justify-content:center;gap:4px}
     .phone-top-brand .dot{width:6px;height:6px;border-radius:99px;background:#4ade80;display:inline-block}
     .phone-top-sub{font-size:10px;color:rgba(255,255,255,.7);margin-top:2px}
-    .phone-cats{display:flex;gap:5px;padding:8px 14px;overflow-x:auto}
-    .phone-cat{padding:5px 12px;border-radius:18px;font-size:9px;font-weight:600;white-space:nowrap}
-    .phone-cat.active{background:#134f3b;color:#fff}
-    .phone-cat:not(.active){background:#fff;color:#555;border:1px solid #e5e7eb}
-    .phone-vendor{margin:6px 14px;background:#fff;border-radius:10px;padding:10px;display:flex;align-items:center;gap:10px;box-shadow:0 1px 4px rgba(0,0,0,.06)}
-    .phone-vendor-av{width:36px;height:36px;border-radius:8px;background:#fef3c7;display:flex;align-items:center;justify-content:center;font-size:16px}
-    .phone-vendor-info{flex:1}
-    .phone-vendor-name{font-size:10px;font-weight:800;color:#111}
-    .phone-vendor-meta{font-size:8px;color:#6b7280;margin-top:1px}
-    .phone-products{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:8px 14px}
+    .phone-products{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:8px 14px}
     .phone-prod{background:#fff;border-radius:8px;padding:8px;text-align:center;box-shadow:0 1px 3px rgba(0,0,0,.04)}
-    .phone-prod-icon{font-size:20px;margin-bottom:4px}
+    .phone-prod img{width:100%;height:78px;object-fit:cover;border-radius:6px;margin-bottom:4px}
+    .phone-label{margin:12px 14px 0;font-size:11px;font-weight:800;color:#111}
+    .phone-prod-name,.phone-prod-shop{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .phone-prod-shop{font-size:8px;color:#6b7280;margin-top:1px}
+    .phone-all{display:block;margin:6px 14px 60px;text-align:center;padding:8px 12px!important}
     .phone-prod-name{font-size:9px;font-weight:700;color:#111}
     .phone-prod-price{font-size:8px;color:#134f3b;font-weight:700;margin-top:1px}
-    .phone-prod-old{text-decoration:line-through;color:#999;font-size:7px;margin-left:3px}
-    .phone-order{margin:6px 14px;background:#eef8f2;border-radius:8px;padding:8px 10px}
-    .phone-order-title{font-size:9px;font-weight:700;color:#111}
-    .phone-order-sub{font-size:8px;color:#134f3b;margin-top:1px}
-    .phone-reorder{margin:6px 14px;display:flex;align-items:center;justify-content:space-between}
-    .phone-reorder-label{font-size:8px;color:#6b7280}
     .phone-reorder-btn{font-size:8px;font-weight:700;color:#fff;background:#134f3b;padding:4px 12px;border-radius:12px}
     .phone-bottom-nav{position:absolute;bottom:0;left:0;right:0;background:#fff;border-top:1px solid #e5e7eb;display:flex;justify-content:space-around;padding:7px 0}
     .phone-nav-item{display:flex;flex-direction:column;align-items:center;gap:1px;font-size:7px;color:#999}
@@ -482,11 +473,8 @@ function renderHomeLayout(page: PageDefinition): string {
     .order-inner{max-width:600px;margin:0 auto;text-align:center}
     .order-inner h2{margin:0 0 8px;font-size:22px;font-weight:800;color:#111;letter-spacing:-.02em}
     .order-inner p{margin:0 0 24px;color:#6b7280;font-size:14px}
-    .order-form{display:flex;gap:10px;max-width:480px;margin:0 auto}
-    .order-form input{flex:1;height:48px;border:1px solid #d1d5db;border-radius:10px;padding:0 16px;font-size:14px;outline:none;background:#fff;color:#111}
-    .order-form input:focus{border-color:#134f3b;box-shadow:0 0 0 3px rgba(19,79,59,.1)}
-    .order-form button{height:48px;padding:0 24px;border:0;border-radius:10px;background:#134f3b;color:#fff;font-weight:700;font-size:14px;cursor:pointer;white-space:nowrap;transition:background .15s ease}
-    .order-form button:hover{background:#0f4030}
+    .order-link{display:inline-flex;align-items:center;height:48px;padding:0 24px;border-radius:10px;background:#134f3b;color:#fff;font-weight:700;font-size:14px;transition:background .15s ease}
+    .order-link:hover{background:#0f4030}
 
     /* ── Footer ── */
     .footer{background:#0d2a20;color:rgba(255,255,255,.72);padding:48px 0 32px}
@@ -529,8 +517,6 @@ function renderHomeLayout(page: PageDefinition): string {
       .features-header h2{font-size:26px}
       .footer-grid{grid-template-columns:1fr}
       .footer-bottom{flex-direction:column;text-align:center}
-      .order-form{flex-direction:column}
-      .order-form button{width:100%}
     }
     @media(max-width:359px){
       .hero-actions{flex-direction:column}
@@ -585,36 +571,36 @@ function renderHomeLayout(page: PageDefinition): string {
       </div>
       <div class="hero-showcase" aria-label="Eki app preview">
         <!-- Floating badge cards -->
-        <div class="fcard-badge fb-tl"><span class="bdot" style="background:#4ade80"></span><span>Verified vendor<small>Safe to buy from</small></span></div>
-        <div class="fcard-badge fb-tr"><span class="bdot" style="background:#f87171"></span><span>Live tracking<small>Know your order status</small></span></div>
+        <div class="fcard-badge fb-tl"><span class="bdot" style="background:#4ade80"></span><span>Ask the seller<small>Ask before you buy</small></span></div>
+        <div class="fcard-badge fb-tr"><span class="bdot" style="background:#f87171"></span><span>Order updates<small>Know your order status</small></span></div>
         <div class="fcard-badge fb-b"><span class="bdot" style="background:#fbbf24"></span><span>Secure checkout<small>No random transfers</small></span></div>
 
         <!-- Floating product cards - left -->
         <div class="fcard fc-tl">
           <div class="fcard-icon" style="background:#fef3c7">🌾</div>
-          <div class="fcard-text"><h4>GARRI</h4><p>5kg bag</p></div>
+          <div class="fcard-text"><h4>GARRI</h4><p>Grains</p></div>
         </div>
         <div class="fcard fc-ml">
           <div class="fcard-icon" style="background:#fce7f3">🛢️</div>
-          <div class="fcard-text"><h4>PALM OIL</h4><p>1 litre</p></div>
+          <div class="fcard-text"><h4>PALM OIL</h4><p>Cooking oils</p></div>
         </div>
         <div class="fcard fc-bl">
           <div class="fcard-icon" style="background:#fee2e2">🌶️</div>
-          <div class="fcard-text"><h4>PEPPERS</h4><p>dried</p></div>
+          <div class="fcard-text"><h4>PEPPERS</h4><p>Spices</p></div>
         </div>
 
         <!-- Floating product cards - right -->
         <div class="fcard fc-tr">
           <div class="fcard-icon" style="background:#fce7f3">🦐</div>
-          <div class="fcard-text"><h4>CRAYFISH</h4><p>200g</p></div>
+          <div class="fcard-text"><h4>CRAYFISH</h4><p>Dried seafood</p></div>
         </div>
         <div class="fcard fc-mr">
           <div class="fcard-icon" style="background:#d1fae5">🥜</div>
-          <div class="fcard-text"><h4>EGUSI</h4><p>500g bag</p></div>
+          <div class="fcard-text"><h4>EGUSI</h4><p>Seeds</p></div>
         </div>
         <div class="fcard fc-br">
           <div class="fcard-icon" style="background:#dbeafe">🐟</div>
-          <div class="fcard-text"><h4>STOCKFISH</h4><p>dried</p></div>
+          <div class="fcard-text"><h4>STOCKFISH</h4><p>Dried fish</p></div>
         </div>
 
         <!-- Center phone -->
@@ -625,43 +611,15 @@ function renderHomeLayout(page: PageDefinition): string {
               <div class="phone-top-brand"><span class="dot"></span> eki</div>
               <div class="phone-top-sub">Find. Order. Track.</div>
             </div>
-            <div class="phone-cats">
-              <span class="phone-cat active">Grains</span>
-              <span class="phone-cat">Soups</span>
-              <span class="phone-cat">Oils</span>
-            </div>
-            <div class="phone-vendor">
-              <div class="phone-vendor-av">🌿</div>
-              <div class="phone-vendor-info">
-                <div class="phone-vendor-name">Mama Chioma Store</div>
-                <div class="phone-vendor-meta">★ 4.9 · Lagos Island · Verified</div>
-              </div>
-            </div>
-            <div class="phone-products">
-              <div class="phone-prod">
-                <div class="phone-prod-icon">🌾</div>
-                <div class="phone-prod-name">Garri 5kg</div>
-                <div class="phone-prod-price">₦3,500</div>
-              </div>
-              <div class="phone-prod">
-                <div class="phone-prod-icon">🥜</div>
-                <div class="phone-prod-name">Egusi 1kg</div>
-                <div class="phone-prod-price">₦2,800</div>
-              </div>
-            </div>
-            <div class="phone-order">
-              <div class="phone-order-title">Order #1042 — In transit</div>
-              <div class="phone-order-sub">Arriving today by 4pm</div>
-            </div>
-            <div class="phone-reorder">
-              <span class="phone-reorder-label">Reorder from last week</span>
-              <span class="phone-reorder-btn">One tap →</span>
-            </div>
+            <p class="phone-label" id="phone-label">Shops open on Eki</p>
+            <div class="phone-products" id="phone-products"></div>
+            <a class="phone-reorder-btn phone-all" href="/store">See all stores</a>
             <div class="phone-bottom-nav">
               <div class="phone-nav-item active"><span class="phone-nav-icon">🏠</span><span>Home</span></div>
-              <div class="phone-nav-item"><span class="phone-nav-icon">🔍</span><span>Search</span></div>
+              <div class="phone-nav-item"><span class="phone-nav-icon">👥</span><span>Community</span></div>
+              <div class="phone-nav-item"><span class="phone-nav-icon">💬</span><span>Messages</span></div>
               <div class="phone-nav-item"><span class="phone-nav-icon">🛒</span><span>Cart</span></div>
-              <div class="phone-nav-item"><span class="phone-nav-icon">👤</span><span>Profile</span></div>
+              <div class="phone-nav-item"><span class="phone-nav-icon">👛</span><span>Wallet</span></div>
             </div>
           </div>
         </div>
@@ -674,18 +632,18 @@ function renderHomeLayout(page: PageDefinition): string {
     <div class="shell">
       <div class="features-header">
         <h2>Everything buyers need in one app.</h2>
-        <p>Discover, order, track, and enjoy your favourite foodstuff from trusted vendors.</p>
+        <p>Discover, order, track, and enjoy your favourite foodstuff.</p>
       </div>
       <div class="features-grid">
         <article class="feature-card">
           <div class="feature-icon">🔍</div>
-          <h3>Find trusted vendors</h3>
-          <p>Browse verified African and Caribbean vendors. Search by product, category, or vendor name.</p>
+          <h3>Find your vendors</h3>
+          <p>Browse African and Caribbean vendors. Search by product, category, or vendor name.</p>
         </article>
         <article class="feature-card">
           <div class="feature-icon">🚚</div>
-          <h3>Live order tracking</h3>
-          <p>Follow your order from checkout to delivery. Get real-time updates at every step.</p>
+          <h3>Order tracking</h3>
+          <p>Follow your order from checkout to delivery, with an update each time it moves.</p>
         </article>
         <article class="feature-card">
           <div class="feature-icon">🛡️</div>
@@ -718,6 +676,23 @@ function renderHomeLayout(page: PageDefinition): string {
   </section>
   <script>
   (function(){
+    var box=document.getElementById('phone-products');
+    function money(cents,cur){return new Intl.NumberFormat('en-GB',{style:'currency',currency:cur||'GBP'}).format(Number(cents||0)/100)}
+    function line(className,text){var el=document.createElement('div');el.className=className;el.textContent=text;return el}
+    fetch('/api/products?limit=12').then(function(r){return r.json()}).then(function(d){
+      (Array.isArray(d.items)?d.items:[]).filter(function(p){return p.images&&/^https:/.test(p.images[0]||'')&&p.stock>0}).forEach(function(p){
+        var card=document.createElement('div');card.className='phone-prod';
+        var img=new Image();img.alt='';card.appendChild(img);
+        card.appendChild(line('phone-prod-name',p.title));card.appendChild(line('phone-prod-shop',(p.vendor&&p.vendor.storeName)||''));card.appendChild(line('phone-prod-price',money(p.priceInCents,p.currency)));
+        // A product only appears once its photo has really loaded.
+        img.onload=function(){if(box.children.length<4){box.appendChild(card);document.getElementById('phone-label').textContent='On Eki now'}};
+        img.src=p.images[0];
+      });
+    }).catch(function(){});
+  })();
+  </script>
+  <script>
+  (function(){
     var grid=document.getElementById('pricing-grid');
     function esc(v){return String(v||'').replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
     function money(cents,cur){return new Intl.NumberFormat('en-GB',{style:'currency',currency:cur||'GBP',maximumFractionDigits:2}).format(Number(cents||0)/100).replace(/\\.00$/,'')}
@@ -738,7 +713,7 @@ function renderHomeLayout(page: PageDefinition): string {
       return a.slice(0,8)
     }
     function fallback(){
-      grid.innerHTML='<div class="pricing-card"><div class="pricing-name">Starter</div><p class="pricing-desc">Get started selling on Eki with essential commerce tools.</p><div class="pricing-price">Free</div><ul class="pricing-list"><li>Store page</li><li>Order management</li><li>Standard support</li></ul><a class="pricing-cta outline" href="/business-portal">Get started</a></div>'
+      grid.innerHTML='<div class="pricing-card" style="grid-column:1/-1;text-align:center"><p class="pricing-desc">See today\\'s vendor services and prices in the Eki Business Portal.</p><a class="pricing-cta outline" href="/business-portal">Open the Business Portal</a></div>'
     }
     fetch('/api/subscriptions/plans').then(function(r){return r.json()}).then(function(d){
       var plans=(Array.isArray(d.plans)?d.plans:[]).filter(function(p){return p.isActive!==false});
@@ -749,10 +724,10 @@ function renderHomeLayout(page: PageDefinition): string {
       plans.forEach(function(p){
         var k=String(p.plan||p.id||'').toUpperCase();
         var isFree=!p.monthlyPriceCents;
-        var popular=p.isDefault===true||k==='GROWTH';
+        var popular=plans.length>1&&k==='GROWTH';
         var card=document.createElement('div');
         card.className='pricing-card'+(popular?' popular':'');
-        card.innerHTML=(popular?'<span class="pricing-badge">Most popular</span>':'')+
+        card.innerHTML=(popular?'<span class="pricing-badge">Recommended</span>':'')+
           '<div class="pricing-name">'+esc(p.name||k)+'</div>'+
           '<p class="pricing-desc">'+esc(p.description||'Grow your food business on Eki.')+'</p>'+
           '<div class="pricing-price">'+(isFree?'Free':esc(money(p.monthlyPriceCents,p.currency))+' <small>/ month</small>')+'</div>'+
@@ -770,11 +745,8 @@ function renderHomeLayout(page: PageDefinition): string {
     <div class="shell">
       <div class="order-inner">
         <h2>Find your order</h2>
-        <p>Enter your order number or checkout email to track your delivery.</p>
-        <form class="order-form" onsubmit="event.preventDefault();window.location.href='/find-order'">
-          <input type="text" placeholder="Order number or email address" aria-label="Order number or email" />
-          <button type="submit">Find Order</button>
-        </form>
+        <p>Use your order number or checkout email to track your delivery.</p>
+        <a class="order-link" href="/find-order">Find my order</a>
       </div>
     </div>
   </section>
@@ -826,7 +798,31 @@ function renderHomeLayout(page: PageDefinition): string {
 </html>`;
 }
 
-function renderSellLayout(): string {
+type SellPlan = { name: string; price: string; fee: string; orders: string; products: string };
+
+/** The main paid plan as Admin has it today, so this page never shows an old price. */
+async function sellPlan(): Promise<SellPlan | null> {
+  try {
+    const paid = (await subscriptionsService.listPublicPlans()).filter((plan) => plan.monthlyPriceCents > 0);
+    const plan = paid.find((entry) => entry.isDefault) ?? paid.find((entry) => entry.slug === "growth") ?? paid[0];
+    if (!plan) return null;
+    const unlimited = (max: number | null) => max === null || max === -1;
+    return {
+      name: plan.name,
+      price: new Intl.NumberFormat("en-GB", { style: "currency", currency: plan.currency.toUpperCase(), minimumFractionDigits: plan.monthlyPriceCents % 100 ? 2 : 0 }).format(plan.monthlyPriceCents / 100),
+      fee: plan.platformFeePercent,
+      orders: unlimited(plan.maxOrders) ? "Unlimited orders" : `Up to ${plan.maxOrders} orders`,
+      products: unlimited(plan.maxProducts) ? "Unlimited active products" : `Up to ${plan.maxProducts} active products`,
+    };
+  } catch (error) {
+    logger.warn("Could not read the plan for the sell page", { error: error instanceof Error ? error.message : String(error) });
+    return null;
+  }
+}
+
+function renderSellLayout(plan: SellPlan | null): string {
+  const fine = plan ? `${plan.price}/month · ${plan.fee} Eki platform fee · ${plan.orders}` : "Simple monthly pricing";
+  const startLabel = plan ? `Start your store — ${plan.price}/mo` : "Start your store";
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1096,7 +1092,7 @@ function renderSellLayout(): string {
           <a class="btn-primary" href="/business-portal">Create your Eki store →</a>
           <a class="btn-outline" href="#how-it-works">See how Eki works</a>
         </div>
-        <p class="hero-fine">£20/month · 0% Eki platform fee · Unlimited orders</p>
+        <p class="hero-fine">${escape(fine)}</p>
       </div>
 
       <div class="hero-visual">
@@ -1115,7 +1111,7 @@ function renderSellLayout(): string {
           <div class="hv-card paid">
             <span class="hv-tag paid">EKI STORE</span>
             <div class="hv-panel">
-              <p class="hv-panel-label">NEW PAID ORDER</p>
+              <p class="hv-panel-label">EXAMPLE ORDER</p>
               <p class="hv-panel-title">Egusi + Crayfish Bundle</p>
               <p class="hv-panel-sub">£42.00 · Payment confirmed</p>
             </div>
@@ -1262,20 +1258,20 @@ function renderSellLayout(): string {
       <p class="pricing-sub">Simple pricing for vendors who want structure and growth without platform commission.</p>
       <div class="plan-card">
         <div class="plan-intro">
-          <p class="plan-name">Growth</p>
-          <p class="plan-price">£20 / month</p>
-          <p class="plan-fee">0% Eki platform fee</p>
-          <a class="btn-primary" href="/business-portal">Start your store — £20/mo</a>
+          <p class="plan-name">${escape(plan?.name ?? "Eki for vendors")}</p>
+          <p class="plan-price">${plan ? `${escape(plan.price)} / month` : "See today's price in the Business Portal"}</p>
+          <p class="plan-fee">${plan ? `${escape(plan.fee)} Eki platform fee` : ""}</p>
+          <a class="btn-primary" href="/business-portal">${escape(startLabel)}</a>
         </div>
         <ul class="plan-features">
-          <li>✓ Unlimited orders</li>
-          <li>✓ Up to 100 active products</li>
+          ${plan ? `<li>✓ ${escape(plan.orders)}</li>` : ""}
+          ${plan ? `<li>✓ ${escape(plan.products)}</li>` : ""}
           <li>✓ Product bundles</li>
           <li>✓ Discounts &amp; flash sales</li>
           <li>✓ Customer management</li>
           <li>✓ Analytics dashboard</li>
           <li>✓ Public web store</li>
-          <li>✓ Live order tracking</li>
+          <li>✓ Order tracking</li>
         </ul>
         <div class="plan-reframe">
           <p class="plan-reframe-kicker">WHY IT CAN PAY FOR ITSELF</p>
@@ -1291,7 +1287,7 @@ function renderSellLayout(): string {
       <h2 class="final-heading">YOUR CUSTOMERS ARE ALREADY BUYING.<br />MAKE IT EASIER TO BUY FROM YOU.</h2>
       <p class="final-sub">Eki gives your foodstuff business the store, checkout, customer tools and growth system to sell professionally.</p>
       <a class="btn-primary" href="/business-portal">Create your Eki store →</a>
-      <p class="final-fine">£20/month · 0% Eki platform fee · Unlimited orders</p>
+      <p class="final-fine">${escape(fine)}</p>
     </div>
   </section>
 </main>
@@ -1323,7 +1319,7 @@ function renderSellLayout(): string {
       <h1 class="m-h1">Stop losing<br />orders in your<br />DMs.</h1>
       <p class="m-intro">Turn your foodstuff hustle into a business customers can buy from anytime.</p>
       <a class="m-btn" href="/business-portal">Create your Eki store →</a>
-      <p class="m-fine">£20/month · 0% platform fee · Unlimited orders</p>
+      <p class="m-fine">${escape(fine)}</p>
 
       <div class="m-proof">
         <div class="m-proof-card chaos">
@@ -1336,7 +1332,7 @@ function renderSellLayout(): string {
         <div class="m-proof-card paid">
           <p class="m-proof-label paid">EKI ORDER</p>
           <div class="m-proof-panel">
-            <p class="m-panel-label">PAID ORDER</p>
+            <p class="m-panel-label">EXAMPLE ORDER</p>
             <p class="m-panel-title">Egusi Bundle</p>
             <p class="m-panel-sub">£42 confirmed</p>
           </div>
@@ -1426,18 +1422,18 @@ function renderSellLayout(): string {
     <section class="m-pricing">
       <h2 class="m-section-heading">One plan. Built to pay for itself.</h2>
       <div class="m-plan-card">
-        <p class="m-plan-name">Growth</p>
-        <p class="m-plan-price">£20 / month</p>
-        <p class="m-plan-fee">0% Eki platform fee</p>
+        <p class="m-plan-name">${escape(plan?.name ?? "Eki for vendors")}</p>
+        <p class="m-plan-price">${plan ? `${escape(plan.price)} / month` : "See today's price in the Business Portal"}</p>
+        <p class="m-plan-fee">${plan ? `${escape(plan.fee)} Eki platform fee` : ""}</p>
         <ul class="m-plan-features">
-          <li>✓ Unlimited orders</li>
-          <li>✓ Up to 100 active products</li>
+          ${plan ? `<li>✓ ${escape(plan.orders)}</li>` : ""}
+          ${plan ? `<li>✓ ${escape(plan.products)}</li>` : ""}
           <li>✓ Bundles &amp; promotions</li>
           <li>✓ Customer management</li>
           <li>✓ Analytics dashboard</li>
           <li>✓ Public web store</li>
         </ul>
-        <a class="m-btn" href="/business-portal">Start your store — £20/mo</a>
+        <a class="m-btn" href="/business-portal">${escape(startLabel)}</a>
       </div>
       <p class="m-plan-reframe">One recovered order, one bigger bundle sale, or a few repeat customers can cover your plan.</p>
     </section>
@@ -1476,21 +1472,21 @@ function renderFindOrderLayout(): string {
     html,body{margin:0;padding:0}
     body{min-height:100vh;background:#F6F8F7;color:#111827;font-family:'Inter',-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
     a{color:inherit;text-decoration:none}
-    .topbar{height:44px;background:#FFFFFF;border-bottom:1px solid #E5E7EB}
+    .topbar{height:56px;background:#FFFFFF;border-bottom:1px solid #E5E7EB}
     .shell{width:min(1120px,calc(100% - 32px));margin:0 auto}
     .topbar .shell{height:100%;display:flex;align-items:center;justify-content:space-between;gap:18px}
     .brand{display:inline-flex;align-items:center;justify-content:center;min-width:46px;height:24px;border-radius:4px;background:#164F3F;color:#FFFFFF;font-weight:800;font-size:13px;letter-spacing:-.03em}
     .nav{display:flex;align-items:center;gap:26px;font-size:12px;color:#374151;font-weight:600}
-    .signin{min-width:56px;height:24px;border-radius:4px;background:#164F3F;color:#FFFFFF;display:grid;place-items:center}
+    .signin{min-width:64px;height:32px;padding:0 14px;border-radius:8px;background:#164F3F;color:#FFFFFF;display:grid;place-items:center;font-size:13px;font-weight:700}
     main{padding:58px 0 72px}
     .lookup-card{width:min(100%,420px);margin:0 auto;border:1px solid #E5E7EB;border-radius:12px;background:#FFFFFF;padding:30px 32px 32px;box-shadow:0 12px 36px rgba(15,23,42,.04)}
     .badge{width:58px;height:58px;margin:0 auto 18px;border-radius:999px;background:#DCF5E4;color:#238154;display:grid;place-items:center;font-weight:800;text-transform:lowercase}
     h1{margin:0;text-align:center;font-size:22px;line-height:1.15;letter-spacing:-.04em}
     .sub{margin:8px auto 22px;max-width:280px;text-align:center;color:#6B7280;font-size:12px;line-height:1.45}
     label{display:block;font-size:11px;font-weight:700;color:#374151;margin:0 0 7px}
-    input{width:100%;height:42px;border:1px solid #DCE3E0;border-radius:5px;padding:0 12px;font:inherit;font-size:13px;outline:none;background:#FFFFFF;color:#111827}
+    input{width:100%;height:46px;border:1px solid #DCE3E0;border-radius:10px;padding:0 12px;font:inherit;font-size:16px;outline:none;background:#FFFFFF;color:#111827}
     input:focus{border-color:#164F3F;box-shadow:0 0 0 3px rgba(22,79,63,.1)}
-    button{width:100%;height:38px;border:0;border-radius:5px;background:#164F3F;color:#FFFFFF;font:inherit;font-size:12px;font-weight:800;cursor:pointer;margin-top:12px}
+    button{width:100%;height:46px;border:0;border-radius:10px;background:#164F3F;color:#FFFFFF;font:inherit;font-size:15px;font-weight:800;cursor:pointer;margin-top:12px}
     button:disabled{opacity:.62;cursor:not-allowed}
     .notice{margin-top:16px;border-radius:6px;border:1px solid #F2B56B;background:#FFF7E7;color:#9A4B09;padding:12px 13px;font-size:11px;line-height:1.45}
     .notice.ok{border-color:#BFE5CD;background:#F0FFF5;color:#155F3B}
@@ -1529,7 +1525,7 @@ function renderFindOrderLayout(): string {
   </header>
   <main>
     <section id="lookupPanel" class="lookup-card">
-      <div class="badge">seal</div>
+      <div class="badge"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg></div>
       <h1>Find your order.</h1>
       <p class="sub">Enter the checkout email address used when the order was placed.</p>
       <form id="lookupForm">
@@ -1591,13 +1587,13 @@ function renderFindOrderLayout(): string {
     let activeContact = '';
     function show(panel){lookupPanel.classList.toggle('hidden',panel!=='lookup');otpPanel.classList.toggle('hidden',panel!=='otp');resultsPanel.classList.toggle('hidden',panel!=='results')}
     function setMessage(node,text,kind){node.textContent=text;node.className='notice '+(kind||'')}
-    function escapeHtml(value){return String(value||'').replace(/[&<>"']/g,function(char){return({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]})}
+    function escape(value){return String(value||'').replace(/[&<>"']/g,function(char){return({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]})}
     function formatMoney(order){const amount=Number(order.total||0);const currency=order.currency||'GBP';try{return new Intl.NumberFormat('en-GB',{style:'currency',currency}).format(amount)}catch{return currency+' '+amount.toFixed(2)}}
     function codeValue(){return otpInputs.map((input)=>input.value.replace(/\\D/g,'')).join('')}
     otpInputs.forEach((input,index)=>{input.addEventListener('input',()=>{input.value=input.value.replace(/\\D/g,'').slice(0,1);if(input.value&&otpInputs[index+1])otpInputs[index+1].focus()});input.addEventListener('keydown',(event)=>{if(event.key==='Backspace'&&!input.value&&otpInputs[index-1])otpInputs[index-1].focus()})});
     lookupForm.addEventListener('submit',async(event)=>{event.preventDefault();const contact=contactInput.value.trim().toLowerCase();if(!contact||!contact.includes('@')){setMessage(lookupMessage,'Enter the email address used at checkout.','error');return}lookupButton.disabled=true;setMessage(lookupMessage,'Checking for matching orders...','ok');try{const response=await fetch('/api/public/stores/order-lookup/request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:contact})});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.message||'Unable to check this order right now.');if(!data.found){setMessage(lookupMessage,data.message||'No order found for this email address.','error');return}activeContact=contact;otpInputs.forEach((input)=>{input.value=''});otpIntro.textContent='We sent a 6-digit code to '+(data.emailHint||'your checkout email')+'.';setMessage(otpMessage,'Check your email inbox for the latest code.','ok');show('otp');otpInputs[0].focus()}catch(error){setMessage(lookupMessage,error.message||'Unable to check this order right now.','error')}finally{lookupButton.disabled=false}});
     otpForm.addEventListener('submit',async(event)=>{event.preventDefault();const code=codeValue();if(code.length!==6){setMessage(otpMessage,'Enter the full 6-digit code from your email.','error');return}verifyButton.disabled=true;setMessage(otpMessage,'Verifying your code...','ok');try{const response=await fetch('/api/public/stores/order-lookup/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:activeContact,code})});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.message||'Invalid or expired code.');const orders=Array.isArray(data.orders)?data.orders:[];renderOrders(orders);resultSubtitle.textContent=orders.length+' order'+(orders.length===1?'':'s')+' found for your checkout email.';show('results')}catch(error){setMessage(otpMessage,error.message||'Invalid or expired code.','error')}finally{verifyButton.disabled=false}});
-    function renderOrders(orders){if(!orders.length){ordersList.innerHTML='<article class="order-card"><div><div class="order-number">No active order found</div><div class="order-meta">Please contact support if you believe this is a mistake.</div></div></article>';return}ordersList.innerHTML=orders.map((order)=>{const items=Array.isArray(order.items)?order.items.map((item)=>escapeHtml(item.name)+' x'+Number(item.quantity||0)).join(', '):'';const storeUrl='/store/'+encodeURIComponent(order.vendorSlug||'');return '<article class="order-card"><div><div class="order-number">'+escapeHtml(order.orderNumber||order.id)+'</div><div class="order-meta">'+escapeHtml(order.vendorName||'Vendor')+'<br />'+escapeHtml(items||'Order items')+'</div><span class="status">'+escapeHtml(order.status||'placed').replace(/_/g,' ')+'</span><br /><a class="track-link" href="'+escapeHtml(order.trackUrl||storeUrl)+'">'+(order.trackUrl?'Track this order':'Open vendor store')+'</a></div><div class="order-total">'+escapeHtml(formatMoney(order))+'</div></article>'}).join('')}
+    function renderOrders(orders){if(!orders.length){ordersList.innerHTML='<article class="order-card"><div><div class="order-number">No active order found</div><div class="order-meta">Please contact support if you believe this is a mistake.</div></div></article>';return}ordersList.innerHTML=orders.map((order)=>{const items=Array.isArray(order.items)?order.items.map((item)=>escape(item.name)+' x'+Number(item.quantity||0)).join(', '):'';const storeUrl='/store/'+encodeURIComponent(order.vendorSlug||'');return '<article class="order-card"><div><div class="order-number">'+escape(order.orderNumber||order.id)+'</div><div class="order-meta">'+escape(order.vendorName||'Vendor')+'<br />'+escape(items||'Order items')+'</div><span class="status">'+escape(order.status||'placed').replace(/_/g,' ')+'</span><br /><a class="track-link" href="'+escape(order.trackUrl||storeUrl)+'">'+(order.trackUrl?'Track this order':'Open vendor store')+'</a></div><div class="order-total">'+escape(formatMoney(order))+'</div></article>'}).join('')}
     document.getElementById('changeContact').addEventListener('click',()=>show('lookup'));
     document.getElementById('findAnother').addEventListener('click',()=>show('lookup'));
   </script>
@@ -2698,7 +2694,7 @@ export async function getPublicHomePage(_request: Request, response: Response): 
 export async function getPublicSellPage(_request: Request, response: Response): Promise<void> {
   response.setHeader("Content-Type", "text/html; charset=utf-8");
   response.setHeader("Cache-Control", "public, max-age=300, s-maxage=900");
-  response.status(200).send(renderSellLayout());
+  response.status(200).send(renderSellLayout(await sellPlan()));
 }
 
 export async function getPublicFindOrderPage(_request: Request, response: Response): Promise<void> {

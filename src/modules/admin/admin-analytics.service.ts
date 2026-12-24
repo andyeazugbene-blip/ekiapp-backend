@@ -4,6 +4,7 @@ import { env } from "../../config/env";
 import { prisma } from "../../lib/prisma";
 import { notTest, notTestOf } from "../../shared/utils/test-records";
 import { ofRealVendors } from "./real-vendors";
+import { reportCurrencyConverter, sumInReportCurrency } from "./report-currency";
 
 const PAID_STATUSES: OrderStatus[] = [
   "PAID", "CONFIRMED", "PROCESSING", "DISPATCHED", "IN_TRANSIT", "DELIVERED", "COMPLETED",
@@ -73,11 +74,11 @@ export interface GrowthSeries {
 export const adminAnalyticsService = {
   async getOverview(): Promise<AnalyticsOverview> {
     const thirtyDaysAgo = sinceDate(30);
-    const realVendors = await ofRealVendors();
+    const [realVendors, convert] = await Promise.all([ofRealVendors(), reportCurrencyConverter()]);
 
     const [
-      gmvAgg,
-      platformFeeAgg,
+      gmvByCurrency,
+      platformFeeByCurrency,
       totalOrders,
       totalBuyers,
       totalVendors,
@@ -86,17 +87,19 @@ export const adminAnalyticsService = {
       newBuyers,
       newVendors,
       activeSubscriptions,
-      escrowAgg,
-      pendingPayoutAgg,
+      escrowByCurrency,
+      pendingPayoutByCurrency,
       openDisputes,
       pendingVerifications,
     ] = await Promise.all([
-      prisma.order.aggregate({
+      prisma.order.groupBy({
+        by: ["currency"],
         where: { status: { in: PAID_STATUSES }, ...notTest() },
         _sum: { totalAmount: true },
         _count: { _all: true },
       }),
-      prisma.payment.aggregate({
+      prisma.payment.groupBy({
+        by: ["currency"],
         where: { status: "SUCCEEDED", ...notTest() },
         _sum: { platformFeeAmount: true },
       }),
@@ -126,8 +129,9 @@ export const adminAnalyticsService = {
         where: { status: "ACTIVE", sellerPlanId: { not: null }, ...realVendors },
         select: { sellerPlanId: true },
       }),
-      prisma.wallet.aggregate({ where: notTestOf("vendor"), _sum: { pendingBalance: true } }),
-      prisma.payoutRequest.aggregate({
+      prisma.wallet.groupBy({ by: ["currency"], where: notTestOf("vendor"), _sum: { pendingBalance: true } }),
+      prisma.payoutRequest.groupBy({
+        by: ["currency"],
         where: { status: "PENDING", ...notTestOf("vendor") },
         _sum: { amount: true },
       }),
@@ -144,12 +148,13 @@ export const adminAnalyticsService = {
       if (planIds.length > 0) {
         const plans = await prisma.sellerPlan.findMany({
           where: { id: { in: planIds } },
-          select: { id: true, monthlyPriceCents: true },
+          select: { id: true, monthlyPriceCents: true, currency: true },
         });
-        const planPriceMap = new Map(plans.map((p) => [p.id, p.monthlyPriceCents]));
+        const planPriceMap = new Map(plans.map((p) => [p.id, convert(p.monthlyPriceCents, p.currency)]));
         for (const sub of activeSubscriptions) {
           subscriptionRevenue += planPriceMap.get(sub.sellerPlanId!) ?? 0;
         }
+        subscriptionRevenue = Math.round(subscriptionRevenue);
       }
     }
 
@@ -184,9 +189,10 @@ export const adminAnalyticsService = {
         ? (retainedVendors / previousVendorIds.length) * 100
         : 0;
 
-    const gmv = gmvAgg._sum.totalAmount ?? 0;
-    const paidOrderCount = gmvAgg._count._all;
-    const ekiRevenue = (platformFeeAgg._sum.platformFeeAmount ?? 0) + subscriptionRevenue;
+    const gmv = sumInReportCurrency(gmvByCurrency, (row) => row._sum.totalAmount, convert);
+    const paidOrderCount = gmvByCurrency.reduce((count, row) => count + row._count._all, 0);
+    const platformFees = sumInReportCurrency(platformFeeByCurrency, (row) => row._sum.platformFeeAmount, convert);
+    const ekiRevenue = platformFees + subscriptionRevenue;
 
     return {
       gmv,
@@ -202,8 +208,8 @@ export const adminAnalyticsService = {
       buyerRetentionRate: Math.round(buyerRetentionRate * 100) / 100,
       vendorRetentionRate: Math.round(vendorRetentionRate * 100) / 100,
       subscriptionRevenue,
-      escrowBalance: escrowAgg._sum.pendingBalance ?? 0,
-      pendingPayouts: pendingPayoutAgg._sum.amount ?? 0,
+      escrowBalance: sumInReportCurrency(escrowByCurrency, (row) => row._sum.pendingBalance, convert),
+      pendingPayouts: sumInReportCurrency(pendingPayoutByCurrency, (row) => row._sum.amount, convert),
       openDisputes,
       pendingVerifications,
       currency: env.defaultCurrency,
@@ -215,14 +221,14 @@ export const adminAnalyticsService = {
     const since = sinceDate(days);
     const emptyDays = buildEmptyDays(days);
 
-    const [orders, payments, newBuyerRows, newVendorRows] = await Promise.all([
+    const [orders, payments, newBuyerRows, newVendorRows, convert] = await Promise.all([
       prisma.order.findMany({
         where: { status: { in: PAID_STATUSES }, createdAt: { gte: since }, ...notTest() },
-        select: { totalAmount: true, createdAt: true },
+        select: { totalAmount: true, currency: true, createdAt: true },
       }),
       prisma.payment.findMany({
         where: { status: "SUCCEEDED", processedAt: { gte: since }, ...notTest() },
-        select: { platformFeeAmount: true, processedAt: true },
+        select: { platformFeeAmount: true, currency: true, processedAt: true },
       }),
       prisma.user.findMany({
         where: { role: UserRole.BUYER, createdAt: { gte: since }, ...notTest() },
@@ -232,6 +238,7 @@ export const adminAnalyticsService = {
         where: { createdAt: { gte: since }, ...notTest() },
         select: { createdAt: true },
       }),
+      reportCurrencyConverter(),
     ]);
 
     const gmvByDay = new Map<string, number>();
@@ -242,13 +249,13 @@ export const adminAnalyticsService = {
 
     for (const o of orders) {
       const key = dayKey(o.createdAt);
-      gmvByDay.set(key, (gmvByDay.get(key) ?? 0) + o.totalAmount);
+      gmvByDay.set(key, (gmvByDay.get(key) ?? 0) + convert(o.totalAmount, o.currency));
       ordersByDay.set(key, (ordersByDay.get(key) ?? 0) + 1);
     }
     for (const p of payments) {
       if (!p.processedAt) continue;
       const key = dayKey(p.processedAt);
-      revByDay.set(key, (revByDay.get(key) ?? 0) + p.platformFeeAmount);
+      revByDay.set(key, (revByDay.get(key) ?? 0) + convert(p.platformFeeAmount, p.currency));
     }
     for (const b of newBuyerRows) {
       const key = dayKey(b.createdAt);
@@ -260,8 +267,8 @@ export const adminAnalyticsService = {
     }
 
     return {
-      gmv: emptyDays.map((d) => ({ date: d, value: gmvByDay.get(d) ?? 0 })),
-      revenue: emptyDays.map((d) => ({ date: d, value: revByDay.get(d) ?? 0 })),
+      gmv: emptyDays.map((d) => ({ date: d, value: Math.round(gmvByDay.get(d) ?? 0) })),
+      revenue: emptyDays.map((d) => ({ date: d, value: Math.round(revByDay.get(d) ?? 0) })),
       orders: emptyDays.map((d) => ({ date: d, value: ordersByDay.get(d) ?? 0 })),
       buyers: emptyDays.map((d) => ({ date: d, value: buyersByDay.get(d) ?? 0 })),
       vendors: emptyDays.map((d) => ({ date: d, value: vendorsByDay.get(d) ?? 0 })),
