@@ -4,7 +4,7 @@ import { resolveOfferAudience, type OfferAudience } from "../vendors/vendor-offe
 import { prisma } from "../../lib/prisma";
 import { pushNotifications } from "../../lib/push-notifications";
 import { isBlocked } from "../reports/reports.service";
-import { CURSOR_ORDER_BY } from "../../shared/constants";
+import { CURSOR_ORDER_BY, takePage } from "../../shared/constants";
 import { AppError } from "../../shared/errors/app-error";
 import { adminRolesService } from "../admin/admin-roles.service";
 import { recordAudit } from "../../shared/utils/audit";
@@ -495,11 +495,7 @@ export const messagesService = {
       ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
     });
 
-    let nextCursor: string | null = null;
-    if (items.length > query.limit) {
-      const next = items.pop();
-      nextCursor = next?.id ?? null;
-    }
+    const nextCursor = takePage(items, query.limit);
 
     const enrichedItems = await Promise.all(items.map((item) => serializeConversationForUser(userId, item.id)));
     return { items: enrichedItems, nextCursor };
@@ -529,11 +525,7 @@ export const messagesService = {
       ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
     });
 
-    let nextCursor: string | null = null;
-    if (items.length > query.limit) {
-      const next = items.pop();
-      nextCursor = next?.id ?? null;
-    }
+    const nextCursor = takePage(items, query.limit);
 
     const enrichedItems = await Promise.all(items.reverse().map((item) => serializeMessage(item.id)));
     return { items: enrichedItems, nextCursor };

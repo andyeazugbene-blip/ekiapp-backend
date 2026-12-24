@@ -3,7 +3,7 @@ import type { Notification, NotificationPreferenceCategory, NotificationPreferen
 import { logger } from "../../lib/logger";
 import { prisma } from "../../lib/prisma";
 import { sendPushToUser } from "../../lib/expo-push";
-import { CURSOR_ORDER_BY } from "../../shared/constants";
+import { CURSOR_ORDER_BY, takePage } from "../../shared/constants";
 import { notificationsQueue } from "../../queues";
 import { AppError } from "../../shared/errors/app-error";
 import { emitMessageEvent } from "../communications/message-events";
@@ -236,11 +236,7 @@ export const notificationsService = {
       ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
     });
 
-    let nextCursor: string | null = null;
-    if (items.length > limit) {
-      const next = items.pop();
-      nextCursor = next?.id ?? null;
-    }
+    const nextCursor = takePage(items, limit);
     return { items, nextCursor };
   },
 

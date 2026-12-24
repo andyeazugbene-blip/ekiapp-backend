@@ -209,6 +209,6 @@ describe("publicStoresService.listStoreProducts", () => {
     const result = await publicStoresService.listStoreProducts("test", { limit: 2 });
 
     expect(result.items).toHaveLength(2);
-    expect(result.nextCursor).toBe("p2");
+    expect(result.nextCursor).toBe("p1");
   });
 });

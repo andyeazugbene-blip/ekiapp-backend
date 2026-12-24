@@ -127,7 +127,7 @@ describe("list filters", () => {
     const res = await supportInboxService.list({ limit: 1, status: "all", cursor: "c0" });
     expect(m.conversation.findMany.mock.calls[0][0]).toMatchObject({ take: 2, cursor: { id: "c0" }, skip: 1 });
     expect(res.items).toHaveLength(1);
-    expect(res.nextCursor).toBe("c2");
+    expect(res.nextCursor).toBe("c1");
   });
 
   it("labels a vendor thread with role VENDOR and the store name, and serialises orderId", async () => {

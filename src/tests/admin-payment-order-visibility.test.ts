@@ -77,7 +77,8 @@ describe("listOrders — enum validation + cursor pagination", () => {
     const result = await adminListingsService.listOrders({ limit: "3" });
 
     expect(result.items).toHaveLength(3);
-    expect(result.nextCursor).toBe("order-3");
+    // The last row shown: the next page skips the cursor row itself.
+    expect(result.nextCursor).toBe("order-2");
   });
 
   it("returns null nextCursor when everything fit on one page", async () => {

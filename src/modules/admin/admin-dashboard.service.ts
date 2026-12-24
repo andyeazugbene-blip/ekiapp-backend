@@ -2,7 +2,7 @@ import { OrderStatus, UserRole } from "@prisma/client";
 
 import { env } from "../../config/env";
 import { prisma } from "../../lib/prisma";
-import { CURSOR_ORDER_BY } from "../../shared/constants";
+import { CURSOR_ORDER_BY, takePage } from "../../shared/constants";
 import { notTest, notTestOf } from "../../shared/utils/test-records";
 import { ofRealVendors } from "./real-vendors";
 import { getActionCentre } from "./admin-action-centre.service";
@@ -221,11 +221,7 @@ export const adminDashboardService = {
       ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
     });
 
-    let nextCursor: string | null = null;
-    if (items.length > query.limit) {
-      const next = items.pop();
-      nextCursor = next?.id ?? null;
-    }
+    const nextCursor = takePage(items, query.limit);
 
     const actorIds = Array.from(new Set(items.map((item) => item.actorId).filter(Boolean)));
     const users = actorIds.length

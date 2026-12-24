@@ -1,7 +1,7 @@
 import type { Prisma, Review } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
-import { CURSOR_ORDER_BY } from "../../shared/constants";
+import { CURSOR_ORDER_BY, takePage } from "../../shared/constants";
 import { AppError } from "../../shared/errors/app-error";
 import { photosOf, usablePhotos } from "./review-photos";
 import { shareWording } from "./review-share";
@@ -53,9 +53,8 @@ export const reviewsService = {
       prisma.review.aggregate({ where, _avg: { rating: true } }),
       prisma.review.count({ where }),
     ]);
-    let nextCursor: string | null = null;
     let items = rawItems;
-    if (items.length > query.limit) { const next = items.pop(); nextCursor = next?.id ?? null; }
+    const nextCursor = takePage(items, query.limit);
     const buyerIds = [...new Set(items.map(r => r.buyerId))];
     const buyers = buyerIds.length === 0 ? [] : await prisma.user.findMany({ where: { id: { in: buyerIds } }, select: { id: true, name: true } });
     const nameMap = new Map(buyers.map(b => [b.id, safeBuyerDisplayName(b.name)]));
@@ -80,8 +79,7 @@ export const reviewsService = {
       // (previously capped at a single 100-row fetch).
       prisma.review.groupBy({ by: ["status"], _count: { id: true } }),
     ]);
-    let nextCursor: string | null = null;
-    if (items.length > query.limit) { const next = items.pop(); nextCursor = next?.id ?? null; }
+    const nextCursor = takePage(items, query.limit);
     const vids = [...new Set(items.map(r => r.vendorId))];
     const bids = [...new Set(items.map(r => r.buyerId))];
     const pids = [...new Set(items.map(r => r.productId).filter((id): id is string => !!id))];
@@ -126,8 +124,7 @@ export const reviewsService = {
 
   async listMyReviews(buyerId: string, query: { limit: number; cursor?: string }): Promise<{ items: Array<{ id: string; vendorId: string; productId: string | null; orderId: string; rating: number; comment: string | null; status: string; createdAt: Date }>; nextCursor: string | null }> {
     const items = await prisma.review.findMany({ where: { buyerId }, orderBy: CURSOR_ORDER_BY, take: query.limit + 1, ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}), select: { id: true, vendorId: true, productId: true, orderId: true, rating: true, comment: true, status: true, createdAt: true } });
-    let nextCursor: string | null = null;
-    if (items.length > query.limit) { const next = items.pop(); nextCursor = next?.id ?? null; }
+    const nextCursor = takePage(items, query.limit);
     return { items, nextCursor };
   },
 };
