@@ -84,10 +84,11 @@ function productCode(title: string): string {
   return code || "EK";
 }
 
-function productImage(product: PublicProduct, size: PhotoSize = "list"): string {
+/** Photos in view at first load at once; the rest wait until the buyer scrolls near them. */
+function productImage(product: PublicProduct, size: PhotoSize = "list", first = false): string {
   const image = product.images[0];
   if (image) {
-    return `<img ${photoSrc(image, size)} alt="${escape(product.title)}" loading="lazy" />`;
+    return `<img ${photoSrc(image, size)} alt="${escape(product.title)}" decoding="async" ${first ? 'fetchpriority="high"' : 'loading="lazy"'} />`;
   }
   return `<div class="placeholder-pill">${escape(productCode(product.title))}</div>`;
 }
@@ -832,14 +833,14 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
   const both = menu !== null && products.length > 0;
   const newest = (dates: Date[]) => Math.max(0, ...dates.map((date) => date.getTime()));
   const newestFirst = store.firstSection === "meals" || store.firstSection === "foodstuffs" ? store.firstSection : menu && newest(menu.meals.map((meal) => meal.createdAt)) >= newest(products.map((product) => product.createdAt)) ? "meals" : "foodstuffs";
-  const productsHtml = products.map((product) => {
+  const productsHtml = products.map((product, at) => {
     const productHref = `/store/${encodeURIComponent(store.storeSlug)}/product/${encodeURIComponent(product.id)}`;
     const stock = product.stock > 0 ? `${product.stock} in stock` : "No stock";
     return `
       <li class="product-card" data-product-card data-product-title="${escape(product.title.toLowerCase())}">
         <a class="product-top product-link" href="${productHref}">
           <span class="stock-pill${product.stock > 0 ? "" : " is-sold"}">${escape(stock)}</span>
-          ${productImage(product)}
+          ${productImage(product, "list", at < 4)}
         </a>
         <div class="product-body">
           <a class="product-link" href="${productHref}">
@@ -1417,7 +1418,7 @@ function renderProductPage(store: PublicStore, product: PublicProduct, features:
       <div class="split">
         <div class="panel-media">
           <a class="back-link" href="/store/${encodeURIComponent(store.storeSlug)}">←</a>
-          <div class="hero-image">${productImage(product, "full")}</div>
+          <div class="hero-image">${productImage(product, "full", true)}</div>
         </div>
         <div class="panel-copy">
           <div class="inline-badges">

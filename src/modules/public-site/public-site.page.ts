@@ -4,6 +4,7 @@ import type { Request, Response } from "express";
 
 import { authService } from "../auth/auth.service";
 import { EVENT_NAMES, eventsService } from "../events/events.service";
+import { SMALL_PHOTO_JS } from "../public-stores/small-photo";
 import { subscriptionsService } from "../subscriptions/subscriptions.service";
 
 const VENDOR_PORTAL_COOKIE = "eki_vp_session";
@@ -677,6 +678,7 @@ function renderHomeLayout(page: PageDefinition): string {
   <script>
   (function(){
     var box=document.getElementById('phone-products');
+    ${SMALL_PHOTO_JS}
     function money(cents,cur){return new Intl.NumberFormat('en-GB',{style:'currency',currency:cur||'GBP'}).format(Number(cents||0)/100)}
     function line(className,text){var el=document.createElement('div');el.className=className;el.textContent=text;return el}
     fetch('/api/products?limit=12').then(function(r){return r.json()}).then(function(d){
@@ -686,7 +688,8 @@ function renderHomeLayout(page: PageDefinition): string {
         card.appendChild(line('phone-prod-name',p.title));card.appendChild(line('phone-prod-shop',(p.vendor&&p.vendor.storeName)||''));card.appendChild(line('phone-prod-price',money(p.priceInCents,p.currency)));
         // A product only appears once its photo has really loaded.
         img.onload=function(){if(box.children.length<4){box.appendChild(card);document.getElementById('phone-label').textContent='On Eki now'}};
-        img.src=p.images[0];
+        img.onerror=function(){img.onerror=null;img.src=p.images[0]};
+        img.src=smallPhoto(p.images[0]);
       });
     }).catch(function(){});
   })();

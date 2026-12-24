@@ -1,6 +1,7 @@
 /** E04, E06, E07, E11 and C08: the host, their other events, sharing, and calendar files. */
 import { renderAsk } from "./ask-seller";
 import { esc, renderFollow, type WebStoreFeatures } from "./page-widgets";
+import { photoSrc } from "./small-photo";
 import { publicOrigin, scriptJson, storeUrl } from "./public-seo";
 import type { PublicStore } from "./public-stores.types";
 
@@ -48,7 +49,7 @@ export function renderHost(store: PublicStore, features: WebStoreFeatures): stri
 export function renderMoreEvents(slug: string, heading: string, events: EventCard[]): string {
   if (events.length === 0) return "";
   return `<section class="bk-box" id="more"><h2>${esc(heading)}</h2>${events.slice(0, 4).map((event) => `<a class="bk-line" style="color:inherit;text-decoration:none;align-items:center" href="/store/${encodeURIComponent(slug)}/experience/${encodeURIComponent(event.id)}">
-      <span style="display:flex;gap:12px;align-items:center">${event.image ? `<img src="${esc(event.image)}" alt="" loading="lazy" style="width:56px;height:56px;border-radius:10px;object-fit:cover;flex:none" />` : ""}<span><b>${esc(event.title)}</b>${event.next ? `<small>${esc(event.next)}</small>` : ""}</span></span><strong>${esc(event.price)}</strong></a>`).join("")}</section>`;
+      <span style="display:flex;gap:12px;align-items:center">${event.image ? `<img ${photoSrc(event.image, "list")} alt="" loading="lazy" style="width:56px;height:56px;border-radius:10px;object-fit:cover;flex:none" />` : ""}<span><b>${esc(event.title)}</b>${event.next ? `<small>${esc(event.next)}</small>` : ""}</span></span><strong>${esc(event.price)}</strong></a>`).join("")}</section>`;
 }
 
 const stamp = (date: Date): string => date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
