@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 
 import { AppError } from "../../shared/errors/app-error";
 import { recordAudit, requireAuditReason } from "../../shared/utils/audit";
+import { launchSettingsService } from "../admin/launch-settings.service";
 import { giftCardsAtCheckoutOn } from "./gift-card-payment";
 import { giftCardsService } from "./gift-cards.service";
 import { notifyGiftCardStatusChange } from "./gift-cards.notify";
@@ -130,7 +131,7 @@ export const adminResumePurchasedGiftCard = purchasedStatusHandler("resume");
 // ─── Buyer ──────────────────────────────────────────────────────────────────
 
 export async function listActiveGiftCards(_request: Request, response: Response): Promise<void> {
-  const cards = await giftCardsService.listActive();
+  const cards = (await launchSettingsService.isOn("APP_GIFT_CARDS")) ? await giftCardsService.listActive() : [];
   // Where the app sends someone to buy one. Missing while web gift cards are off.
   const shopUrl = (await giftCardsAtCheckoutOn()) && cards.length > 0 ? `${process.env.FRONTEND_URL ?? "https://www.culinarytales.app"}/gift-cards` : null;
   response.status(200).json({ giftCards: cards, shopUrl });

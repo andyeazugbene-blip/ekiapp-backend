@@ -1,6 +1,7 @@
 import { Router } from "express";
 
 import { authenticate, optionalAuthenticate, requireRole } from "../../middlewares/authenticate";
+import { requireAppFeature } from "../../middlewares/require-app-feature";
 import { requireVendorProfile } from "../../middlewares/require-capability";
 import { requireAdminPermission } from "../../middlewares/require-admin-permission";
 import { require2fa } from "../../middlewares/require-2fa";
@@ -125,7 +126,7 @@ buyerPaymentMethodsRouter.delete("/:id", asyncHandler(removePaymentMethod));
 // Buyer: subscriptions — mounted at /buyer/subscriptions.
 export const buyerSubscriptionsRouter = Router();
 buyerSubscriptionsRouter.use(authenticate);
-buyerSubscriptionsRouter.post("/", asyncHandler(createBuyerSubscription));
+buyerSubscriptionsRouter.post("/", requireAppFeature("APP_SUBSCRIPTIONS"), asyncHandler(createBuyerSubscription));
 buyerSubscriptionsRouter.get("/", asyncHandler(listBuyerSubscriptions));
 // Must come before /:id — otherwise "reorder-suggestions" is swallowed as an :id value.
 buyerSubscriptionsRouter.get("/reorder-suggestions", asyncHandler(getReorderSuggestions));

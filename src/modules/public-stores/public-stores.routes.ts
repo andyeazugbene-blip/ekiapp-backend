@@ -49,9 +49,9 @@ import { getBookingCalendar, getTicketCalendar, postBookingAction, postBookingCo
 export const privateLinksRouter = Router();
 /** What the app shows before anyone signs in. */
 privateLinksRouter.get("/app-features", asyncHandler(async (_request, response) => {
-  const [homeCook, suggestions] = await Promise.all([launchSettingsService.isOn("HOME_COOK"), launchSettingsService.isOn("SELLER_SUGGESTIONS")]);
-  response.setHeader("cache-control", "public, max-age=60");
-  response.status(200).json({ homeCook, sellerSuggestions: !homeCook || suggestions });
+  const view = await launchSettingsService.appView();
+  response.setHeader("cache-control", "public, max-age=30");
+  response.status(200).json(view);
 }));
 privateLinksRouter.post("/orders/:token/actions", paymentsRateLimiter, asyncHandler(postOrderAction));
 privateLinksRouter.post("/questions/:token", paymentsRateLimiter, asyncHandler(postQuestionReply));

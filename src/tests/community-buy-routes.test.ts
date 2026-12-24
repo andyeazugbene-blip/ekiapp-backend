@@ -26,6 +26,11 @@ const mockUnrestrictSupplier = vi.fn();
 const mockGetOrganiserRestrictionState = vi.fn();
 const mockGetSupplierRestrictionState = vi.fn();
 
+// Every part of the app is switched on here, without a database read.
+vi.mock("../modules/admin/launch-settings.service", async (original) => {
+  const real = await original<typeof import("../modules/admin/launch-settings.service")>();
+  return { ...real, launchSettingsService: { ...real.launchSettingsService, isOn: async () => true } };
+});
 vi.mock("../modules/community-buy/organiser-supplier.service", () => ({
   organiserSupplierService: {
     applyAsOrganiser: (...a: unknown[]) => mockApplyAsOrganiser(...a),

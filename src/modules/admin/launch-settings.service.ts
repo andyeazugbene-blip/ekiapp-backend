@@ -24,6 +24,8 @@ type SettingDefinition = {
   /** yes/no settings are stored as 1 and 0. */
   kind: "number" | "toggle";
   unit?: string;
+  /** Changes what the phone app shows, so it is also on Admin's App control page. */
+  app?: boolean;
   source: string;
 };
 
@@ -100,6 +102,7 @@ export const LAUNCH_SETTINGS = {
     min: 0,
     max: 1,
     kind: "toggle",
+    app: true,
     source: "Owner decisions: kill switch",
   },
   FIRST_SALE_MAX_BUYERS: {
@@ -312,6 +315,7 @@ export const LAUNCH_SETTINGS = {
     min: 0,
     max: 1,
     kind: "toggle",
+    app: true,
     source: "Home Cook handbook, 19 Dec 2026: app download incentive. Starts off because it changes prices",
   },
   CAMPAIGNS_PER_30_DAYS: {
@@ -333,6 +337,7 @@ export const LAUNCH_SETTINGS = {
     min: 0,
     max: 1,
     kind: "toggle",
+    app: true,
     source: "Home Cook handbook, 19 Dec 2026: WhatsApp with its own permission, approved templates and a cost limit",
   },
   WHATSAPP_FREE_MESSAGES: {
@@ -398,6 +403,7 @@ export const LAUNCH_SETTINGS = {
     min: 0,
     max: 1,
     kind: "toggle",
+    app: true,
     source: "Home Cook handbook, 19 Dec 2026. Starts off until the whole build is accepted",
   },
   STALL_TAP_TO_PAY: {
@@ -408,6 +414,7 @@ export const LAUNCH_SETTINGS = {
     min: 0,
     max: 1,
     kind: "toggle",
+    app: true,
     source: "Home Cook handbook, 19 Dec 2026, U07: only after account, device and region approval",
   },
   COOK_TOGETHER: {
@@ -418,6 +425,7 @@ export const LAUNCH_SETTINGS = {
     min: 0,
     max: 1,
     kind: "toggle",
+    app: true,
     source: "Home Cook handbook, 19 Dec 2026, GL11 and GL12. One order per kitchen is the payment split; confirm with Andy",
   },
   GIFT_CARD_AT_CHECKOUT: {
@@ -438,6 +446,7 @@ export const LAUNCH_SETTINGS = {
     min: 0,
     max: 1,
     kind: "toggle",
+    app: true,
     source: "Owner's decision, 24 Dec 2026: the shop stays as it was and \"Your kitchens\" is a space of its own",
   },
   SHARE_RESULTS: {
@@ -448,6 +457,7 @@ export const LAUNCH_SETTINGS = {
     min: 0,
     max: 1,
     kind: "toggle",
+    app: true,
     source: "Home Cook handbook, 19 Dec 2026, section 8: link and QR analytics that show which shares bring orders",
   },
   BOOKING_TIPS: {
@@ -458,6 +468,7 @@ export const LAUNCH_SETTINGS = {
     min: 0,
     max: 1,
     kind: "toggle",
+    app: true,
     source: "App screenbook C10: Add a tip",
   },
   TIP_FEE_PERCENT: {
@@ -471,11 +482,102 @@ export const LAUNCH_SETTINGS = {
     unit: "%",
     source: "Default until Andy decides. The screenbook doesn't mention a fee",
   },
+  APP_GIFT_CARDS: {
+    group: "Phone app",
+    label: "Gift cards in the app",
+    help: "On: buyers can buy an Eki gift card in the app. Off: nobody can buy one there. Cards already bought still work and can still be added to a wallet. The web shop has its own switch, Gift cards for meals.",
+    default: 1,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    app: true,
+    source: "Owner's decision, 24 Dec 2026: Admin turns parts of the phone app on and off without a new store version",
+  },
+  APP_COMMUNITY_BUY: {
+    group: "Phone app",
+    label: "Community Buy",
+    help: "On: buyers can start and join group orders in the countries opened in Community Buy, Markets. Off: nobody can start or join one anywhere. Groups already running carry on, and people still see the ones they joined.",
+    default: 1,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    app: true,
+    source: "Owner's decision, 24 Dec 2026: Admin turns parts of the phone app on and off without a new store version",
+  },
+  APP_SUBSCRIPTIONS: {
+    group: "Phone app",
+    label: "Foodstuff Subscriptions",
+    help: "On: buyers can subscribe to a seller's regular basket. Off: no new subscriptions. Running ones keep renewing, and buyers can still pause or cancel them.",
+    default: 1,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    app: true,
+    source: "Owner's decision, 24 Dec 2026: Admin turns parts of the phone app on and off without a new store version",
+  },
+  APP_DEALS: {
+    group: "Phone app",
+    label: "Hot Deals and Deals page",
+    help: "On: the shop shows Hot Deals and the Deals and bundles page. Off: both are hidden. Prices don't change: end a deal in Offers, or a seller's own offer in the store, to stop the discount.",
+    default: 1,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    app: true,
+    source: "Owner's decision, 24 Dec 2026: Admin turns parts of the phone app on and off without a new store version",
+  },
+  APP_REFER_FRIEND: {
+    group: "Phone app",
+    label: "Refer a friend",
+    help: "On: buyers see their invite code and link. Off: both are hidden. Codes already shared still count.",
+    default: 1,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    app: true,
+    source: "Owner's decision, 24 Dec 2026: Admin turns parts of the phone app on and off without a new store version",
+  },
+  APP_CLOSED: {
+    group: "Phone app",
+    label: "Close the app for maintenance",
+    help: "On: everyone who opens the phone app sees that Eki is closed for a short while, and nothing else. Orders, payments and the website carry on. Use it only for real maintenance.",
+    default: 0,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    app: true,
+    source: "Owner's decision, 24 Dec 2026: Admin turns parts of the phone app on and off without a new store version",
+  },
+  APP_OLDEST_IPHONE: {
+    group: "Phone app",
+    label: "Oldest iPhone build allowed",
+    help: "Phones with an older build than this are asked to update from the App Store before they can go on. 0 asks nobody. Set it only once that build is live in the store, or people will be stuck.",
+    default: 0,
+    min: 0,
+    max: 100000,
+    kind: "number",
+    unit: "build",
+    app: true,
+    source: "Owner's decision, 24 Dec 2026: Admin turns parts of the phone app on and off without a new store version",
+  },
+  APP_OLDEST_ANDROID: {
+    group: "Phone app",
+    label: "Oldest Android build allowed",
+    help: "Phones with an older build than this are asked to update from the Play Store before they can go on. 0 asks nobody. Set it only once that build is live in the store, or people will be stuck.",
+    default: 0,
+    min: 0,
+    max: 100000,
+    kind: "number",
+    unit: "build",
+    app: true,
+    source: "Owner's decision, 24 Dec 2026: Admin turns parts of the phone app on and off without a new store version",
+  },
 } as const satisfies Record<string, SettingDefinition>;
 
 export type LaunchSettingKey = keyof typeof LAUNCH_SETTINGS;
 
 const KEYS = Object.keys(LAUNCH_SETTINGS) as LaunchSettingKey[];
+const APP_KEYS = ["HOME_COOK", "SELLER_SUGGESTIONS", "APP_GIFT_CARDS", "APP_COMMUNITY_BUY", "APP_SUBSCRIPTIONS", "APP_DEALS", "APP_REFER_FRIEND", "APP_CLOSED", "APP_OLDEST_IPHONE", "APP_OLDEST_ANDROID"] as const;
 
 function isLaunchSettingKey(key: string): key is LaunchSettingKey {
   return (KEYS as string[]).includes(key);
@@ -511,6 +613,36 @@ export const launchSettingsService = {
     return (await this.get(key)) === 1;
   },
 
+  /** Several at once, in one read. */
+  async read<K extends LaunchSettingKey>(keys: readonly K[]): Promise<Record<K, number>> {
+    let saved = new Map<string, number>();
+    try {
+      const rows = await prisma.adminPlatformSetting.findMany({ where: { key: { in: [...keys] } }, select: { key: true, value: true } });
+      saved = new Map(rows.map((row) => [row.key, row.value]));
+    } catch (error) {
+      logger.warn("Could not read launch settings, using their defaults", { error: error instanceof Error ? error.message : String(error) });
+    }
+    return Object.fromEntries(keys.map((key) => [key, saved.get(key) ?? LAUNCH_SETTINGS[key].default])) as Record<K, number>;
+  },
+
+  /** What the phone app shows and hides. Read by every phone when it opens and when it comes back to the front. */
+  async appView() {
+    const [value, localCountries] = await Promise.all([this.read(APP_KEYS), openLocalCountries()]);
+    const homeCook = value.HOME_COOK === 1;
+    return {
+      homeCook,
+      sellerSuggestions: !homeCook || value.SELLER_SUGGESTIONS === 1,
+      giftCards: value.APP_GIFT_CARDS === 1,
+      communityBuy: value.APP_COMMUNITY_BUY === 1,
+      subscriptions: value.APP_SUBSCRIPTIONS === 1,
+      deals: value.APP_DEALS === 1,
+      referFriend: value.APP_REFER_FRIEND === 1,
+      closed: value.APP_CLOSED === 1,
+      oldestBuild: { ios: value.APP_OLDEST_IPHONE, android: value.APP_OLDEST_ANDROID },
+      localCountries,
+    };
+  },
+
   async list() {
     const rows = await prisma.adminPlatformSetting.findMany({ where: { key: { in: KEYS } } });
     const byKey = new Map(rows.map((row) => [row.key, row]));
@@ -524,6 +656,7 @@ export const launchSettingsService = {
         help: definition.help,
         kind: definition.kind,
         unit: definition.unit ?? null,
+        app: definition.app ?? false,
         min: definition.min,
         max: definition.max,
         source: definition.source,
