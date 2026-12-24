@@ -1,6 +1,7 @@
 /** B01 and B02: what buyers said, on the store and dish pages. Only reviews of finished orders that passed review. */
 import { reviewsService } from "../reviews/reviews.service";
 import { esc } from "./page-widgets";
+import { photoSrc } from "./small-photo";
 
 const STYLES = `<style>
     .rvl{margin:20px 0 28px}
@@ -21,6 +22,6 @@ export async function renderReviewList(of: { vendorId: string } | { productId: s
   const average = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(found.averageRating);
   return `${STYLES}<section class="rvl" id="reviews"><h2>What buyers say</h2>
       <p class="rvl-sum"><span class="rvl-stars" aria-hidden="true">★</span> ${average} · ${found.totalReviews} ${found.totalReviews === 1 ? "review" : "reviews"}. Only people with a finished order can review.</p>
-      <ul>${found.items.map((item) => `<li><b>${esc(item.buyerDisplayName)}</b><span class="rvl-stars" role="img" aria-label="${item.rating} out of 5 stars">${"★".repeat(item.rating)}${"☆".repeat(5 - item.rating)}</span> <small>${esc(day.format(item.createdAt))}</small>${item.comment ? `<br />${esc(item.comment)}` : ""}${item.photos.length > 0 ? `<div class="rvl-photos">${item.photos.map((url, at) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer"><img src="${esc(url)}" alt="Photo ${at + 1} from ${esc(item.buyerDisplayName)}" loading="lazy" /></a>`).join("")}</div>` : ""}</li>`).join("")}</ul>
+      <ul>${found.items.map((item) => `<li><b>${esc(item.buyerDisplayName)}</b><span class="rvl-stars" role="img" aria-label="${item.rating} out of 5 stars">${"★".repeat(item.rating)}${"☆".repeat(5 - item.rating)}</span> <small>${esc(day.format(item.createdAt))}</small>${item.comment ? `<br />${esc(item.comment)}` : ""}${item.photos.length > 0 ? `<div class="rvl-photos">${item.photos.map((url, at) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer"><img ${photoSrc(url, "list")} alt="Photo ${at + 1} from ${esc(item.buyerDisplayName)}" loading="lazy" /></a>`).join("")}</div>` : ""}</li>`).join("")}</ul>
     </section>`;
 }

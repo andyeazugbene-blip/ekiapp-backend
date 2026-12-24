@@ -18,6 +18,7 @@ import { mealPath } from "./menu-widgets";
 import { esc } from "./page-widgets";
 import { baseStyles, renderTopbar } from "./public-stores.page";
 import { publicOrigin, scriptJson, storeUrl } from "./public-seo";
+import { PHOTO_WIDTH, SMALL_PHOTO_JS } from "./small-photo";
 
 export type CardFormat = "story" | "feed";
 const SIZE: Record<CardFormat, { w: number; h: number }> = { story: { w: 1080, h: 1920 }, feed: { w: 1080, h: 1080 } };
@@ -246,6 +247,7 @@ export function renderSvgSharePage(page: { storeName: string; storeSlug: string;
       var card = ${scriptJson({ svg, photoBox, photo: card.photo, message, name: `${card.storeSlug}-${format}.png` })};
       var canvas = document.getElementById('card'); var ctx = canvas.getContext('2d');
       var say = document.getElementById('say');
+      ${SMALL_PHOTO_JS}
       function overlay(){
         var img = new Image();
         img.onload = function(){ ctx.drawImage(img, 0, 0); };
@@ -260,7 +262,7 @@ export function renderSvgSharePage(page: { storeName: string; storeSlug: string;
           var sw = b.w / scale, sh = b.h / scale;
           ctx.drawImage(photo, (photo.width - sw) / 2, (photo.height - sh) / 2, sw, sh, b.x, b.y, b.w, b.h); overlay();
         };
-        photo.onerror = overlay; photo.src = card.photo;
+        photo.onerror = function(){ photo.onerror = overlay; photo.src = card.photo; }; photo.src = smallPhoto(card.photo, ${PHOTO_WIDTH.full});
       } else overlay();
       function blob(){ return new Promise(function(done, fail){ try { canvas.toBlob(function(b){ b ? done(b) : fail(new Error('no image')); }, 'image/png'); } catch (e) { fail(e); } }); }
       document.getElementById('download').addEventListener('click', function(){

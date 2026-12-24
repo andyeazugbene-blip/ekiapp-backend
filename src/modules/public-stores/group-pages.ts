@@ -16,6 +16,7 @@ import { NO_INDEX, scriptJson } from "./public-seo";
 import { baseStyles, renderTopbar } from "./public-stores.page";
 import { publicStoresService } from "./public-stores.service";
 import type { PublicStore } from "./public-stores.types";
+import { photoSrc } from "./small-photo";
 
 /** Fixes a meal page to one day, time and place, so nobody joining has to choose them again. */
 export interface MealLock {
@@ -99,7 +100,7 @@ function mealsFor(menu: PublicMenu, cookingDayId: string | null, date: string): 
 function renderMeals(store: PublicStore, menu: PublicMenu, meals: MenuMeal[], query: string): string {
   if (meals.length === 0) return `<p class="menu-note is-closed">Everything for this day is sold out.</p>`;
   return `<ul class="meals">${meals.map((meal) => `<li class="meal-card"><a href="${mealPath(store.storeSlug, meal.id)}?${esc(query)}">
-      ${meal.images[0] ? `<img src="${esc(meal.images[0])}" alt="${esc(meal.title)}" loading="lazy" />` : ""}
+      ${meal.images[0] ? `<img ${photoSrc(meal.images[0], "list")} alt="${esc(meal.title)}" loading="lazy" />` : ""}
       <div><h3>${esc(meal.title)}</h3><p>${meal.allergens.length ? `Contains ${esc(meal.allergens.join(", "))}` : "No listed allergens"}</p>
       <p class="meal-price">${meal.sizes.length > 1 ? "From " : ""}${esc(menuMoney(meal.fromPriceInCents, menu.currency, menu.kitchen.dateLocale))}</p></div></a></li>`).join("")}</ul>`;
 }

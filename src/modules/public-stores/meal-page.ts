@@ -7,6 +7,7 @@ import type { MealLock } from "./group-pages";
 import { waitlistWording } from "../home-cook/demand.service";
 import { scriptJson } from "./public-seo";
 import type { PublicStore } from "./public-stores.types";
+import { photoSrc } from "./small-photo";
 
 const STORAGE_WORDS = { CHILLED: "Keep chilled", FROZEN: "Keep frozen", AMBIENT: "Keep in a cool, dry place" } as const;
 
@@ -98,7 +99,7 @@ export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuM
   return `<div class="meal-page">
       <a class="meal-back" href="${lock ? esc(lock.back) : `${storeHref}#meals`}">← ${esc(lock ? lock.backLabel : store.storeName)}</a>
       ${lock ? `<p class="menu-note"><strong>${esc(lock.heading)}</strong><br />${esc(longDay(lock.date, locale))}, ${esc(lock.from)} to ${esc(lock.to)}. You choose and pay for your own food.</p>` : ""}
-      ${meal.images[0] ? `<img class="meal-hero" src="${esc(meal.images[0])}" alt="${esc(meal.title)}" />` : ""}
+      ${meal.images[0] ? `<img class="meal-hero" ${photoSrc(meal.images[0], "full")} alt="${esc(meal.title)}" />` : ""}
       <h1>${esc(meal.title)}</h1>
       <p class="meal-lead"><strong>${meal.sizes.length > 1 ? "From " : ""}${price(meal.fromPriceInCents)}</strong></p>
       ${meal.description ? `<p class="meal-lead">${esc(meal.description)}</p>` : ""}
