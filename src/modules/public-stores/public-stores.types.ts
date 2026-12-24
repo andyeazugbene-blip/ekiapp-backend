@@ -61,6 +61,8 @@ export interface PublicStorePromo {
   minOrderAmount?: number | null;
   /** A bundle needs all its items in the basket; a flash sale cuts the price of each unit. */
   deal?: { kind: "BUNDLE"; name: string } | { kind: "FLASH" } | null;
+  /** Set when the code is an offer on meals: the server works out what it takes off. */
+  mealOffer?: { label: string } | null;
 }
 
 export interface ListPublicProductsQuery {
