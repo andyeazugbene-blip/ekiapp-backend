@@ -1230,10 +1230,11 @@ function renderStoreDirectoryPage({ stores, total, page, pages }: Awaited<Return
     .store-card-placeholder{
       font-size:28px;font-weight:800;color:#134f3b;opacity:.5;
     }
-    .store-card-body{padding:18px;flex:1;display:flex;flex-direction:column}
+    .store-card-body{padding:18px;min-width:0;overflow-wrap:anywhere;flex:1;display:flex;flex-direction:column}
     .store-card-top{
       display:flex;justify-content:space-between;align-items:flex-start;gap:10px;
     }
+    .store-card-top>div{min-width:0}
     .store-card-top h3{margin:0;font-size:16px;font-weight:800;color:#111;line-height:1.2}
     .store-card-location{font-size:12px;color:#6b7280;margin-top:3px;display:block}
     .store-card-count{
