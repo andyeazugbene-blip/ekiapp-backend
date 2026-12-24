@@ -30,7 +30,7 @@ export interface LocalRefundInput {
   key?: string;
 }
 
-export interface LocalRefund { refundRowId: string; reference: string; amount: number; currency: string; status: string; provider: "paystack" | "nomba"; full: boolean }
+export interface LocalRefund { refundRowId: string; reference: string; amount: number; currency: string; status: string; provider: "paystack" | "nomba"; full: boolean; /** The same request came in again; nothing new was sent. */ repeat: boolean }
 
 const money = (amount: number, currency: string) => `${(amount / 100).toFixed(2)} ${currency.toUpperCase()}`;
 
@@ -78,7 +78,7 @@ export async function refundLocalPayment(input: LocalRefundInput): Promise<Local
 
   const { payment, provider, row, before } = prepared;
   const full = before + row.amountMinor >= payment.amount;
-  const done = (status: string): LocalRefund => ({ refundRowId: row.id, reference: payment.reference, amount: row.amountMinor, currency: row.currency, status, provider, full });
+  const done = (status: string): LocalRefund => ({ refundRowId: row.id, reference: payment.reference, amount: row.amountMinor, currency: row.currency, status, provider, full, repeat: prepared.repeat });
   if (prepared.repeat) return done(row.status.toLowerCase());
 
   eventsService.emit({

@@ -15,6 +15,7 @@ import { CURSOR_ORDER_BY } from "../../shared/constants";
 import { AppError } from "../../shared/errors/app-error";
 import { forgetBuyer } from "../growth/forget-buyer";
 import { mealPlansService } from "../home-cook/meal-plans.service";
+import { asAdminPayment, getLocalPayment, isLocalProviderName, listLocalPayments } from "../local-payments/local-payment-view";
 import { eraseKitchen, evidenceKeysOf, removeUnusedEvidence } from "../home-cook/home-cook-records";
 import { assertApprovedLaunchCountry } from "../vendors/vendors.service";
 import { deliveryProofService } from "../orders/delivery-proof.service";
@@ -373,6 +374,7 @@ export const adminListingsService = {
             sellerPlanId: true, sellerPlanSlug: true, commissionBps: true, withdrawalFeeBps: true,
           },
         },
+        paystackTransaction: true,
         buyer: { select: { id: true, name: true, email: true } },
         deliveryZone: { select: { id: true, name: true, country: true, baseFeeAmount: true, feePerKgAmount: true } },
         checkout: { select: { id: true, stripePaymentIntentId: true, totalAmount: true, metadata: true } },
@@ -393,11 +395,13 @@ export const adminListingsService = {
         select: { id: true, stripeEventId: true, eventType: true, status: true, createdAt: true, processedAt: true },
       }),
     ]);
-    const scrubbed = scrubOrderSplit(order as never as { platformFeeAmount?: number | null; vendorEarnings?: number | null; payment?: { status?: string } | null }) as typeof order;
+    const { paystackTransaction: local, ...placed } = order;
+    const payment = scrubUnpaidSplit(order.payment) ?? (local ? asAdminPayment(local, order) : null);
+    const scrubbed = scrubOrderSplit({ ...placed, payment } as never as { platformFeeAmount?: number | null; vendorEarnings?: number | null; payment?: { status?: string } | null }) as typeof placed;
     return {
       ...scrubbed,
       paid: paidFor(order.checkout?.metadata, order),
-      payment: scrubUnpaidSplit(order.payment),
+      payment,
       vendorName: vInfo?.storeName ?? null,
       vendorInfo: vInfo,
       refunds,
@@ -558,6 +562,7 @@ export const adminListingsService = {
             include: {
               items: { select: { id: true, productTitle: true, quantity: true, unitAmount: true, totalAmount: true } },
               payment: { select: { id: true, status: true, stripePaymentIntentId: true, provider: true, amount: true, platformFeeAmount: true, vendorEarningsAmount: true, currency: true, failureCode: true, failureMessage: true, providerStatus: true } },
+              paystackTransaction: true,
               buyer: { select: { id: true, name: true, email: true } },
             },
             orderBy: CURSOR_ORDER_BY,
@@ -575,11 +580,14 @@ export const adminListingsService = {
     const vendorName = new Map(vendors.map((v) => [v.id, v.storeName]));
 
     return {
-      items: page.items.map((o) => ({
-        ...scrubOrderSplit(o as never as { platformFeeAmount?: number | null; vendorEarnings?: number | null; payment?: { status?: string } | null }),
-        payment: scrubUnpaidSplit(o.payment),
-        vendorName: o.vendorId ? vendorName.get(o.vendorId) ?? null : null,
-      })),
+      items: page.items.map(({ paystackTransaction: local, ...o }) => {
+        const payment = scrubUnpaidSplit(o.payment) ?? (local ? asAdminPayment(local, o) : null);
+        return {
+          ...scrubOrderSplit({ ...o, payment } as never as { platformFeeAmount?: number | null; vendorEarnings?: number | null; payment?: { status?: string } | null }),
+          payment,
+          vendorName: o.vendorId ? vendorName.get(o.vendorId) ?? null : null,
+        };
+      }),
       nextCursor: page.nextCursor,
       total,
     };
@@ -599,6 +607,14 @@ export const adminListingsService = {
     const to = typeof query.to === "string" ? new Date(query.to) : null;
     if (from && !Number.isNaN(from.getTime())) and.push({ createdAt: { gte: from } });
     if (to && !Number.isNaN(to.getTime())) and.push({ createdAt: { lte: to } });
+    // Paystack and Nomba payments live in their own table.
+    if (isLocalProviderName(query.provider)) {
+      return listLocalPayments({
+        provider: query.provider, status, search, includeTest: query.includeTest === "true",
+        vendorId: typeof query.vendorId === "string" && query.vendorId ? query.vendorId : undefined,
+        from: from && !Number.isNaN(from.getTime()) ? from : undefined, to: to && !Number.isNaN(to.getTime()) ? to : undefined,
+      }, pagination);
+    }
     if (search) {
       and.push({ OR: [
         { stripePaymentIntentId: { contains: search } },
@@ -740,7 +756,11 @@ export const adminListingsService = {
         },
       },
     });
-    if (!payment) throw new AppError("Payment not found", 404);
+    if (!payment) {
+      const local = await getLocalPayment(paymentId);
+      if (!local) throw new AppError("Payment not found", 404);
+      return local;
+    }
     let vendorName: string | null = null;
     if (payment.order?.vendorId) {
       const v = await prisma.vendor.findUnique({ where: { id: payment.order.vendorId }, select: { storeName: true } });

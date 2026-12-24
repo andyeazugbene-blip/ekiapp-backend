@@ -268,7 +268,7 @@ export async function executeOrderRefund(
 
     // One payment per order here, always in the order's own currency, so no conversion applies.
     const refund = await refundLocalPayment({ orderId, amount, actorId: adminId, reason: refundReason, finalStatus, key: clientIdempotencyKey?.trim() });
-    await recordAudit({
+    if (!refund.repeat) await recordAudit({
       actorId: adminId, action: "ORDER_REFUNDED", entityType: "Order", entityId: orderId,
       reason: refundReason || undefined,
       beforeState: { orderStatus: order.status }, afterState: { orderStatus: refund.full ? finalStatus : order.status },
