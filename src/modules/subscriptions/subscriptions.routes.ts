@@ -10,6 +10,7 @@ import {
   createBillingPortalSession,
   createCheckoutSession,
   createWebCheckoutSession,
+  getCheckoutStatus,
   getPlanLimits,
   getPlans,
   getSubscription,
@@ -44,6 +45,7 @@ subscriptionsRouter.post("/membership/restore", requireVendorProfileOrAdmin(), a
 }));
 subscriptionsRouter.post("/activate", requireVendorProfileOrAdmin(), asyncHandler(activateSubscription));
 subscriptionsRouter.post("/checkout", asyncHandler(createCheckoutSession));
+subscriptionsRouter.get("/checkout-status", asyncHandler(getCheckoutStatus));
 subscriptionsRouter.post("/cancel", asyncHandler(cancelSubscription));
 
 export const vendorAccountRouter = Router();

@@ -2122,12 +2122,12 @@ const vendorAgreementPage: PageDefinition = {
  */
 function renderStripeConnectReturnLayout(kind: "refresh" | "success" | "identity", appLink = "ekiapp://"): string {
   const title =
-    kind === "identity" ? "Thanks, that's done" : kind === "success" ? "Stripe details submitted" : "Let's finish setting up Stripe";
+    kind === "identity" ? "Thanks, that's done" : kind === "success" ? "Back from Stripe" : "Let's finish setting up Stripe";
   const body =
     kind === "identity"
       ? "Return to the Eki app to see the result of your identity check. Stripe usually finishes within a few minutes. If you closed the check before finishing, you can carry on from the app."
       : kind === "success"
-      ? "Thanks — your details were submitted to Stripe. Return to the Eki app to see your current status; some checks can take a few minutes."
+      ? "Return to the Eki app to see if your payouts are ready. Stripe's checks can take a few minutes. If you left before finishing, you can carry on from the app."
       : "Your previous Stripe setup link expired before you finished. Open the Eki app and tap “Set up payouts” again to pick up where you left off.";
   return `<!doctype html>
 <html lang="en">
@@ -2558,6 +2558,26 @@ function renderVendorSubscriptionLayout(): string {
       $('email').value=vendorEmail;
       loadDashboardData();loadSubscriptionData();loadLimitsData();
       switchView('manage-service');
+      if(new URLSearchParams(location.search).get('success')==='true')checkMembership(0);
+    }
+    /* Back from paying: ask what really happened. The link alone proves nothing. */
+    async function checkMembership(tries){
+      var box=$('notice'),state='';
+      box.textContent='Checking your payment. Please don\\'t pay again.';box.className='status warn';
+      try{
+        var r=await fetch(API+'/api/subscriptions/checkout-status?sessionId='+encodeURIComponent(new URLSearchParams(location.search).get('session_id')||''),{headers:{'Authorization':'Bearer '+T}});
+        if(r.ok)state=(await r.json()).state;
+      }catch(err){}
+      if(state==='ACTIVE'){
+        box.innerHTML='Payment confirmed. Your membership is active. <a href="ekiapp://" style="color:#065f46;font-weight:700;text-decoration:underline">Return to the Eki app &#8594;</a>';
+        box.className='status ok';loadSubscriptionData();loadLimitsData();
+        setTimeout(function(){try{location.href='ekiapp://'}catch(e){}},1500);return;
+      }
+      if(state!=='NOT_PAID'&&tries<6){setTimeout(function(){checkMembership(tries+1)},2500);return}
+      box.textContent=state==='NOT_PAID'?'You have not paid yet. Choose your service below to try again.':state==='PENDING'?'Payment is pending. Please don\\'t pay again. We\\'ll switch your membership on as soon as it is confirmed. ':'We couldn\\'t confirm your payment. Please don\\'t pay again until you have checked. ';
+      if(state==='NOT_PAID')return;
+      var again=document.createElement('button');again.type='button';again.className='outline-btn';again.style.marginTop='10px';again.textContent='Check again';
+      again.onclick=function(){checkMembership(5)};box.appendChild(document.createElement('br'));box.appendChild(again);
     }
     /* Login */
     $('loginForm').addEventListener('submit',async function(e){e.preventDefault();
@@ -2644,12 +2664,7 @@ function renderVendorSubscriptionLayout(): string {
     var plansNode=$('plans'),notice=$('notice'),errorNode=$('error'),summary=$('summary'),summaryValue=summary.querySelector('strong'),emailInput=$('email'),checkoutButton=$('checkout-button'),termsCheck=$('terms-check');
     var plans=[],selected='GROWTH';
     emailInput.value=vendorEmail||params.get('email')||'';
-    if(params.get('success')==='true'){
-      notice.innerHTML='Payment received. Your vendor service is now active. <a href="ekiapp://" style="color:#065f46;font-weight:700;text-decoration:underline">Return to the Eki app &#8594;</a>';
-      notice.className='status ok';
-      setTimeout(function(){try{location.href='ekiapp://'}catch(e){}},1500);
-    }
-    else if(params.get('cancelled')==='true')show(notice,'You have not been charged. You can try again when ready.','warn');
+    if(params.get('cancelled')==='true')show(notice,'You have not been charged. You can try again when ready.','warn');
     function show(node,text,type){node.textContent=text;node.className='status '+type}
     function clear(node){node.textContent='';node.className='status'}
     function money(plan){return new Intl.NumberFormat('en-GB',{style:'currency',currency:plan.currency||'GBP',maximumFractionDigits:2}).format(Number(plan.monthlyPriceCents||0)/100).replace(/\\.00$/,'')}
