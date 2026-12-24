@@ -14,6 +14,7 @@ import { logger } from "../../lib/logger";
 import { stripe } from "../../lib/stripe";
 import { deliveryCharge, deliveryCountryNames } from "../delivery/delivery-charge";
 import { CURSOR_ORDER_BY, MAX_VENDOR_WEIGHT_GRAMS } from "../../shared/constants";
+import { deliveryTimeText } from "../delivery/delivery-time";
 import { AppError } from "../../shared/errors/app-error";
 import { CARD_DECLINED_MESSAGE } from "../../shared/errors/messages";
 import { calculatePlatformFee as calcPlatformFee } from "../../shared/pricing";
@@ -196,7 +197,7 @@ function estimatedDeliveryLabelForOrder(status: string): string {
   if (status === "DISPATCHED" || status === "IN_TRANSIT") {
     return "In transit";
   }
-  return "2-4 days";
+  return "Waiting to be sent";
 }
 
 function mapOrderStatus(status: string): PublicStoreTrackedOrderStatus {
@@ -478,9 +479,11 @@ async function listStoreEvents(vendorId: string, storeSlug: string): Promise<Par
   return parseEvents(rows);
 }
 
-async function listTrackedOrdersForVendor(vendor: VendorStoreRecord): Promise<PublicStoreTrackedOrder[]> {
+async function listTrackedOrdersForVendor(vendor: VendorStoreRecord, orderIds: string[]): Promise<PublicStoreTrackedOrder[]> {
+  if (orderIds.length === 0) return [];
   const orders = await prisma.order.findMany({
     where: {
+      id: { in: orderIds },
       vendorId: vendor.id,
       status: { in: [...TRACKABLE_ORDER_STATUSES] },
     },
@@ -848,15 +851,18 @@ async function foodstuffDelivery(vendorId: string, country: string, weightGrams:
 }
 
 export const publicStoresService = {
-  async listPublicStores(limit = 48): Promise<PublicStore[]> {
+  /** One page of the public shop list, and how many shops there are in all. */
+  async listPublicStores(page = 1, perPage = 48): Promise<{ stores: PublicStore[]; total: number; page: number; pages: number }> {
     // Demo stores stay off the public directory.
+    const where = { isSuspended: false, isTest: false };
+    const total = await prisma.vendor.count({ where });
+    const pages = Math.max(1, Math.ceil(total / perPage));
+    const at = Math.min(Math.max(1, page), pages);
     const vendors = await prisma.vendor.findMany({
-      where: {
-        isSuspended: false,
-        isTest: false,
-      },
-      orderBy: [{ verificationStatus: "asc" }, { createdAt: "desc" }],
-      take: limit,
+      where,
+      orderBy: [{ verificationStatus: "asc" }, { createdAt: "desc" }, { id: "asc" }],
+      skip: (at - 1) * perPage,
+      take: perPage,
       select: {
         id: true,
         storeName: true,
@@ -871,42 +877,25 @@ export const publicStoresService = {
       },
     });
 
-    const reviews = new Map((await prisma.review.groupBy({ by: ["vendorId"], where: { status: "APPROVED", vendorId: { in: vendors.map((vendor) => vendor.id) } }, _avg: { rating: true }, _count: true })).map((row) => [row.vendorId, row]));
-    const stores = await Promise.all(
-      vendors.map(async (vendor) => {
-        const [totalProducts, deliveryZones] = await Promise.all([
-          prisma.product.count({
-            where: { vendorId: vendor.id, isActive: true },
-          }),
-          prisma.deliveryZone.findMany({
-            where: { vendorId: vendor.id, isActive: true },
-            select: { country: true },
-            distinct: ["country"],
-          }),
-        ]);
+    const vendorId = { in: vendors.map((vendor) => vendor.id) };
+    const [reviewRows, productRows, zones] = await Promise.all([
+      prisma.review.groupBy({ by: ["vendorId"], where: { status: "APPROVED", vendorId }, _avg: { rating: true }, _count: true }),
+      prisma.product.groupBy({ by: ["vendorId"], where: { isActive: true, vendorId }, _count: true }),
+      prisma.deliveryZone.findMany({ where: { isActive: true, vendorId }, select: { vendorId: true, country: true } }),
+    ]);
+    const reviews = new Map(reviewRows.map((row) => [row.vendorId, row]));
+    const onSale = new Map(productRows.map((row) => [row.vendorId, row._count]));
 
-        return {
-          vendorId: vendor.id,
-          storeName: vendor.storeName,
-          storeSlug: vendor.storeSlug,
-          shareUrl: buildVendorShareUrl(vendor.storeSlug),
-          description: vendor.description,
-          avatar: vendor.avatar,
-          coverImage: vendor.coverImage,
-          city: vendor.city,
-          country: vendor.country,
-          verificationStatus: vendor.verificationStatus,
-          ...reviewSummary(reviews.get(vendor.id)),
-          totalProducts,
-          deliveryCountries: deliveryZones
-            .map((zone) => zone.country)
-            .filter((country): country is string => Boolean(country)),
-          createdAt: vendor.createdAt,
-        } satisfies PublicStore;
-      }),
-    );
+    const stores = vendors.map(({ id, ...vendor }) => ({
+      vendorId: id,
+      ...vendor,
+      shareUrl: buildVendorShareUrl(vendor.storeSlug),
+      ...reviewSummary(reviews.get(id)),
+      totalProducts: onSale.get(id) ?? 0,
+      deliveryCountries: [...new Set(zones.filter((zone) => zone.vendorId === id).map((zone) => zone.country))].filter(Boolean),
+    } satisfies PublicStore));
 
-    return stores;
+    return { stores, total, page: at, pages };
   },
 
   async getStoreBySlug(slug: string): Promise<PublicStore> {
@@ -941,14 +930,11 @@ export const publicStoresService = {
       }),
       prisma.deliveryZone.findMany({
         where: { vendorId: vendor.id, isActive: true },
-        select: { country: true },
-        distinct: ["country"],
+        select: { country: true, estimatedDays: true, deliveryMethods: { where: { isActive: true }, select: { minDays: true, maxDays: true } } },
       }),
     ]);
 
-    const deliveryCountries = deliveryZones
-      .map((zone) => zone.country)
-      .filter((country): country is string => Boolean(country));
+    const deliveryCountries = [...new Set(deliveryZones.map((zone) => zone.country))].filter(Boolean);
 
     return {
       vendorId: vendor.id,
@@ -964,6 +950,7 @@ export const publicStoresService = {
       ...reviewSummary(reviews),
       totalProducts,
       deliveryCountries,
+      deliveryTime: deliveryTimeText(deliveryZones),
       createdAt: vendor.createdAt,
       awayText: awayNotice(vendor),
       firstSection: vendor.firstSection,
@@ -1687,10 +1674,7 @@ export const publicStoresService = {
       throw new AppError("Store not found", 404);
     }
 
-    const [events, orders] = await Promise.all([
-      listStoreEvents(vendor.id, vendor.storeSlug),
-      listTrackedOrdersForVendor(vendor),
-    ]);
+    const events = await listStoreEvents(vendor.id, vendor.storeSlug);
 
     const summary = buildSummary(vendor.storeSlug, events);
     const weekCutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
@@ -1705,9 +1689,7 @@ export const publicStoresService = {
         .filter(Boolean),
     );
 
-    const publicStoreOrders = trackedOrderIds.size > 0
-      ? orders.filter((order) => trackedOrderIds.has(order.id))
-      : [];
+    const publicStoreOrders = await listTrackedOrdersForVendor(vendor, [...trackedOrderIds]);
 
     const totalRevenue = publicStoreOrders.reduce((sum, order) => sum + order.total, 0);
     const pendingRevenue = publicStoreOrders

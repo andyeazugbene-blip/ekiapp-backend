@@ -5,6 +5,8 @@ export interface CreateDeliveryZoneInput {
   baseFeeAmount: number;
   feePerKgAmount: number;
   maxWeightGrams?: number | null;
+  estimatedDays?: string | null;
+  notes?: string | null;
   currency?: string;
   isActive?: boolean;
 }
@@ -16,6 +18,8 @@ export interface UpdateDeliveryZoneInput {
   baseFeeAmount?: number;
   feePerKgAmount?: number;
   maxWeightGrams?: number | null;
+  estimatedDays?: string | null;
+  notes?: string | null;
   currency?: string;
   isActive?: boolean;
 }

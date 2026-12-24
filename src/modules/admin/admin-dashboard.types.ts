@@ -5,6 +5,7 @@ export interface AdminDashboardData {
   suspendedVendors: number;
   totalOrders: number;
   pendingOrders: number;
+  openDisputes: number;
   totalRevenue: number;
   totalBuyers: number;
   newVendorsThisWeek: number;

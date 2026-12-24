@@ -70,62 +70,12 @@ export async function listVendorBuyers(request: Request, response: Response): Pr
   const following = new Set(follows.map((row) => row.userId));
   const waitingIds = new Set(waiting.map((row) => row.userId));
 
-  // Find distinct buyers who have orders with items from this vendor
-  const orders = await prisma.order.findMany({
-    where: {
-      vendorId,
-      status: { notIn: ["PENDING", "FAILED", "CANCELLED"] },
-    },
-    select: {
-      id: true,
-      buyerId: true,
-      totalAmount: true,
-      currency: true,
-      createdAt: true,
-      buyer: { select: { id: true, name: true, avatar: true, country: true } },
-    },
-    orderBy: { createdAt: "desc" },
-  });
-
-  // Aggregate per buyer
-  const buyerMap = new Map<string, {
-    buyerId: string;
-    name: string;
-    country: string | null;
-    totalOrders: number;
-    totalSpent: number;
-    currency: string;
-    lastOrderAt: Date;
-    lastOrderId: string;
-    avatar: string | null;
-  }>();
-
-  for (const order of orders) {
-    const existing = buyerMap.get(order.buyerId);
-    if (existing) {
-      existing.totalOrders++;
-      existing.totalSpent += order.totalAmount;
-      if (order.createdAt > existing.lastOrderAt) {
-        existing.lastOrderAt = order.createdAt;
-        existing.lastOrderId = order.id;
-      }
-    } else {
-      buyerMap.set(order.buyerId, {
-        buyerId: order.buyerId,
-        name: order.buyer.name,
-        country: order.buyer.country,
-        totalOrders: 1,
-        totalSpent: order.totalAmount,
-        currency: order.currency,
-        lastOrderAt: order.createdAt,
-        lastOrderId: order.id,
-        avatar: order.buyer.avatar,
-      });
-    }
-  }
-
-  // Sort by totalSpent desc, paginate
-  let buyers = [...buyerMap.values()].sort((a, b) => b.totalSpent - a.totalSpent);
+  // The database adds up each buyer, so a busy store never loads every order it has had.
+  const bought = { vendorId, status: { notIn: ["PENDING" as const, "FAILED" as const, "CANCELLED" as const] } };
+  const totals = await prisma.order.groupBy({ by: ["buyerId"], where: bought, _count: { _all: true }, _sum: { totalAmount: true }, _max: { createdAt: true } });
+  let buyers = totals
+    .map((row) => ({ buyerId: row.buyerId, totalOrders: row._count._all, totalSpent: row._sum.totalAmount ?? 0, lastOrderAt: row._max.createdAt as Date }))
+    .sort((a, b) => b.totalSpent - a.totalSpent || (a.buyerId < b.buyerId ? -1 : 1));
 
   if (filter === "regulars") buyers = buyers.filter((buyer) => buyer.totalOrders >= 2);
   if (filter === "new") buyers = buyers.filter((buyer) => buyer.totalOrders === 1);
@@ -139,8 +89,18 @@ export async function listVendorBuyers(request: Request, response: Response): Pr
   }
 
   const hasMore = buyers.length > limit;
-  const items = buyers.slice(0, limit);
-  const nextCursor = hasMore ? items[items.length - 1]?.buyerId ?? null : null;
+  const page = buyers.slice(0, limit);
+  const latest = page.length ? await prisma.order.findMany({
+    where: { ...bought, buyerId: { in: page.map((buyer) => buyer.buyerId) }, createdAt: { in: page.map((buyer) => buyer.lastOrderAt) } },
+    select: { id: true, buyerId: true, currency: true, createdAt: true, buyer: { select: { name: true, avatar: true, country: true } } },
+    orderBy: { createdAt: "asc" },
+  }) : [];
+  const lastOrder = new Map(latest.map((order) => [order.buyerId, order]));
+  const items = page.flatMap((buyer) => {
+    const last = lastOrder.get(buyer.buyerId);
+    return last ? [{ ...buyer, name: last.buyer.name, country: last.buyer.country, avatar: last.buyer.avatar, currency: last.currency, lastOrderId: last.id }] : [];
+  });
+  const nextCursor = hasMore ? page[page.length - 1]?.buyerId ?? null : null;
 
   response.status(200).json({ items, nextCursor, followers: following.size, waiting: new Set(waiting.map((row) => row.email)).size });
 }

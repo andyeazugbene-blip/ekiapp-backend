@@ -773,6 +773,8 @@ model Order {
   @@index([checkoutId])
   @@index([buyerId, status])
   @@index([vendorId, status])
+  @@index([vendorId, createdAt])
+  @@index([buyerId, createdAt])
   @@index([status, createdAt])
   @@index([escrowType, status])
   @@index([sellerPlanId])
@@ -870,6 +872,7 @@ model OrderItem {
 
   @@index([orderId])
   @@index([vendorId])
+  @@index([productId])
 }
 
 model Payment {
@@ -995,6 +998,9 @@ model DeliveryZone {
   feePerKgAmount  Int
   // Architecture Module 6: heaviest order this zone accepts. Null means no limit.
   maxWeightGrams  Int?
+  /// How long delivery takes and a note for buyers, in the seller's own words. Null means not said.
+  estimatedDays   String?
+  notes           String?
   currency        String           @default("EUR")
   isActive        Boolean          @default(true)
   vendorId        String?

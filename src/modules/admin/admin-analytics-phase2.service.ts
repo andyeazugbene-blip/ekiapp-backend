@@ -3,6 +3,7 @@ import { OrderStatus, UserRole } from "@prisma/client";
 import { env } from "../../config/env";
 import { prisma } from "../../lib/prisma";
 import { notTest, notTestOf } from "../../shared/utils/test-records";
+import { reportCurrencyConverter } from "./report-currency";
 
 const PAID_STATUSES: OrderStatus[] = [
   "PAID", "CONFIRMED", "PROCESSING", "DISPATCHED", "IN_TRANSIT", "DELIVERED", "COMPLETED",
@@ -105,15 +106,28 @@ export async function getBuyerAnalytics(rawRange: unknown): Promise<BuyerAnalyti
     : 0;
 
   // Top 10 buyers by spend in range
-  const topBuyerAgg = await prisma.order.groupBy({
-    by: ["buyerId"],
+  const convert = await reportCurrencyConverter();
+  const spendRows = await prisma.order.groupBy({
+    by: ["buyerId", "currency"],
     where: { status: { in: PAID_STATUSES }, ...notTest(), createdAt: { gte: since } },
     _sum: { totalAmount: true },
     _count: { _all: true },
     _max: { createdAt: true },
-    orderBy: { _sum: { totalAmount: "desc" } },
-    take: 10,
   });
+  // A buyer can shop in more than one currency, so the ranking happens after converting.
+  const spendByBuyer = new Map<string, { orders: number; spend: number; last: Date | null }>();
+  for (const row of spendRows) {
+    const entry = spendByBuyer.get(row.buyerId) ?? { orders: 0, spend: 0, last: null };
+    entry.orders += row._count._all;
+    entry.spend += convert(row._sum.totalAmount, row.currency);
+    const last = row._max.createdAt;
+    if (last && (!entry.last || last > entry.last)) entry.last = last;
+    spendByBuyer.set(row.buyerId, entry);
+  }
+  const topBuyerAgg = [...spendByBuyer.entries()]
+    .sort((a, b) => b[1].spend - a[1].spend)
+    .slice(0, 10)
+    .map(([buyerId, entry]) => ({ buyerId, ...entry }));
   const topBuyerIds = topBuyerAgg.map((b) => b.buyerId);
   const topBuyerUsers = topBuyerIds.length > 0
     ? await prisma.user.findMany({
@@ -126,9 +140,9 @@ export async function getBuyerAnalytics(rawRange: unknown): Promise<BuyerAnalyti
   const topBuyers = topBuyerAgg.map((b) => ({
     buyerId: b.buyerId,
     name: userNameMap.get(b.buyerId) ?? "Unknown",
-    totalOrders: b._count._all,
-    totalSpend: b._sum.totalAmount ?? 0,
-    lastOrderDate: b._max.createdAt?.toISOString() ?? null,
+    totalOrders: b.orders,
+    totalSpend: Math.round(b.spend),
+    lastOrderDate: b.last?.toISOString() ?? null,
   }));
 
   // Buyer locations by country
@@ -181,25 +195,25 @@ export async function getVendorAnalytics(rawRange: unknown): Promise<VendorAnaly
   const since = sinceDate(days);
   const previousSince = sinceDate(days * 2);
 
-  // Top vendors by revenue (from OrderItem for accuracy)
-  const revenueAgg = await prisma.orderItem.groupBy({
-    by: ["vendorId"],
-    where: { order: { status: { in: PAID_STATUSES }, ...notTest(), createdAt: { gte: since } } },
-    _sum: { totalAmount: true },
-    _count: { orderId: true },
-    orderBy: { _sum: { totalAmount: "desc" } },
-    take: 10,
-  });
-
-  // Top vendors by order count
-  const orderAgg = await prisma.orderItem.groupBy({
-    by: ["vendorId"],
-    where: { order: { status: { in: PAID_STATUSES }, ...notTest(), createdAt: { gte: since } } },
-    _count: { orderId: true },
-    _sum: { totalAmount: true },
-    orderBy: { _count: { orderId: "desc" } },
-    take: 10,
-  });
+  // Sales per seller (from OrderItem for accuracy), converted before they are ranked.
+  const [convert, sellerRows] = await Promise.all([
+    reportCurrencyConverter(),
+    prisma.orderItem.groupBy({
+      by: ["vendorId", "currency"],
+      where: { order: { status: { in: PAID_STATUSES }, ...notTest(), createdAt: { gte: since } } },
+      _sum: { totalAmount: true },
+      _count: { orderId: true },
+    }),
+  ]);
+  const salesByVendor = new Map<string, { vendorId: string; orders: number; revenue: number }>();
+  for (const row of sellerRows) {
+    const entry = salesByVendor.get(row.vendorId) ?? { vendorId: row.vendorId, orders: 0, revenue: 0 };
+    entry.orders += row._count.orderId;
+    entry.revenue += convert(row._sum.totalAmount, row.currency);
+    salesByVendor.set(row.vendorId, entry);
+  }
+  const revenueAgg = [...salesByVendor.values()].sort((a, b) => b.revenue - a.revenue).slice(0, 10);
+  const orderAgg = [...salesByVendor.values()].sort((a, b) => b.orders - a.orders).slice(0, 10);
 
   // Resolve vendor names
   const allVendorIds = [
@@ -219,15 +233,15 @@ export async function getVendorAnalytics(rawRange: unknown): Promise<VendorAnaly
   const topVendorsByRevenue = revenueAgg.map((v) => ({
     vendorId: v.vendorId,
     storeName: vendorNameMap.get(v.vendorId) ?? "Unknown",
-    totalRevenue: v._sum.totalAmount ?? 0,
-    totalOrders: v._count.orderId,
+    totalRevenue: Math.round(v.revenue),
+    totalOrders: v.orders,
   }));
 
   const topVendorsByOrders = orderAgg.map((v) => ({
     vendorId: v.vendorId,
     storeName: vendorNameMap.get(v.vendorId) ?? "Unknown",
-    totalOrders: v._count.orderId,
-    totalRevenue: v._sum.totalAmount ?? 0,
+    totalOrders: v.orders,
+    totalRevenue: Math.round(v.revenue),
   }));
 
   // Vendors with no orders in range
@@ -308,11 +322,14 @@ export async function getOrderAnalytics(rawRange: unknown): Promise<OrderAnalyti
   const { days } = parseRange(rawRange);
   const since = sinceDate(days);
 
+  const convert = await reportCurrencyConverter();
+
   // Fetch paid orders in range
-  const orders = await prisma.order.findMany({
+  const rows = await prisma.order.findMany({
     where: { status: { in: PAID_STATUSES }, ...notTest(), createdAt: { gte: since } },
-    select: { totalAmount: true, createdAt: true },
+    select: { totalAmount: true, currency: true, createdAt: true },
   });
+  const orders = rows.map((o) => ({ createdAt: o.createdAt, amount: convert(o.totalAmount, o.currency) }));
 
   // Group by day
   const byDay = new Map<string, { count: number; gmv: number }>();
@@ -326,44 +343,50 @@ export async function getOrderAnalytics(rawRange: unknown): Promise<OrderAnalyti
 
     const d = byDay.get(dk) ?? { count: 0, gmv: 0 };
     d.count++;
-    d.gmv += o.totalAmount;
+    d.gmv += o.amount;
     byDay.set(dk, d);
 
     const w = byWeek.get(wk) ?? { count: 0, gmv: 0 };
     w.count++;
-    w.gmv += o.totalAmount;
+    w.gmv += o.amount;
     byWeek.set(wk, w);
 
     const m = byMonth.get(mk) ?? { count: 0, gmv: 0 };
     m.count++;
-    m.gmv += o.totalAmount;
+    m.gmv += o.amount;
     byMonth.set(mk, m);
   }
 
   const ordersByDay = [...byDay.entries()]
     .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([date, v]) => ({ date, ...v }));
+    .map(([date, v]) => ({ date, count: v.count, gmv: Math.round(v.gmv) }));
 
   const ordersByWeek = [...byWeek.entries()]
     .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([week, v]) => ({ week, ...v }));
+    .map(([week, v]) => ({ week, count: v.count, gmv: Math.round(v.gmv) }));
 
   const ordersByMonth = [...byMonth.entries()]
     .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([month, v]) => ({ month, ...v }));
+    .map(([month, v]) => ({ month, count: v.count, gmv: Math.round(v.gmv) }));
 
   // AVG order value
-  const totalGmv = orders.reduce((s, o) => s + o.totalAmount, 0);
+  const totalGmv = orders.reduce((s, o) => s + o.amount, 0);
   const avgOrderValue = orders.length > 0 ? Math.round(totalGmv / orders.length) : 0;
 
-  // Top products by quantity sold
-  const productAgg = await prisma.orderItem.groupBy({
-    by: ["productId"],
+  // Top products by quantity sold. A product has one price currency, but it can change over time.
+  const productRows = await prisma.orderItem.groupBy({
+    by: ["productId", "currency"],
     where: { order: { status: { in: PAID_STATUSES }, ...notTest(), createdAt: { gte: since } } },
     _sum: { quantity: true, totalAmount: true },
-    orderBy: { _sum: { quantity: "desc" } },
-    take: 10,
   });
+  const salesByProduct = new Map<string, { productId: string; quantity: number; revenue: number }>();
+  for (const row of productRows) {
+    const entry = salesByProduct.get(row.productId) ?? { productId: row.productId, quantity: 0, revenue: 0 };
+    entry.quantity += row._sum.quantity ?? 0;
+    entry.revenue += convert(row._sum.totalAmount, row.currency);
+    salesByProduct.set(row.productId, entry);
+  }
+  const productAgg = [...salesByProduct.values()].sort((a, b) => b.quantity - a.quantity).slice(0, 10);
 
   const productIds = productAgg.map((p) => p.productId);
   const products = productIds.length > 0
@@ -377,8 +400,8 @@ export async function getOrderAnalytics(rawRange: unknown): Promise<OrderAnalyti
   const topProducts = productAgg.map((p) => ({
     productId: p.productId,
     title: productMap.get(p.productId)?.title ?? "Unknown",
-    totalQuantity: p._sum.quantity ?? 0,
-    totalRevenue: p._sum.totalAmount ?? 0,
+    totalQuantity: p.quantity,
+    totalRevenue: Math.round(p.revenue),
   }));
 
   // Top categories by revenue
@@ -388,6 +411,7 @@ export async function getOrderAnalytics(rawRange: unknown): Promise<OrderAnalyti
     select: {
       quantity: true,
       totalAmount: true,
+      currency: true,
       product: { select: { category: true } },
     },
   });
@@ -397,14 +421,14 @@ export async function getOrderAnalytics(rawRange: unknown): Promise<OrderAnalyti
     const cat = item.product?.category || "Uncategorized";
     const entry = catMap.get(cat) ?? { totalQuantity: 0, totalRevenue: 0 };
     entry.totalQuantity += item.quantity;
-    entry.totalRevenue += item.totalAmount;
+    entry.totalRevenue += convert(item.totalAmount, item.currency);
     catMap.set(cat, entry);
   }
 
   const topCategories = [...catMap.entries()]
     .sort((a, b) => b[1].totalRevenue - a[1].totalRevenue)
     .slice(0, 10)
-    .map(([category, v]) => ({ category, ...v }));
+    .map(([category, v]) => ({ category, totalQuantity: v.totalQuantity, totalRevenue: Math.round(v.totalRevenue) }));
 
   return {
     ordersByDay,

@@ -17,6 +17,8 @@ import type {
   ListProductsQuery,
   UpdateProductInput,
 } from "./products.types";
+import { keepSeconds, kept } from "../../shared/utils/kept";
+import { rankingSignals, vendorsDeliveringTo } from "./ranking-signals";
 import { launchSettingsService } from "../admin/launch-settings.service";
 import { countryNamesForMarketCode, resolveMarketCode } from "../../shared/currency";
 import { describeKit } from "./kit-contents";
@@ -72,40 +74,32 @@ async function getVendorForWrite(userId: string): Promise<{ id: string }> {
 }
 
 const RANKING_CANDIDATE_LIMIT = 5000;
-const PERFORMANCE_WINDOW_DAYS = 90;
-const RANKED_PAID_STATUSES = ["PAID", "CONFIRMED", "PROCESSING", "DISPATCHED", "IN_TRANSIT", "DELIVERED", "COMPLETED", "AUTO_RELEASED", "PAYMENT_SECURED", "VENDOR_CONFIRMED"] as const;
-
-/** Scores light rows, then loads only the page being returned. */
-async function listRankedProducts(where: Prisma.ProductWhereInput, query: ListProductsQuery, viewerId?: string) {
-  const candidates = await prisma.product.findMany({
+/** The products a list could show, light rows only. Kept a few seconds, so a busy moment asks once. */
+const rankingCandidates = kept(keepSeconds(15), (key) => {
+  const { where, search } = JSON.parse(key) as { where: Prisma.ProductWhereInput; search: boolean };
+  return prisma.product.findMany({
     where,
-    select: { id: true, vendorId: true, title: true, category: true, description: true, stock: true, createdAt: true, vendor: { select: { createdAt: true } } },
+    // The description only counts in a search.
+    select: { id: true, vendorId: true, title: true, category: true, description: search, stock: true, createdAt: true, vendor: { select: { createdAt: true } } },
     orderBy: CURSOR_ORDER_BY,
     take: RANKING_CANDIDATE_LIMIT,
   });
-  const productIds = candidates.map((c) => c.id);
-  const vendorIds = [...new Set(candidates.map((c) => c.vendorId))];
-  const since = new Date(Date.now() - PERFORMANCE_WINDOW_DAYS * 86_400_000);
-  const [sales, ratings, soldVendors, viewer, boostDays] = await Promise.all([
-    prisma.orderItem.groupBy({ by: ["productId"], where: { productId: { in: productIds }, order: { status: { in: [...RANKED_PAID_STATUSES] }, createdAt: { gte: since } } }, _sum: { quantity: true } }),
-    prisma.review.groupBy({ by: ["vendorId"], where: { vendorId: { in: vendorIds }, status: "APPROVED" }, _avg: { rating: true } }),
-    prisma.orderItem.findMany({ where: { vendorId: { in: vendorIds }, order: { status: { in: [...RANKED_PAID_STATUSES] } } }, select: { vendorId: true }, distinct: ["vendorId"] }),
+}, 10);
+
+/** Scores light rows, then loads only the page being returned. */
+async function listRankedProducts(where: Prisma.ProductWhereInput, query: ListProductsQuery, viewerId?: string) {
+  const [candidates, { unitsSold, rating, hasSold, boostDays }, viewer] = await Promise.all([
+    rankingCandidates(JSON.stringify({ where, search: Boolean(query.search) })),
+    rankingSignals(),
     viewerId ? prisma.user.findUnique({ where: { id: viewerId }, select: { country: true } }) : null,
-    launchSettingsService.get("NEW_VENDOR_BOOST_DAYS"),
   ]);
   const countryForms = viewer?.country ? [...countryNameForms(viewer.country), deliveryRegion(viewer.country) ?? []].flat() : [];
-  const deliveringVendors = countryForms.length
-    ? await prisma.deliveryZone.findMany({ where: { vendorId: { in: vendorIds }, isActive: true, country: { in: countryForms } }, select: { vendorId: true }, distinct: ["vendorId"] })
-    : [];
-  const unitsSold = new Map(sales.map((s) => [s.productId, s._sum.quantity ?? 0]));
-  const rating = new Map(ratings.map((r) => [r.vendorId, r._avg.rating]));
-  const hasSold = new Set(soldVendors.map((v) => v.vendorId));
-  const delivers = new Set(deliveringVendors.map((v) => v.vendorId));
+  const delivers = countryForms.length ? await vendorsDeliveringTo(countryForms.join("|")) : new Set<string>();
   const scored = candidates.map((c) => ({
     id: c.id,
     score: query.sort === "popular"
       ? unitsSold.get(c.id) ?? 0
-      : productScore(c, {
+      : productScore({ ...c, description: c.description ?? null }, {
           search: query.search,
           unitsSold: unitsSold.get(c.id) ?? 0,
           vendorRating: rating.get(c.vendorId) ?? null,
@@ -119,7 +113,8 @@ async function listRankedProducts(where: Prisma.ProductWhereInput, query: ListPr
   const offset = decodeRankCursor(query.cursor);
   const pageIds = scored.slice(offset, offset + query.limit).map((s) => s.id);
   const rows = await prisma.product.findMany({
-    where: { id: { in: pageIds } },
+    // Asked again here, so something paused a moment ago never shows.
+    where: { AND: [where, { id: { in: pageIds } }] },
     include: { vendor: { select: { storeName: true, city: true, userId: true } } },
   });
   const byId = new Map(rows.map((row) => [row.id, row]));

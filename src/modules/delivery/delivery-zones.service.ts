@@ -15,12 +15,16 @@ import type {
 
 type ZoneWithMethods = DeliveryZone & { deliveryMethods: DeliveryMethod[] };
 
+const MAX_ZONES = 2_000;
+
 export const deliveryZonesService = {
   // ─── Public ──────────────────────────────────────────────────────────────────
 
-  async listActiveZones(): Promise<ZoneWithMethods[]> {
+  /** One seller's zones. Older app versions ask without a seller and pick theirs out, so that still answers, up to a limit. */
+  async listActiveZones(vendorId?: string): Promise<ZoneWithMethods[]> {
     return prisma.deliveryZone.findMany({
-      where: { isActive: true },
+      where: { isActive: true, ...(vendorId ? { vendorId } : {}) },
+      take: MAX_ZONES,
       include: { deliveryMethods: { where: { isActive: true }, orderBy: { priceAmount: "asc" } } },
       orderBy: { country: "asc" },
     });
@@ -60,6 +64,8 @@ export const deliveryZonesService = {
         baseFeeAmount: input.baseFeeAmount,
         feePerKgAmount: input.feePerKgAmount,
         maxWeightGrams: input.maxWeightGrams ?? null,
+        estimatedDays: input.estimatedDays ?? null,
+        notes: input.notes ?? null,
         // Always derive from country — never trust a client-supplied currency
         // for a delivery zone. A mismatched currency here (e.g. a "United
         // States" zone saved as EUR) blocks checkout for every buyer whose

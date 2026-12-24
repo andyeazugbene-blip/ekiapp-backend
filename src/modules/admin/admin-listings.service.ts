@@ -1,3 +1,4 @@
+import { reportCurrencyConverter, sumInReportCurrency } from "./report-currency";
 import { paidFor } from "../orders/order-paid";
 import { deriveVendorSubscriptionState } from "../subscriptions/vendor-subscription-state";
 import { assertManualVerificationAllowed, deriveVendorProviderReadiness, isProviderControlledVendor } from "../vendors/vendor-provider-readiness";
@@ -796,7 +797,8 @@ export const adminListingsService = {
           orderItems: { some: { order: { status: { notIn: ["PENDING", "FAILED", "CANCELLED"] } } } },
         },
       }),
-      prisma.orderItem.aggregate({
+      prisma.orderItem.groupBy({
+        by: ["currency"],
         where: { order: { status: { notIn: ["PENDING", "FAILED", "CANCELLED"] } } },
         _sum: { totalAmount: true },
       }),
@@ -812,7 +814,7 @@ export const adminListingsService = {
       prisma.vendor.count({ where: { isTest: true } }),
     ]);
     const withoutOrders = total - withOrders;
-    const gmv = totalGmv._sum.totalAmount ?? 0;
+    const gmv = sumInReportCurrency(totalGmv, (row) => row._sum.totalAmount, await reportCurrencyConverter());
     const avgRevenue = withOrders > 0 ? Math.round(gmv / withOrders) : 0;
 
     return {

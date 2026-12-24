@@ -9,7 +9,7 @@ vi.mock("../lib/prisma", () => ({
     vendor: { findUnique: vi.fn() },
     vendorFollow: { findMany: async () => [{ userId: "b2" }, { userId: "never-bought" }] },
     demandAlert: { findMany: async () => [] },
-    order: { findMany: vi.fn() },
+    order: { findMany: vi.fn(), groupBy: vi.fn() },
   },
 }));
 
@@ -41,6 +41,22 @@ function createMockRes(): Response & { statusCode: number; data: unknown } {
   return res as unknown as Response & { statusCode: number; data: unknown };
 }
 
+type Row = { buyerId: string; totalAmount: number; createdAt: Date };
+
+/** The store's orders, answered both ways the database is asked: added up per buyer, then the last one each. */
+function setOrders(orders: Row[]) {
+  m.order.findMany.mockResolvedValue([...orders].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()) as never);
+  m.order.groupBy.mockResolvedValue([...new Set(orders.map((order) => order.buyerId))].map((buyerId) => {
+    const own = orders.filter((order) => order.buyerId === buyerId);
+    return {
+      buyerId,
+      _count: { _all: own.length },
+      _sum: { totalAmount: own.reduce((sum, order) => sum + order.totalAmount, 0) },
+      _max: { createdAt: new Date(Math.max(...own.map((order) => order.createdAt.getTime()))) },
+    };
+  }) as never);
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
 });
@@ -61,7 +77,7 @@ describe("listVendorBuyers", () => {
 
   it("returns empty list when vendor has no buyers", async () => {
     m.vendor.findUnique.mockResolvedValue({ id: "vendor-1" } as never);
-    m.order.findMany.mockResolvedValue([] as never);
+    setOrders([]);
 
     const req = createMockReq({ user: { id: "u1", role: "VENDOR", email: "v@v.com" } });
     const res = createMockRes();
@@ -74,7 +90,7 @@ describe("listVendorBuyers", () => {
   it("filters by regulars, new, quiet and following, and never names a follower who hasn't bought", async () => {
     const order = (buyerId: string, daysAgo: number) => ({ id: `${buyerId}-${daysAgo}`, buyerId, totalAmount: 1000, createdAt: new Date(Date.now() - daysAgo * 86_400_000), buyer: { id: buyerId, name: buyerId, country: "GB", avatar: null } });
     m.vendor.findUnique.mockResolvedValue({ id: "vendor-1" } as never);
-    m.order.findMany.mockResolvedValue([order("b1", 1), order("b1", 50), order("b2", 5), order("b3", 40)] as never);
+    setOrders([order("b1", 1), order("b1", 50), order("b2", 5), order("b3", 40)]);
     const ids = async (filter?: string) => {
       const res = createMockRes();
       await listVendorBuyers(createMockReq({ user: { id: "u1", role: "VENDOR", email: "v@v.com" }, query: filter ? { filter } : {} }), res as unknown as Response);
@@ -93,7 +109,7 @@ describe("listVendorBuyers", () => {
 
   it("aggregates buyers and exposes only safe fields", async () => {
     m.vendor.findUnique.mockResolvedValue({ id: "vendor-1" } as never);
-    m.order.findMany.mockResolvedValue([
+    setOrders([
       {
         buyerId: "b1",
         totalAmount: 5000,
@@ -112,7 +128,7 @@ describe("listVendorBuyers", () => {
         createdAt: new Date("2026-04-15"),
         buyer: { id: "b2", name: "Bob", country: null },
       },
-    ] as never);
+    ]);
 
     const req = createMockReq({ user: { id: "u1", role: "VENDOR", email: "v@v.com" } });
     const res = createMockRes();
@@ -139,15 +155,15 @@ describe("listVendorBuyers", () => {
 
   it("filters orders to this vendor only (no cross-vendor leak)", async () => {
     m.vendor.findUnique.mockResolvedValue({ id: "vendor-1" } as never);
-    m.order.findMany.mockResolvedValue([] as never);
+    setOrders([{ buyerId: "b1", totalAmount: 100, createdAt: new Date(), buyer: { name: "Alice", country: "IT", avatar: null } } as Row]);
 
     const req = createMockReq({ user: { id: "u1", role: "VENDOR", email: "v@v.com" } });
     const res = createMockRes();
     await listVendorBuyers(req, res as unknown as Response);
 
-    expect(m.order.findMany).toHaveBeenCalledTimes(1);
-    const args = m.order.findMany.mock.calls[0][0] as { where: { vendorId: string } };
-    expect(args.where.vendorId).toBe("vendor-1");
+    for (const [args] of [m.order.groupBy.mock.calls[0], m.order.findMany.mock.calls[0]]) {
+      expect((args as { where: { vendorId: string } }).where.vendorId).toBe("vendor-1");
+    }
   });
 
   it("respects limit query param", async () => {
@@ -158,7 +174,7 @@ describe("listVendorBuyers", () => {
       createdAt: new Date(),
       buyer: { id: `b${i}`, name: `Buyer ${i}`, country: null },
     }));
-    m.order.findMany.mockResolvedValue(orders as never);
+    setOrders(orders);
 
     const req = createMockReq({ user: { id: "u1", role: "VENDOR", email: "v@v.com" }, query: { limit: "3" } });
     const res = createMockRes();

@@ -17,6 +17,15 @@ vi.mock("../lib/prisma", () => ({
   },
 }));
 
+// Fixed rates: £1 = €2 = ₦2,000, so a wrong or missing conversion is easy to see.
+vi.mock("../shared/exchange-rates", () => ({
+  getExchangeRates: vi.fn(async () => ({ GBP: 1, EUR: 2, NGN: 2000 })),
+}));
+vi.mock("../config/env", async (original) => {
+  const real = await original<typeof import("../config/env")>();
+  return { ...real, env: { ...real.env, defaultCurrency: "eur" } };
+});
+
 import { prisma } from "../lib/prisma";
 import { getBuyerAnalytics, getVendorAnalytics, getOrderAnalytics } from "../modules/admin/admin-analytics-phase2.service";
 
@@ -70,14 +79,18 @@ describe("getBuyerAnalytics — new vs returning, repeat purchase rate", () => {
     m.order.groupBy
       .mockResolvedValueOnce([]) // buyerOrderCounts (repeat rate calc)
       .mockResolvedValueOnce([
-        { buyerId: "b1", _sum: { totalAmount: 5000 }, _count: { _all: 2 }, _max: { createdAt: new Date("2026-01-01") } },
-        { buyerId: "b-deleted", _sum: { totalAmount: 1000 }, _count: { _all: 1 }, _max: { createdAt: new Date("2026-01-02") } },
+        { buyerId: "b1", currency: "EUR", _sum: { totalAmount: 3000 }, _count: { _all: 1 }, _max: { createdAt: new Date("2026-01-01") } },
+        { buyerId: "b1", currency: "GBP", _sum: { totalAmount: 1000 }, _count: { _all: 1 }, _max: { createdAt: new Date("2025-12-01") } },
+        { buyerId: "b-deleted", currency: "NGN", _sum: { totalAmount: 1000000 }, _count: { _all: 1 }, _max: { createdAt: new Date("2026-01-02") } },
       ]); // topBuyerAgg
     m.user.findMany.mockResolvedValueOnce([{ id: "b1", name: "Amaka" }]); // b-deleted's user row is gone
 
     const result = await getBuyerAnalytics("30d");
 
-    expect(result.topBuyers.find((b) => b.buyerId === "b1")?.name).toBe("Amaka");
+    // €30 + £10 beats ₦10,000, although the naira number is the biggest one.
+    expect(result.topBuyers[0]).toEqual({
+      buyerId: "b1", name: "Amaka", totalOrders: 2, totalSpend: 5000, lastOrderDate: "2026-01-01T00:00:00.000Z",
+    });
     expect(result.topBuyers.find((b) => b.buyerId === "b-deleted")?.name).toBe("Unknown");
   });
 });
@@ -107,17 +120,22 @@ describe("getVendorAnalytics — retention rate and vendors-with-no-orders", () 
   });
 
   it("resolves real vendor store names for both leaderboards, deduping the lookup across both aggregates", async () => {
-    m.orderItem.groupBy
-      .mockResolvedValueOnce([{ vendorId: "v1", _sum: { totalAmount: 9000 }, _count: { orderId: 3 } }]) // revenueAgg
-      .mockResolvedValueOnce([{ vendorId: "v1", _count: { orderId: 3 }, _sum: { totalAmount: 9000 } }]); // orderAgg (same vendor)
-    m.vendor.findMany.mockResolvedValueOnce([{ id: "v1", storeName: "Amaka's Kitchen" }]);
+    m.orderItem.groupBy.mockResolvedValueOnce([
+      { vendorId: "v1", currency: "GBP", _sum: { totalAmount: 4500 }, _count: { orderId: 3 } },
+      { vendorId: "v2", currency: "NGN", _sum: { totalAmount: 9000 }, _count: { orderId: 5 } },
+    ]);
+    m.vendor.findMany.mockResolvedValueOnce([
+      { id: "v1", storeName: "Amaka's Kitchen" },
+      { id: "v2", storeName: "Lagos Pantry" },
+    ]);
 
     const result = await getVendorAnalytics("30d");
 
     expect(result.topVendorsByRevenue[0].storeName).toBe("Amaka's Kitchen");
-    expect(result.topVendorsByOrders[0].storeName).toBe("Amaka's Kitchen");
-    // Only one vendor id looked up, even though it appears in both aggregates.
-    expect((m.vendor.findMany.mock.calls[0][0].where.id.in as string[])).toHaveLength(1);
+    expect(result.topVendorsByRevenue[0].totalRevenue).toBe(9000); // £45, shown in euros
+    expect(result.topVendorsByOrders[0].storeName).toBe("Lagos Pantry");
+    // Each vendor id is looked up once, even though it appears in both lists.
+    expect((m.vendor.findMany.mock.calls[0][0].where.id.in as string[])).toHaveLength(2);
   });
 });
 
@@ -125,7 +143,7 @@ describe("getOrderAnalytics — day/week/month bucketing and category fallback",
   it("week bucketing anchors to Monday even for a Sunday order (classic off-by-one spot)", async () => {
     // 2026-01-04 is a Sunday.
     const sunday = new Date("2026-01-04T15:00:00.000Z");
-    m.order.findMany.mockResolvedValueOnce([{ totalAmount: 1000, createdAt: sunday }]);
+    m.order.findMany.mockResolvedValueOnce([{ totalAmount: 1000, currency: "EUR", createdAt: sunday }]);
 
     const result = await getOrderAnalytics("30d");
 
@@ -137,7 +155,7 @@ describe("getOrderAnalytics — day/week/month bucketing and category fallback",
   it("week bucketing anchors to Monday for a mid-week order too", async () => {
     // 2026-01-07 is a Wednesday, same week as the Sunday above.
     const wednesday = new Date("2026-01-07T09:00:00.000Z");
-    m.order.findMany.mockResolvedValueOnce([{ totalAmount: 1000, createdAt: wednesday }]);
+    m.order.findMany.mockResolvedValueOnce([{ totalAmount: 1000, currency: "EUR", createdAt: wednesday }]);
 
     const result = await getOrderAnalytics("30d");
 
@@ -152,9 +170,9 @@ describe("getOrderAnalytics — day/week/month bucketing and category fallback",
 
   it("avgOrderValue rounds the real gmv/count average", async () => {
     m.order.findMany.mockResolvedValueOnce([
-      { totalAmount: 1000, createdAt: new Date() },
-      { totalAmount: 2000, createdAt: new Date() },
-      { totalAmount: 3000, createdAt: new Date() },
+      { totalAmount: 1000, currency: "EUR", createdAt: new Date() },
+      { totalAmount: 2000, currency: "EUR", createdAt: new Date() },
+      { totalAmount: 3000, currency: "EUR", createdAt: new Date() },
     ]);
     const result = await getOrderAnalytics("30d");
     expect(result.avgOrderValue).toBe(2000);
@@ -162,9 +180,9 @@ describe("getOrderAnalytics — day/week/month bucketing and category fallback",
 
   it("groups uncategorized products (no category, or the product row is gone) into a real Uncategorized bucket rather than dropping them", async () => {
     m.orderItem.findMany.mockResolvedValueOnce([
-      { quantity: 2, totalAmount: 500, product: { category: null } },
-      { quantity: 1, totalAmount: 300, product: null },
-      { quantity: 3, totalAmount: 900, product: { category: "Grains" } },
+      { quantity: 2, totalAmount: 500, currency: "EUR", product: { category: null } },
+      { quantity: 1, totalAmount: 300, currency: "EUR", product: null },
+      { quantity: 3, totalAmount: 900, currency: "EUR", product: { category: "Grains" } },
     ]);
 
     const result = await getOrderAnalytics("30d");
@@ -177,7 +195,7 @@ describe("getOrderAnalytics — day/week/month bucketing and category fallback",
 
   it("top categories are sorted by revenue descending and capped at 10", async () => {
     m.orderItem.findMany.mockResolvedValueOnce(
-      Array.from({ length: 12 }, (_, i) => ({ quantity: 1, totalAmount: (i + 1) * 100, product: { category: `Cat${i}` } })),
+      Array.from({ length: 12 }, (_, i) => ({ quantity: 1, totalAmount: (i + 1) * 100, currency: "EUR", product: { category: `Cat${i}` } })),
     );
     const result = await getOrderAnalytics("30d");
     expect(result.topCategories).toHaveLength(10);

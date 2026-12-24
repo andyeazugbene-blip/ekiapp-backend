@@ -70,7 +70,7 @@ export async function yourKitchens(userId: string, now = new Date()): Promise<Yo
   if (!(await launchSettingsService.isOn("HOME_COOK"))) return { on: false, following: 0, upcoming: [], again: [] };
   const [follows, following, again] = await Promise.all([
     prisma.vendorFollow.findMany({ where: { userId, vendor: { isSuspended: false, homeCookProfile: { isNot: null } } }, orderBy: { createdAt: "desc" }, take: KITCHENS, select: { vendor: { select: { id: true, storeName: true, storeSlug: true, avatar: true, coverImage: true } } } }),
-    prisma.vendorFollow.count({ where: { userId, vendor: { isSuspended: false } } }),
+    prisma.vendorFollow.count({ where: { userId, vendor: { isSuspended: false, homeCookProfile: { isNot: null } } } }),
     orderedBefore(userId),
   ]);
   // One kitchen with a problem never hides the others.
