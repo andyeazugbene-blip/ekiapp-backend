@@ -72,6 +72,7 @@ export const env = {
   platformFeeBps: getPlatformFeeBps(),
   jwtSecret: getJwtSecret(),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? "7d",
+  adminJwtExpiresIn: process.env.ADMIN_JWT_EXPIRES_IN ?? "12h",
   publicStoreBaseUrl: (process.env.PUBLIC_STORE_BASE_URL ?? "https://culinarytales.app").replace(/\/+$/, ""),
   frontendUrl: (process.env.FRONTEND_URL ?? process.env.PUBLIC_WEB_URL ?? "https://culinarytales.app").replace(/\/+$/, ""),
   // Google/Apple Sign-In — optional. Each is a client-facing identifier

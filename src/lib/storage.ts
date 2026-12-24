@@ -94,16 +94,6 @@ const PRESIGN_EXPIRY = 300; // 5 minutes
 /** Categories never exposed through a public URL: reads go through short-lived signed URLs only. */
 export const PRIVATE_UPLOAD_CATEGORIES = new Set(["verification", "dispute_evidence", "delivery_proof"]);
 
-// @ts-ignore — kept for documentation; will be used when content-length validation is added
-const _MAX_SIZES: Record<string, number> = {
-  product: 5 * 1024 * 1024,       // 5MB
-  avatar: 2 * 1024 * 1024,        // 2MB
-  cover: 5 * 1024 * 1024,         // 5MB
-  verification: 10 * 1024 * 1024, // 10MB
-  attachment: 5 * 1024 * 1024,    // 5MB
-  review: 5 * 1024 * 1024,        // 5MB
-};
-
 const ALLOWED_CONTENT_TYPES = new Set([
   "image/jpeg",
   "image/png",
@@ -153,6 +143,8 @@ export async function generatePresignedUpload(
 
   const uploadUrl = await getSignedUrl(s3, command, {
     expiresIn: PRESIGN_EXPIRY,
+    // Part of the signature: a link given for a photo can't be used to put a web page on our storage.
+    signableHeaders: new Set(["content-type", "host"]),
   });
 
   const publicUrl = PRIVATE_UPLOAD_CATEGORIES.has(category) ? undefined : `${PUBLIC_URL}/${key}`;
@@ -179,6 +171,19 @@ export async function objectExists(key: string): Promise<boolean> {
     return true;
   } catch {
     return false;
+  }
+}
+
+/** What storage really holds, whatever the sender said about it. Null when there is nothing there. */
+export async function storedObjectInfo(key: string): Promise<{ sizeBytes: number | null; contentType: string | null; firstBytes: Buffer } | null> {
+  if (!s3 || !BUCKET) return process.env.NODE_ENV !== "production" ? { sizeBytes: null, contentType: null, firstBytes: Buffer.alloc(0) } : null;
+  try {
+    const head = await s3.send(new HeadObjectCommand({ Bucket: BUCKET, Key: key }));
+    const start = head.ContentLength ? await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: key, Range: "bytes=0-255" })) : null;
+    const bytes = await start?.Body?.transformToByteArray();
+    return { sizeBytes: head.ContentLength ?? null, contentType: head.ContentType ?? null, firstBytes: Buffer.from(bytes ?? []) };
+  } catch {
+    return null;
   }
 }
 

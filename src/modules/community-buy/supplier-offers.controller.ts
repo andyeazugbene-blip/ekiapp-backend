@@ -5,6 +5,7 @@ import type { Request, Response } from "express";
 import { prisma } from "../../lib/prisma";
 import { sendSms } from "../../lib/sms";
 import { AppError } from "../../shared/errors/app-error";
+import { allowCode } from "../../shared/utils/shared-count";
 import { organiserChecksMissing, supplierOffersService } from "./supplier-offers.service";
 import { reviewRequestsService } from "./review-requests.service";
 import { communityCampaignsService } from "./community-campaigns.service";
@@ -110,6 +111,10 @@ export async function sendPhoneCode(request: Request, response: Response): Promi
   }
   const taken = await prisma.user.findFirst({ where: { phone, id: { not: userId } }, select: { id: true } });
   if (taken) throw new AppError("That phone number is already on another account.", 409, undefined, "PHONE_IN_USE");
+
+  // Each text costs money and reaches a real person: count per account and per number.
+  await allowCode("phone-user", userId);
+  await allowCode("phone", phone);
 
   const code = String(randomInt(100000, 1000000));
   const data = { phone, codeHash: hashCode(userId, code), attempts: 0, expiresAt: new Date(Date.now() + PHONE_CODE_TTL_MS) };

@@ -19,6 +19,7 @@ import { AppError } from "../../shared/errors/app-error";
 import { CARD_DECLINED_MESSAGE } from "../../shared/errors/messages";
 import { calculatePlatformFee as calcPlatformFee } from "../../shared/pricing";
 import { otpService } from "../auth/otp.service";
+import { allowCode } from "../../shared/utils/shared-count";
 import { resolveVendorCommission } from "../subscriptions/subscription-plan-utils";
 import { buildVendorShareUrl } from "../vendors/vendors.service";
 import { vendorMilestoneNotificationsService } from "../vendors/vendor-milestone-notifications.service";
@@ -1807,6 +1808,8 @@ export const publicStoresService = {
   async requestGuestOrderLookupCode(slug: string, email: string): Promise<void> {
     const vendor = await findVendorBySlug(slug);
     const normalizedEmail = email.trim().toLowerCase();
+    // Counted before looking, so the answer never shows whether this email has orders.
+    await allowCode("order-lookup", normalizedEmail);
 
     const existingOrder = await prisma.order.findFirst({
       where: {
@@ -1828,6 +1831,7 @@ export const publicStoresService = {
 
   async requestGuestOrderLookupCodeByEmail(email: string): Promise<boolean> {
     const normalizedEmail = normalizeEmail(email);
+    await allowCode("order-lookup", normalizedEmail);
     const existingOrder = await prisma.order.findFirst({
       where: {
         vendorId: { not: null },

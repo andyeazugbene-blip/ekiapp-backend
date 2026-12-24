@@ -83,10 +83,9 @@ export const escrowService = {
     for (const order of expiredOrders) {
       try {
         await prisma.$transaction(async (tx) => {
-          await tx.order.update({
-            where: { id: order.id },
-            data: { status: "CANCELLED" },
-          });
+          // The seller may have confirmed, or another run got here first, since the list was read.
+          const claimed = await tx.order.updateMany({ where: { id: order.id, status: "PAYMENT_SECURED" }, data: { status: "CANCELLED" } });
+          if (claimed.count !== 1) throw new AppError("Order already moved on", 409);
 
           for (const item of order.items) {
             await returnStock(tx, item);
@@ -133,7 +132,7 @@ export const escrowService = {
   async vendorDispatchOrder(
     userId: string,
     orderId: string,
-  ): Promise<{ status: string; deliveryCode: string; expiresAt: Date; otpSentTo: string | null; smsSent: boolean }> {
+  ): Promise<{ status: string; expiresAt: Date; otpSentTo: string | null; smsSent: boolean }> {
     const vendor = await prisma.vendor.findUnique({ where: { userId }, select: { id: true } });
     if (!vendor) throw new AppError("Vendor profile required", 403);
 
@@ -216,7 +215,7 @@ export const escrowService = {
 
     return {
       status: "DISPATCHED",
-      deliveryCode: code,
+      // The code itself goes only to the buyer. It proves they have the goods, so the seller must never see it.
       expiresAt,
       otpSentTo: emailSent && order.buyer?.email ? `email: ${order.buyer.email.slice(0, 3)}...@${order.buyer.email.split("@").pop()}` : maskPhone(order.buyer?.phone),
       smsSent,
@@ -328,10 +327,11 @@ export const escrowService = {
       if (otp.confirmedAt) throw new AppError("Delivery already confirmed", 409);
       if (otp.attempts >= OTP_MAX_ATTEMPTS) throw new AppError("Too many attempts. Contact support.", 429);
 
-      await prisma.deliveryOtp.update({
-        where: { id: otp.id },
+      const tried = await prisma.deliveryOtp.updateMany({
+        where: { id: otp.id, attempts: { lt: OTP_MAX_ATTEMPTS } },
         data: { attempts: { increment: 1 } },
       });
+      if (tried.count !== 1) throw new AppError("Too many attempts. Contact support.", 429);
 
       const inputHash = crypto.createHash("sha256").update(code).digest("hex");
       if (inputHash !== otp.codeHash) {
@@ -343,10 +343,9 @@ export const escrowService = {
       }
 
       await prisma.$transaction(async (tx) => {
-        await tx.deliveryOtp.update({
-          where: { id: otp.id },
-          data: { confirmedAt: new Date() },
-        });
+        // Two confirmations at the same moment must not release the money twice.
+        const confirmed = await tx.deliveryOtp.updateMany({ where: { id: otp.id, confirmedAt: null }, data: { confirmedAt: new Date() } });
+        if (confirmed.count !== 1) throw new AppError("Delivery already confirmed", 409);
 
         await tx.order.update({
           where: { id: orderId },
@@ -458,10 +457,12 @@ export const escrowService = {
     for (const order of expiredOrders) {
       try {
         await prisma.$transaction(async (tx) => {
-          await tx.order.update({
-            where: { id: order.id },
+          // The buyer may have confirmed, or opened a dispute, since the list was read.
+          const claimed = await tx.order.updateMany({
+            where: { id: order.id, status: { in: ["DISPATCHED", "IN_TRANSIT"] } },
             data: { status: "COMPLETED", autoReleasedAt: now, deliveredAt: now },
           });
+          if (claimed.count !== 1) throw new AppError("Order already moved on", 409);
 
           await tx.user.update({
             where: { id: order.buyerId },
@@ -583,6 +584,13 @@ export const escrowService = {
 
     if (!order || !order.vendorId) return;
 
+    // The same rule as every other way of taking money out: identity checked, not suspended, not a demo.
+    const vendor = await prisma.vendor.findUnique({ where: { id: order.vendorId }, select: { isSuspended: true, verificationStatus: true, isTest: true } });
+    if (!vendor || vendor.isSuspended || vendor.isTest || vendor.verificationStatus !== "VERIFIED") {
+      logger.warn("Vendor payout held - seller can't be paid yet", { orderId, vendorId: order.vendorId, verification: vendor?.verificationStatus, suspended: vendor?.isSuspended });
+      return;
+    }
+
     const bankAccount = await prisma.vendorBankAccount.findFirst({
       where: { vendorId: order.vendorId, isDefault: true },
       select: { paystackRecipientCode: true },
@@ -593,7 +601,8 @@ export const escrowService = {
       return;
     }
 
-    const reference = `eki-payout-${orderId}-${Date.now().toString(36)}`;
+    // One reference per order. The provider refuses a second transfer with the same one, so a retry can't pay twice.
+    const reference = `eki-payout-${orderId}`;
 
     try {
       await paystack.initiateTransfer({

@@ -1,7 +1,6 @@
 import crypto from "crypto";
-import path from "path";
 
-import { generatePresignedRead, generatePresignedUpload, isStorageConfigured, objectExists } from "../../lib/storage";
+import { generatePresignedRead, deleteStoredObject, generatePresignedUpload, isStorageConfigured, storedObjectInfo } from "../../lib/storage";
 import { AppError } from "../../shared/errors/app-error";
 import type { CompleteUploadInput, RequestUploadInput, UploadUrlResponse } from "./uploads.types";
 import { prisma } from "../../lib/prisma";
@@ -18,11 +17,8 @@ const MAX_SIZES: Record<string, number> = {
 };
 
 function generateKey(userId: string, input: RequestUploadInput): string {
-  // Sanitize filename: extract only the extension, strip path traversal characters
-  const sanitizedFilename = input.filename.replace(/[/\\:*?"<>|]/g, "");
-  const ext = path.extname(sanitizedFilename) || mimeToExt(input.contentType);
-  // Only allow safe extension characters
-  const safeExt = ext.replace(/[^a-zA-Z0-9.]/g, "").slice(0, 10);
+  // The ending comes from the kind of file we allowed, never from the name we were given.
+  const safeExt = mimeToExt(input.contentType);
   const hash = crypto.randomBytes(8).toString("hex");
   const timestamp = Date.now();
   return `${input.category}/${userId}/${timestamp}-${hash}${safeExt}`;
@@ -37,6 +33,12 @@ function mimeToExt(mime: string): string {
     "application/pdf": ".pdf",
   };
   return map[mime] ?? ".bin";
+}
+
+/** A photo or PDF never starts like a web page, a script or a program. */
+function looksHarmful(bytes: Buffer): boolean {
+  const text = bytes.toString("latin1").replace(/^\u00ef\u00bb\u00bf/, "").trimStart().toLowerCase();
+  return text.startsWith("<") || text.startsWith("#!") || text.startsWith("mz") || bytes.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]));
 }
 
 /**
@@ -122,10 +124,19 @@ export const uploadsService = {
       throw new AppError(`File is too large for ${asset.category} uploads`, 413);
     }
 
-    const exists = await objectExists(asset.key);
-    if (!exists) {
+    const stored = await storedObjectInfo(asset.key);
+    if (!stored) {
       throw new AppError("Uploaded object was not found in storage", 409);
     }
+    // Checked against what is really there: the size and type in the request are only what the sender says.
+    const refuse = async (message: string, status: number): Promise<never> => {
+      await deleteStoredObject(asset.key).catch(() => undefined);
+      await prisma.uploadAsset.update({ where: { id: asset.id }, data: { status: "FAILED", sizeBytes: stored.sizeBytes } });
+      throw new AppError(message, status);
+    };
+    if (stored.sizeBytes !== null && stored.sizeBytes > maxSize) await refuse(`File is too large for ${asset.category} uploads`, 413);
+    const realType = stored.contentType?.split(";")[0].trim().toLowerCase();
+    if ((realType && realType !== asset.contentType) || looksHarmful(stored.firstBytes)) await refuse("This file isn't a photo or PDF we can accept.", 415);
 
     const entity = await resolveEntity(userId, asset.category, input);
 
@@ -134,7 +145,7 @@ export const uploadsService = {
       data: {
         status: "COMPLETED",
         completedAt: new Date(),
-        sizeBytes: input.sizeBytes ?? asset.sizeBytes,
+        sizeBytes: stored.sizeBytes ?? input.sizeBytes ?? asset.sizeBytes,
         ...(entity ? { entityType: entity.entityType, entityId: entity.entityId } : {}),
       },
     });

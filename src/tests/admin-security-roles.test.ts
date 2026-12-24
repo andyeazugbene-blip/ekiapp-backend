@@ -190,7 +190,8 @@ describe("admin invite flow", () => {
     expect(m.user.create).toHaveBeenCalledWith({ data: expect.objectContaining({ email: "nia@eki.test", role: "ADMIN", password: null }) });
     expect(m.adminRoleAssignment.create).toHaveBeenCalledWith({ data: { roleId: "role-ops", userId: "new-admin" } });
     const tokenCall = m.passwordResetToken.create.mock.calls[0][0] as { data: { userId: string; token: string; expiresAt: Date } };
-    expect(tokenCall.data.token).toMatch(/^[0-9a-f]{64}$/);
+    // Only a hash of the link is kept.
+    expect(tokenCall.data.token).toMatch(/^h1:[0-9a-f]{64}$/);
     expect(tokenCall.data.expiresAt.getTime()).toBeGreaterThan(Date.now() + 71 * 3600 * 1000);
     expect(enqueueEmail).toHaveBeenCalledWith(expect.objectContaining({ to: "nia@eki.test" }));
     const audit = m.auditLog.create.mock.calls[0][0] as { data: Record<string, unknown> };
