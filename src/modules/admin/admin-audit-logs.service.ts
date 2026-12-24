@@ -1,3 +1,4 @@
+import { takePage } from "../../shared/constants";
 import type { Prisma } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
@@ -74,8 +75,7 @@ export const adminAuditLogsService = {
       take: limit + 1,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     });
-    let nextCursor: string | null = null;
-    if (rows.length > limit) nextCursor = rows.pop()?.id ?? null;
+    const nextCursor = takePage(rows, limit);
     return { items: await withActors(rows), nextCursor };
   },
 

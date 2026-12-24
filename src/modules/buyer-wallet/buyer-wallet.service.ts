@@ -3,7 +3,7 @@ import { Prisma, type BuyerWallet, type BuyerWalletTransaction } from "@prisma/c
 import { env } from "../../config/env";
 import { logger } from "../../lib/logger";
 import { prisma } from "../../lib/prisma";
-import { CURSOR_ORDER_BY } from "../../shared/constants";
+import { CURSOR_ORDER_BY, takePage } from "../../shared/constants";
 import { stripe } from "../../lib/stripe";
 import { AppError } from "../../shared/errors/app-error";
 import { walletCurrencyFor } from "./wallet-credit";
@@ -57,11 +57,7 @@ export const buyerWalletService = {
       ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
     });
 
-    let nextCursor: string | null = null;
-    if (items.length > query.limit) {
-      const next = items.pop();
-      nextCursor = next?.id ?? null;
-    }
+    const nextCursor = takePage(items, query.limit);
 
     return { items, nextCursor };
   },

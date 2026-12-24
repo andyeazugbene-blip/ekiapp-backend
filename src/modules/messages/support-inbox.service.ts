@@ -18,7 +18,7 @@ import type { Request } from "express";
 import { Prisma } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
-import { CURSOR_ORDER_BY } from "../../shared/constants";
+import { CURSOR_ORDER_BY, takePage } from "../../shared/constants";
 import { AppError } from "../../shared/errors/app-error";
 import { recordAudit } from "../../shared/utils/audit";
 import { isAdminInboxConversation, messagesService } from "./messages.service";
@@ -279,10 +279,7 @@ export const supportInboxService = {
       prisma.conversation.count({ where: { AND: [base, { escalatedAt: { not: null } }] } }),
     ]);
 
-    let nextCursor: string | null = null;
-    if (rows.length > query.limit) {
-      nextCursor = rows.pop()?.id ?? null;
-    }
+    const nextCursor = takePage(rows, query.limit);
     const items = await serializeConversations(rows as any, adminIds);
     return { items, nextCursor, total, counts: { open, closed, all: open + closed, unread, escalated } };
   },
@@ -305,10 +302,7 @@ export const supportInboxService = {
       take: query.limit + 1,
       ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
     });
-    let nextCursor: string | null = null;
-    if (rows.length > query.limit) {
-      nextCursor = rows.pop()?.id ?? null;
-    }
+    const nextCursor = takePage(rows, query.limit);
     return { items: await serializeMessages(rows.reverse()), nextCursor };
   },
 

@@ -11,7 +11,7 @@ import {
 } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
-import { CURSOR_ORDER_BY } from "../../shared/constants";
+import { CURSOR_ORDER_BY, takePage } from "../../shared/constants";
 import { AppError } from "../../shared/errors/app-error";
 import { forgetBuyer } from "../growth/forget-buyer";
 import { mealPlansService } from "../home-cook/meal-plans.service";
@@ -63,11 +63,7 @@ async function paginate<TItem extends { id: string }>(
     take: pagination.limit + 1,
     ...(pagination.cursor ? { cursor: { id: pagination.cursor }, skip: 1 } : {}),
   });
-  let nextCursor: string | null = null;
-  if (items.length > pagination.limit) {
-    const next = items.pop();
-    nextCursor = next?.id ?? null;
-  }
+  const nextCursor = takePage(items, pagination.limit);
   return { items, nextCursor };
 }
 

@@ -1,3 +1,4 @@
+import { takePage } from "../../shared/constants";
 import crypto from "crypto";
 import { shareForStore } from "./share-results";
 import { giftCardPaidOn, holdGiftCard } from "../gift-cards/gift-card-payment";
@@ -998,11 +999,7 @@ export const publicStoresService = {
       },
     });
 
-    let nextCursor: string | null = null;
-    if (items.length > query.limit) {
-      const next = items.pop();
-      nextCursor = next?.id ?? null;
-    }
+    const nextCursor = takePage(items, query.limit);
 
     return { items, nextCursor };
   },

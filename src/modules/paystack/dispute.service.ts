@@ -1,3 +1,4 @@
+import { takePage } from "../../shared/constants";
 import { prisma } from "../../lib/prisma";
 import { eventsService, EVENT_NAMES } from "../events/events.service";
 import { logger } from "../../lib/logger";
@@ -155,11 +156,7 @@ export const disputeService = {
       prisma.dispute.count({ where: where as never }),
     ]);
 
-    let nextCursor: string | null = null;
-    if (items.length > query.limit) {
-      const next = items.pop();
-      nextCursor = next?.id ?? null;
-    }
+    const nextCursor = takePage(items, query.limit);
 
     // Human names first (Handbook 2.1 L134): resolve buyer + store names in two batched lookups.
     const buyerIds = [...new Set(items.map((d) => d.buyerId))];

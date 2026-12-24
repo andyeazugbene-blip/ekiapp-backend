@@ -5,7 +5,7 @@ import type { GiftCard, GiftCardStatus } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
 import { logger } from "../../lib/logger";
-import { CURSOR_ORDER_BY } from "../../shared/constants";
+import { CURSOR_ORDER_BY, takePage } from "../../shared/constants";
 import { AppError } from "../../shared/errors/app-error";
 import { notificationsService } from "../notifications/notifications.service";
 import {
@@ -531,10 +531,7 @@ export const giftCardsService = {
       take: query.limit + 1,
       ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
     });
-    let nextCursor: string | null = null;
-    if (items.length > query.limit) {
-      nextCursor = items.pop()?.id ?? null;
-    }
+    const nextCursor = takePage(items, query.limit);
     return { items: items.map((i) => this.toAdminRow(i)), nextCursor };
   },
 
