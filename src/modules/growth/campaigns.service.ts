@@ -78,7 +78,7 @@ async function own(vendorId: string, id: string): Promise<SellerCampaign> {
 }
 
 const WHATSAPP_OFF = "WhatsApp messages aren't open for your store right now. Choose another way to send.";
-const tooManyFor = (left: number, reach: number): string => (left === 0 ? "You've used all your WhatsApp messages for now. Send it by app or email, or try again later." : `You have ${left} WhatsApp ${left === 1 ? "message" : "messages"} left and this group has ${reach}. Choose a smaller group, or send it by app or email.`);
+const tooManyFor = (left: number, reach: number): string => (left === 0 ? "You have no WhatsApp messages left at the moment. Send it by app or email, or try again later." : `You have ${left} WhatsApp ${left === 1 ? "message" : "messages"} left and this group has ${reach}. Choose a smaller group, or send it by app or email.`);
 
 async function read(vendor: Seller, input: Input) {
   const audience = oneOf(input.audience, "group of buyers", CAMPAIGN_AUDIENCES);
