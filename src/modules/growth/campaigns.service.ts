@@ -9,7 +9,8 @@
  *   campaign is held, nothing goes out and the seller is told why.
  * - Each person is claimed before their message goes out, so two runs at the
  *   same moment, or a run cut short, never send twice.
- * - Email and app messages cost the seller nothing. SMS and WhatsApp aren't used.
+ * - Nothing here costs the seller money. WhatsApp costs Eki, so it is only used
+ *   when the seller picks it, within a limit. SMS isn't used.
  */
 import { randomUUID } from "crypto";
 
@@ -19,6 +20,7 @@ import { enqueueEmail } from "../../lib/email-queue";
 import { emailTemplates } from "../../lib/email-templates";
 import { sendPushToUser } from "../../lib/expo-push";
 import { logger, serializeError } from "../../lib/logger";
+import { sendSellerWhatsApp } from "../../lib/whatsapp";
 import { prisma } from "../../lib/prisma";
 import { resolveMarketCode } from "../../shared/currency";
 import { AppError } from "../../shared/errors/app-error";
@@ -36,6 +38,7 @@ import { notificationsService } from "../notifications/notifications.service";
 import { publicOrigin } from "../public-stores/public-seo";
 import { BUYER_COUNTED_ORDER_STATUSES } from "../vendors/vendor-offer-audience.service";
 import { CAMPAIGN_AUDIENCES, CAMPAIGN_CHANNELS, campaignReach, reachOf, type CampaignAudience, type CampaignChannel } from "./campaign-audience";
+import { whatsAppAllowance } from "./whatsapp-allowance";
 import { LINK_IN_TEXT } from "./link-in-text";
 import { CAMPAIGN_LINKS, campaignCode, campaignLinkState } from "./campaign-link";
 
@@ -74,6 +77,9 @@ async function own(vendorId: string, id: string): Promise<SellerCampaign> {
   return row;
 }
 
+const WHATSAPP_OFF = "WhatsApp messages aren't open for your store right now. Choose another way to send.";
+const tooManyFor = (left: number, reach: number): string => (left === 0 ? "You have no WhatsApp messages left at the moment. Send it by app or email, or try again later." : `You have ${left} WhatsApp ${left === 1 ? "message" : "messages"} left and this group has ${reach}. Choose a smaller group, or send it by app or email.`);
+
 async function read(vendor: Seller, input: Input) {
   const audience = oneOf(input.audience, "group of buyers", CAMPAIGN_AUDIENCES);
   const linkKind = oneOf(input.linkKind ?? "STORE", "link", CAMPAIGN_LINKS);
@@ -85,7 +91,9 @@ async function read(vendor: Seller, input: Input) {
   if (LINK_IN_TEXT.test(`${title} ${message}`)) throw new AppError("Leave web addresses out. Eki adds your link for you.", 400, undefined, "LINK_IN_MESSAGE");
   if (productId && !(await prisma.product.count({ where: { id: productId, vendorId: vendor.id } }))) throw new AppError("Choose one of your own items.", 400);
   if (promoCodeId) await campaignCode(vendor.id, promoCodeId);
-  return { audience, productId, channel: oneOf(input.channel ?? "BEST", "way to send", CAMPAIGN_CHANNELS), title, message, linkKind, linkId, promoCodeId };
+  const channel = oneOf(input.channel ?? "BEST", "way to send", CAMPAIGN_CHANNELS);
+  if (channel === "WHATSAPP" && !(await whatsAppAllowance(vendor))) throw new AppError(WHATSAPP_OFF, 409, undefined, "WHATSAPP_OFF");
+  return { audience, productId, channel, title, message, linkKind, linkId, promoCodeId };
 }
 
 /** Exactly what a buyer reads, put together from live facts. */
@@ -103,11 +111,11 @@ async function usage(vendorId: string, now: Date, client: Prisma.TransactionClie
   return { used, limit };
 }
 
-interface Results { sent: number; failed: number; byApp: number; byEmail: number; emailsDelivered: number; opened: number; orders: number; sales: { currency: string; amount: number; afterFoodCost: number | null }[]; optedOut: number }
+interface Results { sent: number; failed: number; byApp: number; byEmail: number; emailsDelivered: number; byWhatsApp: number; whatsAppDelivered: number; opened: number; orders: number; sales: { currency: string; amount: number; afterFoodCost: number | null }[]; optedOut: number }
 
 /** An order counts for the last campaign link the buyer opened before it, within the admin's window. */
 async function resultsFor(vendorId: string, campaignIds: string[]): Promise<Map<string, Results>> {
-  const out = new Map<string, Results>(campaignIds.map((id) => [id, { sent: 0, failed: 0, byApp: 0, byEmail: 0, emailsDelivered: 0, opened: 0, orders: 0, sales: [], optedOut: 0 }]));
+  const out = new Map<string, Results>(campaignIds.map((id) => [id, { sent: 0, failed: 0, byApp: 0, byEmail: 0, emailsDelivered: 0, byWhatsApp: 0, whatsAppDelivered: 0, opened: 0, orders: 0, sales: [], optedOut: 0 }]));
   if (campaignIds.length === 0) return out;
   const windowMs = (await launchSettingsService.get("ATTRIBUTION_WINDOW_DAYS")) * DAY;
   const rows = await prisma.sellerCampaignRecipient.findMany({ where: { vendorId, status: { in: ["SENT", "FAILED"] } }, select: { campaignId: true, userId: true, channel: true, status: true, logId: true, sentAt: true, openedAt: true } });
@@ -115,7 +123,7 @@ async function resultsFor(vendorId: string, campaignIds: string[]): Promise<Map<
   const mine = rows.filter((row) => wanted.has(row.campaignId));
   const opens = rows.filter((row) => row.openedAt);
   const [delivered, orders, stopped] = await Promise.all([
-    prisma.communicationLog.findMany({ where: { id: { in: mine.flatMap((row) => (row.logId && row.channel === "EMAIL" ? [row.logId] : [])) }, OR: [{ status: "DELIVERED" }, { openedAt: { not: null } }] }, select: { id: true } }),
+    prisma.communicationLog.findMany({ where: { id: { in: mine.flatMap((row) => (row.logId && row.channel !== "APP" ? [row.logId] : [])) }, OR: [{ status: "DELIVERED" }, { openedAt: { not: null } }] }, select: { id: true } }),
     opens.length === 0 ? [] : prisma.order.findMany({
       where: { vendorId, buyerId: { in: [...new Set(opens.map((row) => row.userId))] }, status: { in: BUYER_COUNTED_ORDER_STATUSES }, createdAt: { gte: new Date(Math.min(...opens.map((row) => row.openedAt!.getTime()))) } },
       select: { id: true, buyerId: true, createdAt: true, totalAmount: true, currency: true, items: { select: { quantity: true, costAmount: true } } },
@@ -129,8 +137,8 @@ async function resultsFor(vendorId: string, campaignIds: string[]): Promise<Map<
     const result = out.get(row.campaignId)!;
     if (row.status === "FAILED") { result.failed += 1; continue; }
     result.sent += 1;
-    if (row.channel === "EMAIL") result.byEmail += 1; else result.byApp += 1;
-    if (row.logId && arrived.has(row.logId)) result.emailsDelivered += 1;
+    if (row.channel === "EMAIL") result.byEmail += 1; else if (row.channel === "WHATSAPP") result.byWhatsApp += 1; else result.byApp += 1;
+    if (row.logId && arrived.has(row.logId)) result[row.channel === "EMAIL" ? "emailsDelivered" : "whatsAppDelivered"] += 1;
     if (row.openedAt) result.opened += 1;
     const left = stoppedAt.get(row.userId);
     if (left && row.sentAt && left > row.sentAt && left.getTime() - row.sentAt.getTime() <= 7 * DAY) result.optedOut += 1;
@@ -193,6 +201,12 @@ async function sendOne(vendor: Seller, campaign: SellerCampaign, person: { id: s
       });
       await communicationService.logOnly({ ...log, channel: "email", status: result.ok ? "SENT" : "FAILED", providerRef: result.ok ? result.id ?? null : null, statusDetail: result.ok ? "provider_accepted" : result.error ?? "send_failed" });
       if (!result.ok) throw new Error(result.error ?? "send_failed");
+    } else if (person.channel === "WHATSAPP") {
+      const permission = (await sellerPermissionService.statesFor(vendor.id, [person.userId], "WHATSAPP")).get(person.userId);
+      if (permission?.state !== "granted" || !permission.destination) throw new Error("permission_gone");
+      const result = await sendSellerWhatsApp({ to: permission.destination, storeName: vendor.storeName, title: text.title, message: [text.message, text.fact, text.codeLine].filter(Boolean).join(" "), linkToken: token });
+      await communicationService.logOnly({ ...log, channel: "whatsapp", status: result.ok ? "SENT" : "FAILED", providerRef: result.ok ? result.id : null, statusDetail: result.ok ? "provider_accepted" : result.error });
+      if (!result.ok) throw new Error(result.error);
     } else {
       const data = { eventKey: EVENT_KEY, type: EVENT_KEY, token };
       await notificationsService.create({ userId: person.userId, type: "AUTOMATION_MESSAGE", title: log.title, body, data, dedupeKey: `SELLER_CAMPAIGN:${person.id}` });
@@ -222,10 +236,19 @@ async function run(id: string, now: Date, until: number): Promise<void> {
     const reach = await campaignReach(vendor, { audience: campaign.audience as CampaignAudience, productId: campaign.productId, channel: campaign.channel as CampaignChannel }, { now, campaignId: id });
     if (reach.people.length === 0) return hold(vendor, campaign, "Nobody in this group can get messages from you right now.");
     if (reach.people.length > MAX_PEOPLE) return hold(vendor, campaign, `A campaign can reach up to ${MAX_PEOPLE} people. Choose a smaller group.`);
-    await prisma.$transaction([
-      prisma.sellerCampaignRecipient.createMany({ data: reach.people.map((person) => ({ campaignId: id, vendorId: vendor.id, ...person })), skipDuplicates: true }),
-      prisma.sellerCampaign.update({ where: { id }, data: { listedAt: now, matched: reach.matched, leftOut: reach.leftOut } }),
-    ]);
+    const stopped = await prisma.$transaction(async (tx) => {
+      if (campaign.channel === "WHATSAPP") {
+        // One at a time, so two campaigns can't both use the last messages.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('seller-whatsapp'))`;
+        const allowance = await whatsAppAllowance(vendor, now, tx);
+        if (!allowance) return WHATSAPP_OFF;
+        if (reach.people.length > allowance.left) return tooManyFor(allowance.left, reach.people.length);
+      }
+      await tx.sellerCampaignRecipient.createMany({ data: reach.people.map((person) => ({ campaignId: id, vendorId: vendor.id, ...person })), skipDuplicates: true });
+      await tx.sellerCampaign.update({ where: { id }, data: { listedAt: now, matched: reach.matched, leftOut: reach.leftOut } });
+      return null;
+    });
+    if (stopped) return hold(vendor, campaign, stopped);
   }
 
   const text = compose(vendor, campaign, { fact: link.fact, code: promo.code, until: promo.until });
@@ -252,7 +275,7 @@ async function run(id: string, now: Date, until: number): Promise<void> {
       continue;
     }
     const allowed = new Map<string, string>();
-    for (const channel of ["APP", "EMAIL"] as const) {
+    for (const channel of ["APP", "EMAIL", "WHATSAPP"] as const) {
       const people = waiting.filter((person) => person.channel === channel).map((person) => person.userId);
       if (people.length > 0) for (const person of (await reachOf(vendor, people, channel, { campaignId: id })).people) allowed.set(person.userId, channel);
     }
@@ -279,7 +302,8 @@ export const campaignsService = {
   async options(userId: string, now = new Date()) {
     const vendor = await seller(userId);
     const timeZone = zoneOf(vendor);
-    const [products, days, codes, seasons] = await Promise.all([
+    const [whatsApp, products, days, codes, seasons] = await Promise.all([
+      whatsAppAllowance(vendor, now),
       prisma.product.findMany({ where: { vendorId: vendor.id, OR: [{ offerType: "FOODSTUFF", isActive: true, status: "PUBLISHED" }, { meal: { status: "LIVE" } }] }, select: { id: true, title: true, offerType: true }, orderBy: { title: "asc" }, take: 200 }),
       prisma.cookingDay.findMany({ where: { vendorId: vendor.id, status: "OPEN", orderBy: { gt: now }, OR: [{ publicFrom: null }, { publicFrom: { lte: now } }] }, select: { id: true, name: true, date: true }, orderBy: { date: "asc" }, take: 30 }),
       prisma.promoCode.findMany({ where: { vendorId: vendor.id, isActive: true, OR: [{ validUntil: null }, { validUntil: { gt: now } }] }, select: { id: true, code: true, maxUses: true, usedCount: true }, orderBy: { createdAt: "desc" }, take: 50 }),
@@ -287,6 +311,8 @@ export const campaignsService = {
     ]);
     const dayWords = (date: Date) => new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(date);
     return {
+      /** Null hides WhatsApp. */
+      whatsApp,
       today: localDay(now, timeZone),
       lastDay: addDays(localDay(now, timeZone), MAX_DAYS_AHEAD - 1),
       items: products.map((row) => ({ id: row.id, title: row.title, meal: row.offerType === "MEAL" })),
@@ -308,17 +334,19 @@ export const campaignsService = {
     const vendor = await seller(userId);
     const draft = await read(vendor, input);
     const when = typeof input.sendAt === "string" && !Number.isNaN(Date.parse(input.sendAt)) ? new Date(input.sendAt) : new Date();
-    const [reach, link, promo, quota, gapDays] = await Promise.all([
+    const [whatsApp, reach, link, promo, quota, gapDays] = await Promise.all([
+      draft.channel === "WHATSAPP" ? whatsAppAllowance(vendor) : null,
       campaignReach(vendor, { ...draft }),
       campaignLinkState(vendor, draft),
       campaignCode(vendor.id, draft.promoCodeId, when),
       usage(vendor.id, new Date()),
       launchSettingsService.get("CAMPAIGN_GAP_DAYS"),
     ]);
-    const byApp = reach.people.filter((person) => person.channel === "APP").length;
+    const by = (channel: string) => reach.people.filter((person) => person.channel === channel).length;
+    const overLimit = whatsApp && reach.people.length > whatsApp.left ? tooManyFor(whatsApp.left, reach.people.length) : null;
     return {
-      matched: reach.matched, reach: reach.people.length, byApp, byEmail: reach.people.length - byApp, leftOut: reach.leftOut, gapDays, quota,
-      costMinor: 0, linkLabel: link.label, problem: link.problem ?? promo.problem,
+      matched: reach.matched, reach: reach.people.length, byApp: by("APP"), byEmail: by("EMAIL"), byWhatsApp: by("WHATSAPP"), whatsApp, leftOut: reach.leftOut, gapDays, quota,
+      costMinor: 0, linkLabel: link.label, problem: link.problem ?? promo.problem ?? overLimit,
       sample: { from: vendor.storeName, ...compose(vendor, draft, { fact: link.fact, code: promo.code, until: promo.until }) },
     };
   },
@@ -357,6 +385,9 @@ export const campaignsService = {
       const reach = await campaignReach(vendor, { audience: row.audience as CampaignAudience, productId: row.productId, channel: row.channel as CampaignChannel }, { now });
       if (reach.people.length === 0) throw new AppError("Nobody in this group can get messages from you right now.", 409, undefined, "NOBODY");
       if (reach.people.length > MAX_PEOPLE) throw new AppError(`A campaign can reach up to ${MAX_PEOPLE} people. Choose a smaller group.`, 409, undefined, "TOO_MANY");
+      const allowance = row.channel === "WHATSAPP" ? await whatsAppAllowance(vendor, now) : null;
+      if (row.channel === "WHATSAPP" && !allowance) throw new AppError(WHATSAPP_OFF, 409, undefined, "WHATSAPP_OFF");
+      if (allowance && reach.people.length > allowance.left) throw new AppError(tooManyFor(allowance.left, reach.people.length), 409, undefined, "WHATSAPP_LIMIT");
     }
     await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`campaigns:${vendor.id}`}))`;

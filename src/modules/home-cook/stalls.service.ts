@@ -9,6 +9,7 @@ import { AppError } from "../../shared/errors/app-error";
 import { LINK_IN_TEXT } from "../growth/link-in-text";
 import { agreedAttemptKey, startAgreedPayment, type AgreedBuyer } from "../public-stores/agreed-payment";
 import { firstName } from "../public-stores/gifts";
+import { cancelUnpaidCheckout } from "../public-stores/unpaid-checkout";
 import { blockersFor, localDay } from "./home-cook-eligibility";
 import { loadKitchen, requireKitchen, type Kitchen } from "./home-cook-setup.service";
 import { asList, asObject, clockText, dayText, oneOf, optionalText, requiredText, wholeNumber, type Input } from "./input";
@@ -23,6 +24,7 @@ import { AWAITING_HANDOVER } from "./meal-handover";
 import { readChoices } from "./meal-options";
 import { costMealGroups, createMealOrders, mealLineTitle } from "./meal-orders";
 import { stallPhase, stallTimes, timeKey } from "./stall-rules";
+import { tapCheckout, tapLocation, tapSecret, tapToken, walkInBuyer, whyNoTap } from "./stall-tap";
 
 type Client = Prisma.TransactionClient | typeof prisma;
 
@@ -301,8 +303,9 @@ export const stallsService = {
     const clientKey = requiredText(input.clientKey, "Sale key", 64);
     if (!/^[A-Za-z0-9-]{16,64}$/.test(clientKey)) throw new AppError("This sale is not valid. Add it again.", 400);
     const before = await prisma.kitchenManualOrder.findUnique({ where: { vendorId_clientKey: { vendorId: vendor.id, clientKey } } });
-    if (before) return this.saleOf(before.id);
-    const payment = oneOf(input.payment, "payment", ["CASH", "OTHER_CARD", "LINK"] as const);
+    if (before) return this.saleOf(before.id, true);
+    const payment = oneOf(input.payment, "payment", ["CASH", "OTHER_CARD", "LINK", "TAP"] as const);
+    const onEki = payment === "LINK" || payment === "TAP";
     const now = new Date();
     const day = dateToDay(stall.date);
     const today = localDay(now, profile.timeZone);
@@ -312,21 +315,38 @@ export const stallsService = {
     if (payment === "LINK" && (stall.status !== "OPEN" || today !== day)) throw new AppError("A payment link works only while your stall is open.", 409, undefined, "STALL_NOT_OPEN");
     const kitchen = await loadKitchen(vendor.id);
     const method = kitchen ? methodFor(kitchen) : null;
-    if (payment === "LINK" && !method) throw new AppError("Your kitchen can't take payments on Eki yet. Record it as cash instead.", 409, undefined, "KITCHEN_CLOSED");
+    if (payment === "TAP") {
+      if (stall.status !== "OPEN" || today !== day) throw new AppError("You can tap cards only while your stall is open.", 409, undefined, "STALL_NOT_OPEN");
+      const why = kitchen ? await whyNoTap(kitchen) : "Your kitchen can't take payments on Eki yet.";
+      if (why) throw new AppError(why, 409, undefined, "TAP_OFF");
+    }
+    if (onEki && !method) throw new AppError("Your kitchen can't take payments on Eki yet. Record it as cash instead.", 409, undefined, "KITCHEN_CLOSED");
     const place = await marketFoodRulesService.resolve(profile.countryCode, profile.regionCode);
     const lines = priceHere(stall, readChosen(input.items), place.rules.allergenList, false);
     // The moment on the phone, when the sale waited for a connection.
     const given = typeof input.soldAt === "string" ? new Date(input.soldAt) : now;
-    const soldAt = Number.isNaN(given.getTime()) || given > now || given < stall.date ? now : given;
+    const soldAt = Number.isNaN(given.getTime()) || given > now || given < momentOf(dateToDay(stall.date), "00:00", profile.timeZone) ? now : given;
+
+    const subtotalInCents = lines.reduce((sum, line) => sum + line.totalInCents, 0);
+    if (payment === "TAP" && subtotalInCents <= 0) throw new AppError("The total must be more than zero", 400);
+    const walkIn = payment === "TAP" ? await walkInBuyer(vendor.id, profile.countryCode) : null;
+    const reference = `S-${crypto.randomBytes(4).toString("hex").slice(0, 6).toUpperCase()}`;
+    /** A tapped card has its Eki order from the start. Only Stripe can mark it paid. */
+    const placeTap = async (tx: Prisma.TransactionClient, buyerId: string) => {
+      const checkout = await tx.checkout.create({ data: tapCheckout({ buyerId, totalAmount: subtotalInCents, currency: vendor.currency, attemptKey: agreedAttemptKey("tap", vendor.id, clientKey), storeSlug: vendor.storeSlug }), select: { id: true } });
+      const group: MealGroup = { key: stall.id, method: method!, cookingDayId: null, cookingDayName: null, date: day, from: stall.fromTime, to: stall.toTime, fulfilment: "COLLECTION", lines, subtotalInCents, deliveryFeeInCents: 0, stallId: stall.id };
+      const [order] = await createMealOrders(tx, { kitchen: kitchen!, groups: await costMealGroups(vendor.id, [group]), checkoutId: checkout.id, buyer: { id: buyerId, guestLinkPending: false }, currency: vendor.currency, deliveryAddress: "", placesHeld: true });
+      return { payment: "TAP" as const, orderId: order.id };
+    };
 
     const saveSale = () => prisma.$transaction(async (tx) => {
       // Money already in the cook's hand is written down even when the count disagrees. The screen shows the difference.
-      if (payment === "LINK" || input.goOver !== true) await assertStock(tx, stall, lines, await loadStallUse(tx, stall.id));
+      if (onEki || input.goOver !== true) await assertStock(tx, stall, lines, await loadStallUse(tx, stall.id));
       return tx.kitchenManualOrder.create({ data: {
-        vendorId: vendor.id, stallId: stall.id, clientKey, soldAt, reference: `S-${crypto.randomBytes(4).toString("hex").slice(0, 6).toUpperCase()}`,
+        vendorId: vendor.id, stallId: stall.id, clientKey, soldAt, reference,
         buyerName: "", method: method ?? "COOKING_DAY", date: stall.date, fromTime: stall.fromTime, toTime: stall.toTime, fulfilment: "COLLECTION",
-        lines: lines as unknown as Prisma.InputJsonValue, portions: lines.reduce((sum, line) => sum + line.portions, 0), subtotalInCents: lines.reduce((sum, line) => sum + line.totalInCents, 0), currency: vendor.currency,
-        ...(payment === "LINK" ? { payment: "LINK" as const, linkExpiresAt: new Date(now.getTime() + LINK_MINUTES * 60_000) } : { payment: "PAID_OUTSIDE" as const, paidHow: payment === "CASH" ? "Cash" : "Your own card machine", doneAt: soldAt }),
+        lines: lines as unknown as Prisma.InputJsonValue, portions: lines.reduce((sum, line) => sum + line.portions, 0), subtotalInCents, currency: vendor.currency,
+        ...(walkIn ? await placeTap(tx, walkIn.id) : payment === "LINK" ? { payment: "LINK" as const, linkExpiresAt: new Date(now.getTime() + LINK_MINUTES * 60_000) } : { payment: "PAID_OUTSIDE" as const, paidHow: payment === "CASH" ? "Cash" : "Your own card machine", doneAt: soldAt }),
       } });
     }, { isolationLevel: "Serializable" });
     const saved = await retryLostRace(saveSale).catch(async (error) => {
@@ -335,10 +355,26 @@ export const stallsService = {
       if (twin) return twin;
       throw error;
     });
-    return this.saleOf(saved.id);
+    return this.saleOf(saved.id, true);
   },
 
-  /** Watched while a buyer pays by link. */
+  /** Whether this phone may offer "Tap card" here, and where the card reader belongs. */
+  async tapState(userId: string, id: string) {
+    const { vendor } = await requireKitchen(userId);
+    const stall = await own(vendor.id, id);
+    const kitchen = await loadKitchen(vendor.id);
+    const why = !kitchen || !methodFor(kitchen) ? "Your kitchen can't take payments on Eki yet." : await whyNoTap(kitchen);
+    if (why) return { available: false as const, why };
+    return { available: true as const, locationId: await tapLocation(kitchen!, stall.address), storeName: vendor.storeName };
+  },
+
+  async tapKey(userId: string, id: string) {
+    const state = await this.tapState(userId, id);
+    if (!state.available) throw new AppError(state.why, 409, undefined, "TAP_OFF");
+    return { secret: await tapToken(state.locationId) };
+  },
+
+  /** Watched while a buyer pays by link or card. */
   async getSale(userId: string, id: string, saleId: string) {
     const { vendor } = await requireKitchen(userId);
     const row = await prisma.kitchenManualOrder.findFirst({ where: { id: saleId, vendorId: vendor.id, stallId: id }, select: { id: true } });
@@ -346,9 +382,11 @@ export const stallsService = {
     return this.saleOf(row.id);
   },
 
-  async saleOf(saleId: string) {
+  /** `toPay` adds what the cook's phone needs to charge a tapped card. */
+  async saleOf(saleId: string, toPay = false) {
     const row = await prisma.kitchenManualOrder.findUniqueOrThrow({ where: { id: saleId } });
-    return saleView(row, saleState(row, (await orderStatuses([row])).get(row.orderId ?? "")));
+    const sale = saleView(row, saleState(row, (await orderStatuses([row])).get(row.orderId ?? "")));
+    return toPay && sale.state === "TAP_WAITING" ? { ...sale, tapSecret: await tapSecret(row.orderId!) } : sale;
   },
 
   /** Takes back a sale added by mistake. Its food can be sold again. */
@@ -356,9 +394,11 @@ export const stallsService = {
     const { vendor } = await requireKitchen(userId);
     const row = await prisma.kitchenManualOrder.findFirst({ where: { id: saleId, vendorId: vendor.id, stallId: id } });
     if (!row) throw new AppError("Sale not found", 404);
-    const order = row.orderId ? await prisma.order.findUnique({ where: { id: row.orderId }, select: { status: true } }) : null;
-    if (order?.status === "PENDING") throw new AppError("The buyer has the payment page open right now. Try again in 30 minutes.", 409, undefined, "BUYER_PAYING");
-    if (order && !RELEASED.includes(order.status)) throw new AppError("This was paid on Eki. Refund it from the order instead.", 409, undefined, "PAID_ON_EKI");
+    const order = row.orderId ? await prisma.order.findUnique({ where: { id: row.orderId }, select: { status: true, checkoutId: true } }) : null;
+    if (order?.status === "PENDING" && row.payment === "TAP") {
+      if (!order.checkoutId || !(await cancelUnpaidCheckout(order.checkoutId))) throw new AppError("The card is being charged right now. Wait a moment and look again.", 409, undefined, "BUYER_PAYING");
+    } else if (order?.status === "PENDING") throw new AppError("The buyer has the payment page open right now. Try again in 30 minutes.", 409, undefined, "BUYER_PAYING");
+    if (order && order.status !== "PENDING" && !RELEASED.includes(order.status)) throw new AppError("This was paid on Eki. Refund it from the order instead.", 409, undefined, "PAID_ON_EKI");
     const changed = await prisma.kitchenManualOrder.updateMany({ where: { id: row.id, updatedAt: row.updatedAt }, data: { cancelledAt: new Date() } });
     if (changed.count !== 1) throw new AppError("This sale changed. Look again.", 409, undefined, "ORDER_CHANGED");
     return this.get(userId, id);

@@ -1,5 +1,6 @@
 import { settleOnce } from "../../lib/lost-race";
-import { handoverOf } from "../home-cook/meal-handover";
+import { handedOverAtStall, handoverOf } from "../home-cook/meal-handover";
+import { TAP_KIND } from "../public-stores/tap-kind";
 import { orderTrackUrl } from "../public-stores/order-track-link";
 import { launchSettingsService } from "../admin/launch-settings.service";
 import { appWelcomeService } from "../growth/app-welcome.service";
@@ -241,6 +242,7 @@ class StripeWebhookService {
     paymentIntent: { id: string | null; metadata: Record<string, string>; amount: number; currency: string },
   ): Promise<StripeWebhookResult> {
     const byGiftCard = paymentIntent.id === null;
+    const tapped = paymentIntent.metadata?.kind === TAP_KIND;
     const checkoutId = paymentIntent.metadata?.checkoutId;
     const buyerId = paymentIntent.metadata?.buyerId;
 
@@ -335,6 +337,8 @@ class StripeWebhookService {
             where: { id: order.id, status: "PENDING" },
             data: { status: "PAID" },
           });
+          // A tapped card is paid with the food in the buyer's hands.
+          if (tapped) await tx.order.updateMany({ where: { id: order.id, status: "PAID" }, data: handedOverAtStall() });
           // An app welcome offer or loyalty reward held by this order is now spent.
           await markSellerDiscountsUsed(tx, order.id);
 
@@ -402,6 +406,12 @@ class StripeWebhookService {
 
     if (earlyResult) {
       return earlyResult;
+    }
+
+    // The cook is watching the payment, and nobody knows who the buyer is.
+    if (tapped) {
+      void dispatchNotificationsAfterCommit();
+      return { received: true, eventId: event.id, type: event.type };
     }
 
     // Fire notifications AFTER transaction commits
@@ -1322,6 +1332,12 @@ class StripeWebhookService {
     // cancelHold(), or an unexpected provider-side auto-expiry).
     if (kind === "community_buy_hold") {
       return this.handleCommunityBuyHoldEvent(event);
+    }
+
+    // A declined tap at a stall: the buyer taps again or uses another card on
+    // the same payment, so the order stays open. Only a cancel ends it.
+    if (kind === TAP_KIND && event.type === "payment_intent.payment_failed") {
+      return { received: true, ignored: true, eventId: event.id, type: event.type };
     }
 
     // Gift card purchase canceled/failed: nothing to reverse (payment never completed)

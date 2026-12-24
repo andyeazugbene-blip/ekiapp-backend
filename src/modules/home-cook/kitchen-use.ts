@@ -18,9 +18,10 @@ export const RELEASED: OrderStatus[] = ["CANCELLED", "FAILED", "REFUNDED"];
 /**
  * Orders the cook added that still hold a place. An unanswered payment link
  * lets go when it expires; once it is opened, the Eki order holds the place.
+ * A tapped card has its Eki order from the start.
  */
 export function openManual(now: Date): Prisma.KitchenManualOrderWhereInput {
-  return { cancelledAt: null, OR: [{ payment: { not: "LINK" } }, { orderId: null, linkExpiresAt: { gt: now } }] };
+  return { cancelledAt: null, OR: [{ payment: { notIn: ["LINK", "TAP"] } }, { payment: "LINK", orderId: null, linkExpiresAt: { gt: now } }] };
 }
 export const readLines = (value: Prisma.JsonValue): PricedMealLine[] => value as unknown as PricedMealLine[];
 

@@ -7,6 +7,12 @@ import { RELEASED } from "./kitchen-use";
 import { dateToDay } from "./kitchen-calendar";
 import { marketFoodRulesService } from "./market-food-rules.service";
 
+/** With no code from the buyer, they get this long to say something is wrong before the cook is paid. */
+export const REPORT_WINDOW_HOURS = 24;
+
+/** Someone who tapped their card at a stall has their food in their hand, so the order is done as it is paid. */
+export const handedOverAtStall = (now = new Date()) => ({ status: "DELIVERED" as const, deliveredAt: now, earningsDueAt: new Date(now.getTime() + REPORT_WINDOW_HOURS * 3_600_000) });
+
 export interface ParcelView {
   carrier: string;
   tracking: string | null;

@@ -31,7 +31,7 @@ export async function warningsFor(order: { id: string; vendorId: string | null; 
   return told.map((incident) => incident.buyersMessage!);
 }
 const outside = (incident: Pick<FoodIncident, "vendorId" | "productId" | "date">) =>
-  incident.date ? prisma.kitchenManualOrder.findMany({ where: { vendorId: incident.vendorId, date: incident.date, cancelledAt: null, payment: { not: "LINK" } }, select: { reference: true, buyerName: true, buyerContact: true, lines: true } })
+  incident.date ? prisma.kitchenManualOrder.findMany({ where: { vendorId: incident.vendorId, date: incident.date, cancelledAt: null, payment: { notIn: ["LINK", "TAP"] } }, select: { reference: true, buyerName: true, buyerContact: true, lines: true } })
     .then((rows) => rows.filter((row) => !incident.productId || (row.lines as { productId?: string }[]).some((line) => line.productId === incident.productId))) : Promise.resolve([]);
 
 async function open(data: { vendorId: string; reportedBy: "COOK" | "BUYER"; reporterId: string; orderId?: string; productId: string | null; date: string; kind: (typeof INCIDENT_KINDS)[number]; description: string }) {

@@ -1,6 +1,7 @@
 import { newBuyerOfferService, type PublicOffer } from "../growth/new-buyer-offer.service";
 import { launchSettingsService } from "../admin/launch-settings.service";
-import { sellerEmailWording } from "../communications/seller-permission.service";
+import { whatsAppOn } from "../growth/whatsapp-allowance";
+import { sellerEmailWording, sellerWhatsAppWording } from "../communications/seller-permission.service";
 import { appWelcomeService } from "../growth/app-welcome.service";
 import type { PublicStore } from "./public-stores.types";
 
@@ -10,6 +11,7 @@ export interface WebStoreFeatures {
   /** Buyers can message the seller from the web. */
   questions: boolean;
   sellerEmail: boolean;
+  sellerWhatsApp: boolean;
   appPrompts: boolean;
   /** The seller's app welcome offer, such as "10% off", or null. Only shown with app prompts on. */
   welcome: string | null;
@@ -20,17 +22,18 @@ export interface WebStoreFeatures {
 }
 
 export async function loadWebStoreFeatures(store: Pick<PublicStore, "isTest" | "vendorId">): Promise<WebStoreFeatures> {
-  const [follow, sellerEmail, appPrompts, gifts, questions] = await Promise.all([
+  const [follow, sellerEmail, appPrompts, gifts, questions, whatsApp] = await Promise.all([
     launchSettingsService.isOn("STORE_FOLLOW"),
     launchSettingsService.isOn("SELLER_EMAIL_PERMISSION"),
     launchSettingsService.isOn("WEB_APP_PROMPTS"),
     launchSettingsService.isOn("HOME_COOK"),
     launchSettingsService.isOn("WEB_QUESTIONS"),
+    whatsAppOn(),
   ]);
   const welcome = appPrompts && !store.isTest ? await appWelcomeService.offerText(store.vendorId) : null;
   // A web follow needs a real email, and demo stores take no real people.
   const newBuyer = store.isTest ? null : await newBuyerOfferService.publicOffer(store.vendorId);
-  return { follow: follow && !store.isTest, questions: questions && !store.isTest, sellerEmail, appPrompts, welcome, newBuyer, gifts };
+  return { follow: follow && !store.isTest, questions: questions && !store.isTest, sellerEmail, sellerWhatsApp: whatsApp && !store.isTest, appPrompts, welcome, newBuyer, gifts };
 }
 
 const offerDetails = (offer: PublicOffer): string => [offer.minimum ? `On orders of ${offer.minimum} or more.` : "", offer.everything ? "" : `Covers: ${offer.covers}.`, `Until ${offer.until}.`].filter(Boolean).join(" ");
@@ -224,9 +227,11 @@ export function renderFollow(store: PublicStore, features: WebStoreFeatures): st
 
 /** Never ticked for the buyer, and never needed to pay. */
 export function renderSellerPermission(store: PublicStore, features: WebStoreFeatures): string {
-  if (!features.sellerEmail) return "";
+  if (!features.sellerEmail && !features.sellerWhatsApp) return "";
+  const box = (name: string, words: string) => `<label class="permission"><input type="checkbox" name="${name}" value="yes" /><span>${esc(words)}</span></label>`;
   return `<div class="form-card">
-              <label class="permission"><input type="checkbox" name="sellerEmailOptIn" value="yes" /><span>${esc(sellerEmailWording(store.storeName))}</span></label>
+              ${features.sellerEmail ? box("sellerEmailOptIn", sellerEmailWording(store.storeName)) : ""}
+              ${features.sellerWhatsApp ? box("sellerWhatsAppOptIn", sellerWhatsAppWording(store.storeName)) : ""}
             </div>`;
 }
 

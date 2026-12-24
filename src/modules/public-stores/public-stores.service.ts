@@ -40,6 +40,9 @@ import { describeMealOffer, mealRule, placeMealOffer, type MealOfferRule } from 
 import { PROMO_RULE_INCLUDE, coveredProducts, promoDiscount, promoRule, type PromoRule } from "../promos/promo-discount";
 import { sellerPermissionService } from "../communications/seller-permission.service";
 import { launchSettingsService } from "../admin/launch-settings.service";
+import { whatsAppNumber } from "../../lib/whatsapp";
+import { resolveMarketCode } from "../../shared/currency";
+import { whatsAppOn } from "../growth/whatsapp-allowance";
 import { createGuestAccount } from "./guest-account";
 import { assertGiftsOn, saveGift, type GiftInput } from "./gifts";
 import { orderTrackPath, orderTrackUrl } from "./order-track-link";
@@ -113,6 +116,7 @@ export interface PublicStoreCheckoutInput {
   attemptKey?: string;
   /** The buyer ticked the box to get emails from this store. */
   sellerEmailOptIn?: boolean;
+  sellerWhatsAppOptIn?: boolean;
   /** The attempt this one replaces, because the buyer went back and changed something. */
   previousAttemptKey?: string;
   /** The app's short-lived pass, when the app opened this page. Lets the app welcome offer apply. */
@@ -1294,6 +1298,14 @@ export const publicStoresService = {
 
     await assertGiftsOn(input.gift);
     const saveSellerEmailOptIn = input.sellerEmailOptIn === true && await launchSettingsService.isOn("SELLER_EMAIL_PERMISSION");
+    const agreedWhatsApp = input.sellerWhatsAppOptIn === true && !vendor.isTest && await whatsAppOn();
+    const whatsAppTo = agreedWhatsApp ? whatsAppNumber(input.phone, resolveMarketCode(input.country || vendor.country)) : null;
+    if (agreedWhatsApp && !whatsAppTo) throw new AppError("Add your country code to your phone number, like +44, to get WhatsApp messages. Or untick WhatsApp.", 400, undefined, "WHATSAPP_NUMBER");
+    const savePermissions = async (tx: Prisma.TransactionClient, orderId: string) => {
+      const base = { vendorId: vendor.id, userId: buyer.id, orderId, storeName: vendor.storeName };
+      if (saveSellerEmailOptIn) await sellerPermissionService.grantAtCheckout(tx, base);
+      if (whatsAppTo) await sellerPermissionService.grantAtCheckout(tx, { ...base, channel: "WHATSAPP", destination: whatsAppTo });
+    };
 
     /** Counts the code once for this buyer, against the order it came off. */
     const redeem = async (tx: Prisma.TransactionClient, orderId: string, off: number): Promise<void> => {
@@ -1356,9 +1368,7 @@ export const publicStoresService = {
       const { giftCardCode } = input;
       if (giftCardCode) await holdGiftCard(tx, { code: giftCardCode, checkoutId: checkout.id });
       if (!hasFoodstuff) {
-        if (saveSellerEmailOptIn) {
-          await sellerPermissionService.grantAtCheckout(tx, { vendorId: vendor.id, userId: buyer.id, orderId: mealOrders[0].id, storeName: vendor.storeName });
-        }
+        await savePermissions(tx, mealOrders[0].id);
         return { checkoutId: checkout.id, orderIds: mealOrders.map((entry) => entry.id), orderNumber: mealOrders[0].orderNumber };
       }
 
@@ -1426,9 +1436,7 @@ export const publicStoresService = {
       if (promo && discountAmount > 0) await redeem(tx, order.id, discountAmount);
 
       if (sellerDiscount && welcomeFoodDiscount > 0) await holdSellerDiscount(tx, sellerDiscount, order.id, welcomeFoodDiscount, mealGroups.length > 0);
-      if (saveSellerEmailOptIn) {
-        await sellerPermissionService.grantAtCheckout(tx, { vendorId: vendor.id, userId: buyer.id, orderId: order.id, storeName: vendor.storeName });
-      }
+      await savePermissions(tx, order.id);
 
       return { checkoutId: checkout.id, orderIds: [order.id, ...mealOrders.map((entry) => entry.id)], orderNumber: order.orderNumber };
     }, { isolationLevel: "Serializable" });
