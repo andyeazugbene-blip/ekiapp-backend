@@ -40,7 +40,7 @@ describe("signing in on a shared network", () => {
 
   it("lets many people sign in from one address, up to a ceiling", async () => {
     const server = app(...signInRateLimiter);
-    for (let i = 0; i < 60; i++) expect((await request(server).get("/").set(from("10.0.0.4"))).status).toBe(200);
+    for (let i = 0; i < 150; i++) expect((await request(server).get("/").set(from("10.0.0.4"))).status).toBe(200);
     expect((await request(server).get("/").set(from("10.0.0.4"))).status).toBe(429);
   });
 });

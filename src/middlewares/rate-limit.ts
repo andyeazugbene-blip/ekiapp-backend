@@ -1,15 +1,30 @@
 import type { NextFunction, Request, Response } from "express";
 
 import { authService } from "../modules/auth/auth.service";
+import { countOne, uncountOne } from "../shared/utils/shared-count";
 
 /**
- * Simple in-memory rate limiter compatible with CommonJS (no ESM deps).
- * For production with multiple instances, replace with Redis-based logic.
+ * Counts requests in memory, which costs nothing and stops a burst at once.
+ * Limits that guard sign-in and codes also give a `shared` name: those are
+ * counted in the database as well, so they hold across every copy of the server.
  */
 
 interface RateLimitEntry {
   count: number;
   resetAt: number;
+}
+
+/**
+ * Gives the shared try back before the answer goes out. Afterwards is too late
+ * on Vercel, where the server can be paused as soon as it has answered.
+ */
+function giveBackIfItWorked(response: Response, name: string): void {
+  const send = response.json.bind(response);
+  response.json = ((body: unknown) => {
+    if (response.statusCode >= 400) return send(body);
+    void uncountOne(name).finally(() => send(body));
+    return response;
+  }) as Response["json"];
 }
 
 export function createRateLimiter(options: {
@@ -21,6 +36,8 @@ export function createRateLimiter(options: {
   who?: (request: Request) => string;
   /** Give an attempt back when it worked, so only failed ones add up. It counts while it runs, so sending many at once gains nothing. */
   onlyFailures?: boolean;
+  /** Also count in the database under this name. For limits that protect accounts, not for everyday traffic. */
+  shared?: string;
 }) {
   const store = new Map<string, RateLimitEntry>();
 
@@ -63,15 +80,34 @@ export function createRateLimiter(options: {
       response.on("finish", () => { if (response.statusCode < 400) counted.count--; });
     }
 
-    next();
+    if (!options.shared) {
+      next();
+      return;
+    }
+
+    const name = `${options.shared}:${key}`;
+    void countOne(name, options.windowMs).then(async (seen) => {
+      if (seen && seen.count > options.max) {
+        response.setHeader("RateLimit-Remaining", 0);
+        response.setHeader("RateLimit-Reset", Math.ceil(seen.resetAt.getTime() / 1000));
+        response.status(429).json(options.message);
+        return;
+      }
+      if (options.onlyFailures && seen) giveBackIfItWorked(response, name);
+      next();
+    }).catch(next);
   };
 }
 
 const AUTH_WINDOW_MS = 15 * 60 * 1000;
 const AUTH_MESSAGE = { error: "Too many authentication attempts, please try again later." };
 
-/** Resets, codes and links: every request counts, because each one can send an email. A signed-in person has their own count. */
-export const authRateLimiter = createRateLimiter({ windowMs: AUTH_WINDOW_MS, max: 10, message: AUTH_MESSAGE, who: personOrNetwork });
+/**
+ * Resets, codes and links: every request counts, because each one can send an email. A signed-in
+ * person has their own count. Shared Wi-Fi gets room for everyone on it, because each email
+ * address also has its own limit (allowCode).
+ */
+export const authRateLimiter = createRateLimiter({ windowMs: AUTH_WINDOW_MS, max: 30, message: AUTH_MESSAGE, who: personOrNetwork, shared: "auth" });
 
 /**
  * Signing in and joining. Ten wrong tries lock a network out for 15 minutes, as before.
@@ -79,8 +115,8 @@ export const authRateLimiter = createRateLimiter({ windowMs: AUTH_WINDOW_MS, max
  * event Wi-Fi share an address, but a network still has an overall ceiling.
  */
 export const signInRateLimiter = [
-  createRateLimiter({ windowMs: AUTH_WINDOW_MS, max: 60, message: AUTH_MESSAGE }),
-  createRateLimiter({ windowMs: AUTH_WINDOW_MS, max: 10, message: AUTH_MESSAGE, onlyFailures: true }),
+  createRateLimiter({ windowMs: AUTH_WINDOW_MS, max: 150, message: AUTH_MESSAGE, shared: "sign-in" }),
+  createRateLimiter({ windowMs: AUTH_WINDOW_MS, max: 10, message: AUTH_MESSAGE, onlyFailures: true, shared: "sign-in-failed" }),
 ];
 
 /** Its own count, so a busy coming-soon page on shared Wi-Fi can't lock anyone out of signing in. */
@@ -93,8 +129,9 @@ export const publicInterestRateLimiter = createRateLimiter({
 /** Requests that send or check an emailed code, away from the sign-in limit. */
 export const emailCodeRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
-  max: process.env.NODE_ENV === "test" ? 100_000 : 20,
+  max: process.env.NODE_ENV === "test" ? 100_000 : 60,
   message: { error: "Too many attempts. Please try again later." },
+  shared: "email-code",
 });
 
 /** Pages the Eki app opens, checking the app's signed pass. Its own count: opening a checkout must not use up a network's sign-in attempts. */
@@ -170,4 +207,21 @@ export const giftCardRedeemRateLimiter = createRateLimiter({
   windowMs: 60 * 1000,
   max: process.env.NODE_ENV === "test" ? 100_000 : 10,
   message: { error: "Too many redemption attempts, please try again later." },
+  shared: "gift-card",
+});
+
+/** Guest checkout holds stock and opens a payment page, so one network can't empty a shop's shelves by starting orders. */
+export const guestCheckoutRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: process.env.NODE_ENV === "test" ? 100_000 : 40,
+  message: { error: "Too many orders from this network right now. Please try again in a minute." },
+});
+
+/** Showing someone's phone or email in Admin. Plenty for support work, far too few to copy the customer list. */
+export const revealContactRateLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: process.env.NODE_ENV === "test" ? 100_000 : 60,
+  message: { error: "You've opened a lot of contact details in the last hour. Please try again later." },
+  who: personOrNetwork,
+  shared: "reveal-contact",
 });

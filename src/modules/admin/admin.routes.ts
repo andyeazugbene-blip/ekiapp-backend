@@ -24,6 +24,7 @@ import {
   getContentAsset, getContentReadUrl, getContentReviewCounts, listContentReviewQueue,
   listIdentityDocuments, moderateContentAsset,
 } from "../uploads/content-review.controller";
+import { revealContactRateLimiter } from "../../middlewares/rate-limit";
 import { require2fa } from "../../middlewares/require-2fa";
 import { adminHomeCookRouter } from "../home-cook/home-cook.routes";
 import { listAuditLogsV2, getAuditLogFacets, exportAuditLogs } from "./admin-audit-logs.controller";
@@ -360,9 +361,9 @@ adminRouter.get("/dashboard/action-centre", asyncHandler(getActionCentre));
 // Global search: any admin; results are filtered per entity by the admin's read permissions.
 adminRouter.get("/search", asyncHandler(searchAdmin));
 // Test-record isolation (handbook 2.1 L139): flag/unflag QA data, reason required, audited.
-adminRouter.patch("/users/:id/test-flag", asyncHandler(requireAdminPermission("users.mutate")), asyncHandler(setTestFlag("user")));
-adminRouter.patch("/vendors/:id/test-flag", asyncHandler(requireAdminPermission("vendors.mutate")), asyncHandler(setTestFlag("vendor")));
-adminRouter.patch("/orders/:id/test-flag", asyncHandler(requireAdminPermission("orders.mutate")), asyncHandler(setTestFlag("order")));
+adminRouter.patch("/users/:id/test-flag", asyncHandler(requireAdminPermission("users.mutate")), asyncHandler(require2fa), asyncHandler(setTestFlag("user")));
+adminRouter.patch("/vendors/:id/test-flag", asyncHandler(requireAdminPermission("vendors.mutate")), asyncHandler(require2fa), asyncHandler(setTestFlag("vendor")));
+adminRouter.patch("/orders/:id/test-flag", asyncHandler(requireAdminPermission("orders.mutate")), asyncHandler(require2fa), asyncHandler(setTestFlag("order")));
 adminRouter.get("/dashboard", asyncHandler(requireAdminPermission("dashboard.read")), asyncHandler(getAdminDashboard));
 adminRouter.get("/analytics", asyncHandler(requireAdminPermission("analytics.read")), asyncHandler(getAdminAnalytics));
 // Canonical revenue chart endpoint. /revenue is kept as an alias.
@@ -460,30 +461,30 @@ adminRouter.post("/community-campaigns/:id/issue-notes", asyncHandler(requireAdm
 adminRouter.post("/community-campaigns/:id/cancel", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(require2fa), asyncHandler(adminCancelCampaign));
 adminRouter.get("/community-campaigns/:id/contributions", asyncHandler(requireAdminPermission("community_buy.read")), asyncHandler(adminListCampaignContributions));
 adminRouter.get("/community-buy/organisers/pending", asyncHandler(requireAdminPermission("community_buy.read")), asyncHandler(adminListPendingOrganisers));
-adminRouter.post("/community-buy/organisers/:id/verify", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(adminVerifyOrganiser));
+adminRouter.post("/community-buy/organisers/:id/verify", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(require2fa), asyncHandler(adminVerifyOrganiser));
 // Stripe Connect production hardening — read-only from the admin's
 // perspective (no business-state mutation), but still a real live Stripe
 // API call an admin is directing, so gated + audited like the mutate
 // actions above rather than the plain .read list/detail routes.
 adminRouter.get("/community-buy/organisers/:id/stripe-connect/status", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(adminGetOrganiserStripeConnectStatus));
 adminRouter.get("/community-buy/suppliers/pending", asyncHandler(requireAdminPermission("community_buy.read")), asyncHandler(adminListPendingSuppliers));
-adminRouter.post("/community-buy/suppliers/:id/verify", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(adminVerifySupplier));
+adminRouter.post("/community-buy/suppliers/:id/verify", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(require2fa), asyncHandler(adminVerifySupplier));
 adminRouter.get("/community-buy/refunds", asyncHandler(requireAdminPermission("community_buy.read")), asyncHandler(adminListRefunds));
 adminRouter.post("/community-buy/refunds/:id/requery", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(require2fa), asyncHandler(adminRequeryRefund));
 adminRouter.post("/community-buy/refunds/:id/escalate", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(require2fa), asyncHandler(adminEscalateRefund));
 adminRouter.get("/community-buy/extension-requests", asyncHandler(requireAdminPermission("community_buy.read")), asyncHandler(adminListExtensionRequests));
-adminRouter.post("/community-buy/extension-requests/:id/approve", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(adminApproveExtension));
+adminRouter.post("/community-buy/extension-requests/:id/approve", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(require2fa), asyncHandler(adminApproveExtension));
 adminRouter.post("/community-buy/extension-requests/:id/reject", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(adminRejectExtension));
 // Phase 4 (cancellation under review) — approve is 2FA-free but can be
 // four-eyes-gated via AdminApprovalRule("community_buy.cancellation_approval"),
 // same as supplier-payment/organiser-payout release.
 adminRouter.get("/community-buy/cancellation-requests", asyncHandler(requireAdminPermission("community_buy.read")), asyncHandler(adminListCancellationRequests));
-adminRouter.post("/community-buy/cancellation-requests/:id/approve", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(adminApproveCancellation));
+adminRouter.post("/community-buy/cancellation-requests/:id/approve", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(require2fa), asyncHandler(adminApproveCancellation));
 adminRouter.post("/community-buy/cancellation-requests/:id/reject", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(adminRejectCancellation));
 // Phase 5 (organiser<->supplier negotiation) — Eki's review queue for
 // supplier-submitted proposals, gating them before the organiser ever sees one.
 adminRouter.get("/community-buy/supplier-proposals", asyncHandler(requireAdminPermission("community_buy.read")), asyncHandler(adminListSupplierProposals));
-adminRouter.post("/community-buy/supplier-proposals/:id/approve", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(adminApproveSupplierProposal));
+adminRouter.post("/community-buy/supplier-proposals/:id/approve", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(require2fa), asyncHandler(adminApproveSupplierProposal));
 adminRouter.post("/community-buy/supplier-proposals/:id/request-changes", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(adminRequestSupplierProposalChanges));
 adminRouter.get("/community-buy/supplier-payments", asyncHandler(requireAdminPermission("community_buy.read")), asyncHandler(adminListSupplierPayments));
 adminRouter.get("/community-buy/supplier-payments/aggregate", asyncHandler(requireAdminPermission("community_buy.read")), asyncHandler(adminGetSupplierPaymentAggregate));
@@ -566,7 +567,7 @@ adminRouter.get("/ledger/reconciliation-runs/:id", asyncHandler(requireAdminPerm
 adminRouter.post("/ledger/reconciliation-runs", asyncHandler(requireAdminPermission("payments.mutate")), asyncHandler(adminRunReconciliation));
 adminRouter.post("/ledger/community-buy-reconciliation-runs", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(adminRunCommunityBuyReconciliation));
 adminRouter.get("/ledger/differences", asyncHandler(requireAdminPermission("audit.read")), asyncHandler(adminListOpenDifferences));
-adminRouter.post("/ledger/differences/:id/resolve", asyncHandler(requireAdminPermission("payments.mutate")), asyncHandler(adminResolveReconciliationDifference));
+adminRouter.post("/ledger/differences/:id/resolve", asyncHandler(requireAdminPermission("payments.mutate")), asyncHandler(require2fa), asyncHandler(adminResolveReconciliationDifference));
 
 // Duplicate-payment / financial-inconsistency queue (architecture doc §15.3).
 adminRouter.post("/payment-anomalies/scan", asyncHandler(requireAdminPermission("reports.mutate")), asyncHandler(adminScanPaymentAnomalies));
@@ -586,25 +587,25 @@ adminRouter.post("/fulfilment-delays/:id/escalate", asyncHandler(requireAdminPer
 adminRouter.get("/community-campaigns/:id/fulfilment-events", asyncHandler(requireAdminPermission("community_buy.read")), asyncHandler(adminGetFulfilmentEvents));
 adminRouter.get("/community-buy/organisers", asyncHandler(requireAdminPermission("community_buy.read")), asyncHandler(adminListVerifiedOrganisers));
 adminRouter.post("/community-buy/organisers/:id/restrict", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(adminRestrictOrganiser));
-adminRouter.post("/community-buy/organisers/:id/unrestrict", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(adminUnrestrictOrganiser));
+adminRouter.post("/community-buy/organisers/:id/unrestrict", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(require2fa), asyncHandler(adminUnrestrictOrganiser));
 adminRouter.get("/community-buy/suppliers", asyncHandler(requireAdminPermission("community_buy.read")), asyncHandler(adminListVerifiedSuppliers));
 adminRouter.post("/community-buy/suppliers/:id/restrict", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(adminRestrictSupplier));
-adminRouter.post("/community-buy/suppliers/:id/unrestrict", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(adminUnrestrictSupplier));
+adminRouter.post("/community-buy/suppliers/:id/unrestrict", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(require2fa), asyncHandler(adminUnrestrictSupplier));
 // Community Buy Workstream 1 — admin actions on the new, no-Vendor-required
 // SupplierAccount (distinct from /community-buy/suppliers above, which
 // still operates on the legacy Vendor-keyed SupplierProfile).
 adminRouter.get("/approvals-queue", asyncHandler(requireAdminPermission("community_buy.read")), asyncHandler(adminListReviewRequests));
 adminRouter.get("/approvals-queue/demand", asyncHandler(requireAdminPermission("community_buy.read")), asyncHandler(adminListDemandRequests));
 adminRouter.get("/approvals-queue/:id", asyncHandler(requireAdminPermission("community_buy.read")), asyncHandler(adminGetReviewRequest));
-adminRouter.post("/approvals-queue/:id/approve", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(adminApproveReviewRequest));
+adminRouter.post("/approvals-queue/:id/approve", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(require2fa), asyncHandler(adminApproveReviewRequest));
 adminRouter.post("/approvals-queue/:id/request-information", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(adminRequestReviewInformation));
 adminRouter.post("/approvals-queue/:id/reject", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(adminRejectReviewRequest));
 adminRouter.get("/community-buy/supplier-accounts", asyncHandler(requireAdminPermission("community_buy.read")), asyncHandler(adminListSupplierAccounts));
 adminRouter.get("/community-buy/supplier-accounts/:id", asyncHandler(requireAdminPermission("community_buy.read")), asyncHandler(adminGetSupplierAccount));
 adminRouter.post("/community-buy/supplier-accounts/:id/reject", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(adminRejectSupplierAccount));
-adminRouter.post("/community-buy/supplier-accounts/:id/approve", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(adminApproveSupplierAccount));
+adminRouter.post("/community-buy/supplier-accounts/:id/approve", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(require2fa), asyncHandler(adminApproveSupplierAccount));
 adminRouter.post("/community-buy/supplier-accounts/:id/restrict", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(adminRestrictSupplierAccount));
-adminRouter.post("/community-buy/supplier-accounts/:id/unrestrict", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(adminUnrestrictSupplierAccount));
+adminRouter.post("/community-buy/supplier-accounts/:id/unrestrict", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(require2fa), asyncHandler(adminUnrestrictSupplierAccount));
 // M5 (spec §6.4, §10.1/§10.2 step 6) — request-information mirrors restrict's severity (no 2FA); suspend/close are harder to reverse (close is permanent) and always revoke data access, so both require 2FA like revoke-data-access below.
 adminRouter.post("/community-buy/supplier-accounts/:id/request-information", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(adminRequestSupplierInformation));
 adminRouter.post("/community-buy/supplier-accounts/:id/suspend", asyncHandler(requireAdminPermission("community_buy.mutate")), asyncHandler(require2fa), asyncHandler(adminSuspendSupplierAccount));
@@ -621,15 +622,15 @@ adminRouter.patch("/community-buy/support-cases/:id", asyncHandler(requireAdminP
 // Listings
 adminRouter.get("/users", asyncHandler(requireAdminPermission("users.read")), asyncHandler(listUsers));
 adminRouter.get("/users/:id", asyncHandler(requireAdminPermission("users.read")), asyncHandler(getUser));
-adminRouter.post("/users/:id/reveal-contact", asyncHandler(requireAdminPermission("users.read")), asyncHandler(revealUserContact));
-adminRouter.post("/vendors/:id/reveal-contact", asyncHandler(requireAdminPermission("vendors.read")), asyncHandler(revealVendorContact));
-adminRouter.post("/community-buy/supplier-accounts/:id/reveal-contact", asyncHandler(requireAdminPermission("community_buy.read")), asyncHandler(revealSupplierContact));
+adminRouter.post("/users/:id/reveal-contact", revealContactRateLimiter, asyncHandler(requireAdminPermission("users.read")), asyncHandler(revealUserContact));
+adminRouter.post("/vendors/:id/reveal-contact", revealContactRateLimiter, asyncHandler(requireAdminPermission("vendors.read")), asyncHandler(revealVendorContact));
+adminRouter.post("/community-buy/supplier-accounts/:id/reveal-contact", revealContactRateLimiter, asyncHandler(requireAdminPermission("community_buy.read")), asyncHandler(revealSupplierContact));
 adminRouter.get("/vendors/stats", asyncHandler(requireAdminPermission("vendors.read")), asyncHandler(getVendorStats));
 adminRouter.get("/vendors", asyncHandler(requireAdminPermission("vendors.read")), asyncHandler(listVendors));
 adminRouter.get("/vendors/:id/stripe-status", asyncHandler(requireAdminPermission("vendors.read")), asyncHandler(getVendorStripeStatus));
 adminRouter.post("/vendors/:id/stripe-reminder", asyncHandler(requireAdminPermission("verification.mutate")), asyncHandler(sendVendorStripeReminder));
 adminRouter.get("/vendors/:id", asyncHandler(requireAdminPermission("vendors.read")), asyncHandler(getVendor));
-adminRouter.patch("/vendors/:id", asyncHandler(requireAdminPermission("vendors.mutate")), asyncHandler(updateVendor));
+adminRouter.patch("/vendors/:id", asyncHandler(requireAdminPermission("vendors.mutate")), asyncHandler(require2fa), asyncHandler(updateVendor));
 adminRouter.get("/users/:id/notes", asyncHandler(requireAdminPermission("users.read")), asyncHandler(listNotes("User")));
 adminRouter.post("/users/:id/notes", asyncHandler(requireAdminPermission("users.mutate")), asyncHandler(addNote("User")));
 adminRouter.get("/users/:id/timeline", asyncHandler(requireAdminPermission("users.read")), asyncHandler(accountTimeline("User")));
@@ -638,8 +639,8 @@ adminRouter.post("/vendors/:id/notes", asyncHandler(requireAdminPermission("vend
 adminRouter.get("/vendors/:id/timeline", asyncHandler(requireAdminPermission("vendors.read")), asyncHandler(accountTimeline("Vendor")));
 adminRouter.get("/vendors/:id/close-check", asyncHandler(requireAdminPermission("vendors.read")), asyncHandler(checkVendorClose));
 adminRouter.post("/vendors/:id/close", asyncHandler(requireAdminPermission("vendors.mutate")), asyncHandler(require2fa), asyncHandler(closeVendor));
-adminRouter.post("/vendors/bulk-approve", asyncHandler(requireAdminPermission("vendors.mutate")), asyncHandler(bulkApproveVendors));
-adminRouter.post("/vendors/bulk-reject", asyncHandler(requireAdminPermission("vendors.mutate")), asyncHandler(bulkRejectVendors));
+adminRouter.post("/vendors/bulk-approve", asyncHandler(requireAdminPermission("vendors.mutate")), asyncHandler(require2fa), asyncHandler(bulkApproveVendors));
+adminRouter.post("/vendors/bulk-reject", asyncHandler(requireAdminPermission("vendors.mutate")), asyncHandler(require2fa), asyncHandler(bulkRejectVendors));
 adminRouter.post("/vendors/bulk-suspend", asyncHandler(requireAdminPermission("vendors.mutate")), asyncHandler(require2fa), asyncHandler(bulkSuspendVendors));
 adminRouter.post("/vendors/invite", asyncHandler(requireAdminPermission("vendors.mutate")), asyncHandler(inviteVendor));
 adminRouter.get("/products", asyncHandler(requireAdminPermission("products.read")), asyncHandler(listProducts));
@@ -705,8 +706,8 @@ adminRouter.post("/roles/:id/assignments", asyncHandler(requireAdminPermission("
 adminRouter.delete("/role-assignments/:id", asyncHandler(requireAdminPermission("roles.mutate")), asyncHandler(require2fa), asyncHandler(removeAdminRoleAssignment));
 
 // Vendor moderation
-adminRouter.patch("/vendors/:id/approve", asyncHandler(requireAdminPermission("vendors.mutate")), asyncHandler(approveVendor));
-adminRouter.patch("/vendors/:id/reject", asyncHandler(requireAdminPermission("vendors.mutate")), asyncHandler(rejectVendor));
+adminRouter.patch("/vendors/:id/approve", asyncHandler(requireAdminPermission("vendors.mutate")), asyncHandler(require2fa), asyncHandler(approveVendor));
+adminRouter.patch("/vendors/:id/reject", asyncHandler(requireAdminPermission("vendors.mutate")), asyncHandler(require2fa), asyncHandler(rejectVendor));
 
 // Product moderation
 adminRouter.patch("/products/:id/approve", asyncHandler(requireAdminPermission("products.mutate")), asyncHandler(approveProduct));
@@ -730,11 +731,11 @@ adminRouter.patch("/payout-requests/:id/reject", asyncHandler(requireAdminPermis
 // Verification document review
 adminRouter.get("/verifications", asyncHandler(requireAdminPermission("verification.read")), asyncHandler(adminListVerificationQueue));
 adminRouter.get("/verifications/:id", asyncHandler(requireAdminPermission("verification.read")), asyncHandler(adminGetVerificationReview));
-adminRouter.patch("/verifications/:id/approve", asyncHandler(requireAdminPermission("verification.mutate")), asyncHandler(adminApproveVerificationReview));
-adminRouter.patch("/verifications/:id/reject", asyncHandler(requireAdminPermission("verification.mutate")), asyncHandler(adminRejectVerificationReview));
-adminRouter.delete("/verifications/:id/files", asyncHandler(requireAdminPermission("verification.mutate")), asyncHandler(adminDeleteVerificationFiles));
+adminRouter.patch("/verifications/:id/approve", asyncHandler(requireAdminPermission("verification.mutate")), asyncHandler(require2fa), asyncHandler(adminApproveVerificationReview));
+adminRouter.patch("/verifications/:id/reject", asyncHandler(requireAdminPermission("verification.mutate")), asyncHandler(require2fa), asyncHandler(adminRejectVerificationReview));
+adminRouter.delete("/verifications/:id/files", asyncHandler(requireAdminPermission("verification.mutate")), asyncHandler(require2fa), asyncHandler(adminDeleteVerificationFiles));
 adminRouter.get("/verification-documents", asyncHandler(requireAdminPermission("verification.read")), asyncHandler(adminListPendingDocuments));
-adminRouter.patch("/verification-documents/:id/review", asyncHandler(requireAdminPermission("verification.mutate")), asyncHandler(adminReviewDocument));
+adminRouter.patch("/verification-documents/:id/review", asyncHandler(requireAdminPermission("verification.mutate")), asyncHandler(require2fa), asyncHandler(adminReviewDocument));
 adminRouter.get("/uploads", asyncHandler(requireAdminPermission("verification.read")), asyncHandler(adminListUploads));
 adminRouter.get("/uploads/:id/read-url", asyncHandler(requireAdminPermission("verification.read")), asyncHandler(adminGetUploadReadUrl));
 
@@ -747,15 +748,15 @@ adminRouter.post("/delivery-zones/fix-currencies", asyncHandler(requireAdminPerm
 
 // Promo code management
 adminRouter.get("/promo-codes", asyncHandler(requireAdminPermission("promos.read")), asyncHandler(adminListPromoCodes));
-adminRouter.post("/promo-codes", asyncHandler(requireAdminPermission("promos.mutate")), asyncHandler(adminCreatePromoCode));
-adminRouter.patch("/promo-codes/:id", asyncHandler(requireAdminPermission("promos.mutate")), asyncHandler(adminUpdatePromoCode));
+adminRouter.post("/promo-codes", asyncHandler(requireAdminPermission("promos.mutate")), asyncHandler(require2fa), asyncHandler(adminCreatePromoCode));
+adminRouter.patch("/promo-codes/:id", asyncHandler(requireAdminPermission("promos.mutate")), asyncHandler(require2fa), asyncHandler(adminUpdatePromoCode));
 
 // Subscription plan management
 adminRouter.get("/subscription-plans", asyncHandler(requireAdminPermission("subscriptions.read")), asyncHandler(listAdminPlans));
-adminRouter.post("/subscription-plans", asyncHandler(requireAdminPermission("subscriptions.mutate")), asyncHandler(upsertAdminPlan));
-adminRouter.patch("/subscription-plans/:plan", asyncHandler(requireAdminPermission("subscriptions.mutate")), asyncHandler(upsertAdminPlan));
-adminRouter.delete("/subscription-plans/:id", asyncHandler(requireAdminPermission("subscriptions.mutate")), asyncHandler(deleteAdminPlan));
-adminRouter.patch("/vendors/:id/seller-plan", asyncHandler(requireAdminPermission("subscriptions.mutate")), asyncHandler(assignVendorPlan));
+adminRouter.post("/subscription-plans", asyncHandler(requireAdminPermission("subscriptions.mutate")), asyncHandler(require2fa), asyncHandler(upsertAdminPlan));
+adminRouter.patch("/subscription-plans/:plan", asyncHandler(requireAdminPermission("subscriptions.mutate")), asyncHandler(require2fa), asyncHandler(upsertAdminPlan));
+adminRouter.delete("/subscription-plans/:id", asyncHandler(requireAdminPermission("subscriptions.mutate")), asyncHandler(require2fa), asyncHandler(deleteAdminPlan));
+adminRouter.patch("/vendors/:id/seller-plan", asyncHandler(requireAdminPermission("subscriptions.mutate")), asyncHandler(require2fa), asyncHandler(assignVendorPlan));
 
 // Review moderation
 adminRouter.get("/reviews", asyncHandler(requireAdminPermission("reviews.read")), asyncHandler(adminListReviews));
@@ -787,7 +788,7 @@ adminRouter.get("/stripe-disputes", asyncHandler(requireAdminPermission("dispute
 adminRouter.patch("/stripe-disputes/:id/review", asyncHandler(requireAdminPermission("disputes.mutate")), asyncHandler(adminReviewStripeDispute));
 
 // Trust score management
-adminRouter.patch("/users/:id/trust-score", asyncHandler(requireAdminPermission("users.mutate")), asyncHandler(adminAdjustTrustScore));
+adminRouter.patch("/users/:id/trust-score", asyncHandler(requireAdminPermission("users.mutate")), asyncHandler(require2fa), asyncHandler(adminAdjustTrustScore));
 adminRouter.patch("/users/:id/suspend", asyncHandler(requireAdminPermission("users.mutate")), asyncHandler(require2fa), asyncHandler(suspendUser));
 adminRouter.patch("/users/:id/unsuspend", asyncHandler(requireAdminPermission("users.mutate")), asyncHandler(require2fa), asyncHandler(unsuspendUser));
 adminRouter.delete("/users/:id", asyncHandler(requireAdminPermission("users.mutate")), asyncHandler(require2fa), asyncHandler(deleteUser));

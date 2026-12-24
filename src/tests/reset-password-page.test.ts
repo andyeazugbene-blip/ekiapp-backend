@@ -8,7 +8,7 @@ import { prisma } from "../lib/prisma";
 const TOKEN = "a".repeat(64);
 const HOUR = 60 * 60 * 1000;
 const open = (query: string) => request(app).get(`/reset-password${query}`);
-const row = (over: object) => vi.spyOn(prisma.passwordResetToken, "findUnique").mockResolvedValue({ usedAt: null, expiresAt: new Date(Date.now() + HOUR), ...over } as never);
+const row = (over: object) => vi.spyOn(prisma.passwordResetToken, "findFirst").mockResolvedValue({ usedAt: null, expiresAt: new Date(Date.now() + HOUR), ...over } as never);
 const shows = (html: string, id: string) => new RegExp(`id="${id}">`).test(html);
 
 beforeEach(() => vi.restoreAllMocks());

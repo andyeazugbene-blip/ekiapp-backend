@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
+import { fileLinks, isWebLink } from "../../shared/utils/file-links";
 import { recordAudit } from "../../shared/utils/audit";
 import { organiserSupplierService } from "./organiser-supplier.service";
 import { supplierAccountService } from "./supplier-account.service";
@@ -145,7 +146,7 @@ export async function reportFulfilmentProblem(request: Request, response: Respon
   const userId = requireUserId(request);
   const description = request.body?.description;
   if (typeof description !== "string" || !description.trim()) throw new AppError("description is required", 400);
-  const evidenceUrls = Array.isArray(request.body?.evidenceUrls) ? request.body.evidenceUrls : undefined;
+  const evidenceUrls = fileLinks(request.body?.evidenceUrls);
   const supportCase = await campaignFulfilmentService.reportFulfilmentProblem(userId, requireIdParam(request), description, evidenceUrls);
   response.status(201).json({ supportCase });
 }
@@ -879,7 +880,7 @@ export async function reportFulfilmentException(request: Request, response: Resp
 export async function addFulfilmentEvidence(request: Request, response: Response): Promise<void> {
   const acting = await resolveActingSupplier(requireUserId(request));
   const url = request.body?.url;
-  if (typeof url !== "string" || !/^https?:\/\//.test(url)) throw new AppError("A valid file link is required", 400);
+  if (!isWebLink(url)) throw new AppError("A valid file link is required", 400);
   const result = acting.kind === "vendor"
     ? await campaignFulfilmentService.addEvidenceForVendor(acting.vendorId, requireIdParam(request), url)
     : await campaignFulfilmentService.addEvidenceForAccount(acting.userId, requireIdParam(request), url);
@@ -951,7 +952,7 @@ export async function createSupportCase(request: Request, response: Response): P
   const userId = requireUserId(request);
   const caseType = request.body?.caseType;
   if (!VALID_CASE_TYPES.includes(caseType)) throw new AppError("Unknown case type", 400);
-  const evidenceUrls = Array.isArray(request.body?.evidenceUrls) ? request.body.evidenceUrls.filter((u: unknown) => typeof u === "string") : undefined;
+  const evidenceUrls = fileLinks(request.body?.evidenceUrls);
   const supportCase = await supportCaseService.create(userId, requireIdParam(request), {
     caseType,
     description: request.body?.description,

@@ -9,6 +9,7 @@ import { enqueueEmail } from "../../lib/email-queue";
 import { emailTemplates } from "../../lib/email-templates";
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
+import { storedToken } from "../../shared/utils/link-token";
 import { recordAudit, requireAuditReason } from "../../shared/utils/audit";
 import { authService } from "../auth/auth.service";
 import { adminRolesService, permissionMatches } from "./admin-roles.service";
@@ -154,7 +155,7 @@ export const adminTeamService = {
         data: { email, name, role: UserRole.ADMIN, password: null, emailVerifiedAt: new Date() },
       });
       await tx.adminRoleAssignment.create({ data: { roleId: role.id, userId: created.id } });
-      await tx.passwordResetToken.create({ data: { userId: created.id, token, expiresAt } });
+      await tx.passwordResetToken.create({ data: { userId: created.id, token: storedToken(token), expiresAt } });
       return created;
     });
 

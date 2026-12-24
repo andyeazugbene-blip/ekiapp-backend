@@ -25,7 +25,7 @@ vi.mock("../lib/prisma", () => ({
     deliveryOtp: { findUnique: vi.fn(), update: vi.fn() },
     smsDelivery: { create: vi.fn() },
     $transaction: vi.fn(async (fn: any) => fn({
-      order: { update: vi.fn() },
+      order: { update: vi.fn(), updateMany: vi.fn(async () => ({ count: 1 })) },
       user: { update: vi.fn() },
     })),
   },

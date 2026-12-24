@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 
 import { prisma } from "../../lib/prisma";
+import { tokenLookup } from "../../shared/utils/link-token";
 import { headers, page } from "../public-stores/group-pages";
 
 const LINE = "Your Eki account";
@@ -9,8 +10,9 @@ type LinkState = "ready" | "used" | "expired" | "missing";
 
 /** Looks at the link without using it up: mail apps often open links by themselves first. */
 async function linkState(token: unknown): Promise<LinkState> {
-  if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) return "missing";
-  const row = await prisma.passwordResetToken.findUnique({ where: { token }, select: { usedAt: true, expiresAt: true } });
+  const lookup = tokenLookup(token);
+  if (!lookup) return "missing";
+  const row = await prisma.passwordResetToken.findFirst({ where: { token: lookup }, select: { usedAt: true, expiresAt: true } });
   if (!row) return "missing";
   if (row.usedAt) return "used";
   return row.expiresAt < new Date() ? "expired" : "ready";

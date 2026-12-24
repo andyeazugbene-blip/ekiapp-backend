@@ -13,6 +13,8 @@ import { emailTemplates } from "../../lib/email-templates";
 import { logger } from "../../lib/logger";
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
+import { storedToken, tokenLookup } from "../../shared/utils/link-token";
+import { allowance } from "../../shared/utils/shared-count";
 import { communicationService } from "../communications/communication.service";
 import { referralsService } from "../referrals/referrals.service";
 import { buildVendorShareUrl } from "../vendors/vendors.service";
@@ -34,6 +36,11 @@ const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 minutes
 
 const JWT_SIGN_OPTIONS: SignOptions = { algorithm: "HS256", expiresIn: env.jwtExpiresIn as string & SignOptions["expiresIn"] };
+/** Admins can see and change everything, so a copied admin session has to stop working the same day. */
+const ADMIN_SIGN_OPTIONS: SignOptions = { algorithm: "HS256", expiresIn: env.adminJwtExpiresIn as string & SignOptions["expiresIn"] };
+/** Compared against when there is no account or no password, so the answer takes as long either way. */
+const NO_ACCOUNT_HASH = "$2b$12$C6UzMDM.H6dfI/f/IKcEeO7ZBrF5s1sZ1p0kqk0Y7vWmXo9bq1y6K";
+const SUSPENDED = "Your account has been suspended. Contact support.";
 
 type AuthUserRecord = {
   id: string;
@@ -78,7 +85,7 @@ interface AuthRequestMeta {
 
 function signToken(user: { id: string; role: UserRole; email: string; tokenVersion: number }): string {
   const payload: JwtPayload = { sub: user.id, role: user.role, email: user.email, tv: user.tokenVersion };
-  return jwt.sign(payload as object, env.jwtSecret, JWT_SIGN_OPTIONS);
+  return jwt.sign(payload as object, env.jwtSecret, user.role === UserRole.ADMIN ? ADMIN_SIGN_OPTIONS : JWT_SIGN_OPTIONS);
 }
 
 function isUniqueViolation(error: unknown, field: string): boolean {
@@ -290,7 +297,7 @@ export const authService = {
     await prisma.emailVerificationToken.create({
       data: {
         userId: user.id,
-        token: verificationToken,
+        token: storedToken(verificationToken),
         expiresAt: verificationExpiry,
       },
     }).catch((err: unknown) => {
@@ -308,10 +315,11 @@ export const authService = {
 
     // Do not reveal whether email exists
     if (!user) {
+      await bcrypt.compare(input.password, NO_ACCOUNT_HASH);
       throw new AppError("Invalid credentials", 401);
     }
 
-    if (user.isSuspended) {
+    const refuseSuspended = async (): Promise<never> => {
       await writeAuditLogSafe({
         actorId: user.id,
         action: "LOGIN_BLOCKED_SUSPENDED",
@@ -323,8 +331,8 @@ export const authService = {
           reason: user.suspendedReason ?? null,
         },
       });
-      throw new AppError("Your account has been suspended. Contact support.", 423);
-    }
+      throw new AppError(SUSPENDED, 423);
+    };
 
     // Check account lockout
     if (user.lockedUntil && user.lockedUntil > new Date()) {
@@ -359,7 +367,8 @@ export const authService = {
     // the same generic "Invalid credentials" as a wrong password — never a
     // distinct error, which would let an attacker enumerate which accounts
     // are OAuth-only. bcrypt.compare would otherwise throw on a null hash.
-    const valid = user.password ? await bcrypt.compare(input.password, user.password) : false;
+    const matches = await bcrypt.compare(input.password, user.password ?? NO_ACCOUNT_HASH);
+    const valid = Boolean(user.password) && matches;
 
     if (!valid) {
       const shouldLock = tries >= MAX_FAILED_ATTEMPTS;
@@ -383,6 +392,9 @@ export const authService = {
 
       throw new AppError("Invalid credentials", 401);
     }
+
+    // Said only to someone who knows the password: otherwise anyone could ask which accounts are suspended.
+    if (user.isSuspended) await refuseSuspended();
 
     // Successful login: reset failed attempts, clear lockout, and opportunistic rehash.
     // user.password can't be null here — `valid` was only true above if it was checked against a real hash.
@@ -484,6 +496,12 @@ export const authService = {
       return { message: "If that email exists, a reset link has been sent." };
     }
 
+    // Counted for the account, so nobody can flood someone's inbox. The answer stays the same.
+    if (!(await allowance(`reset:${user.id}`, 5, 60 * 60_000))) {
+      logger.warn("Password reset email held back: too many asked for", { userId: user.id });
+      return { message: "If that email exists, a reset link has been sent." };
+    }
+
     // Invalidate any existing tokens for this user
     await prisma.passwordResetToken.updateMany({
       where: { userId: user.id, usedAt: null },
@@ -496,7 +514,7 @@ export const authService = {
     await prisma.passwordResetToken.create({
       data: {
         userId: user.id,
-        token,
+        token: storedToken(token),
         expiresAt,
       },
     });
@@ -516,9 +534,8 @@ export const authService = {
   },
 
   async resetPassword(input: ResetPasswordInput): Promise<{ message: string }> {
-    const resetToken = await prisma.passwordResetToken.findUnique({
-      where: { token: input.token },
-    });
+    const lookup = tokenLookup(input.token);
+    const resetToken = lookup ? await prisma.passwordResetToken.findFirst({ where: { token: lookup } }) : null;
 
     if (!resetToken) {
       throw new AppError("Invalid or expired reset token", 400);
@@ -535,8 +552,11 @@ export const authService = {
     const passwordHash = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
 
     // Increment tokenVersion to invalidate all existing JWTs
-    await prisma.$transaction([
-      prisma.user.update({
+    await prisma.$transaction(async (tx) => {
+      // The link works once, even when it is sent twice at the same moment.
+      const used = await tx.passwordResetToken.updateMany({ where: { id: resetToken.id, usedAt: null }, data: { usedAt: new Date() } });
+      if (used.count !== 1) throw new AppError("Reset token already used", 400);
+      await tx.user.update({
         where: { id: resetToken.userId },
         data: {
           password: passwordHash,
@@ -544,12 +564,8 @@ export const authService = {
           failedLoginAttempts: 0,
           lockedUntil: null,
         },
-      }),
-      prisma.passwordResetToken.update({
-        where: { id: resetToken.id },
-        data: { usedAt: new Date() },
-      }),
-    ]);
+      });
+    });
 
     // The link went to the account's email and every old session is now signed
     // out, so whoever is left owns the address.
@@ -561,7 +577,8 @@ export const authService = {
   },
 
   async verifyEmail(token: string): Promise<{ message: string }> {
-    const record = await prisma.emailVerificationToken.findUnique({ where: { token } });
+    const lookup = tokenLookup(token);
+    const record = lookup ? await prisma.emailVerificationToken.findFirst({ where: { token: lookup } }) : null;
     if (!record) throw new AppError("Invalid verification token", 400);
     if (record.usedAt) throw new AppError("Token already used", 400);
     if (record.expiresAt < new Date()) throw new AppError("Verification token expired", 400);

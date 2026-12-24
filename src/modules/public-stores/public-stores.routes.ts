@@ -2,7 +2,7 @@ import { postOrderMessage, postQuestionReply } from "./ask-seller";
 import { Router } from "express";
 
 import { optionalAuthenticate } from "../../middlewares/authenticate";
-import { appPassRateLimiter, emailCodeRateLimiter, paymentsRateLimiter, pollVoteRateLimiter } from "../../middlewares/rate-limit";
+import { appPassRateLimiter, emailCodeRateLimiter, guestCheckoutRateLimiter, paymentsRateLimiter, pollVoteRateLimiter } from "../../middlewares/rate-limit";
 import { launchSettingsService } from "../admin/launch-settings.service";
 import { asyncHandler } from "../../shared/utils/async-handler";
 import {
@@ -79,8 +79,8 @@ privateLinksRouter.get("/bookings/:token/calendar.ics", asyncHandler(getBookingC
  */
 export const publicStoresRouter = Router();
 
-publicStoresRouter.post("/order-lookup/request", asyncHandler(requestGlobalPublicStoreOrderLookup));
-publicStoresRouter.post("/order-lookup/verify", asyncHandler(verifyGlobalPublicStoreOrderLookup));
+publicStoresRouter.post("/order-lookup/request", emailCodeRateLimiter, asyncHandler(requestGlobalPublicStoreOrderLookup));
+publicStoresRouter.post("/order-lookup/verify", emailCodeRateLimiter, asyncHandler(verifyGlobalPublicStoreOrderLookup));
 publicStoresRouter.post("/follow/remove", asyncHandler(removeWebStoreFollow));
 publicStoresRouter.post("/:slug/follow/request", emailCodeRateLimiter, asyncHandler(requestWebStoreFollow));
 publicStoresRouter.post("/:slug/follow/confirm", emailCodeRateLimiter, asyncHandler(confirmWebStoreFollow));
@@ -106,6 +106,6 @@ publicStoresRouter.get("/:slug/menu", optionalAuthenticate, asyncHandler(getPubl
 publicStoresRouter.post("/:slug/delivery/quote", asyncHandler(quotePublicDelivery));
 publicStoresRouter.post("/:slug/menu/quote", optionalAuthenticate, asyncHandler(quotePublicMeals));
 publicStoresRouter.post("/:slug/early-pass", appPassRateLimiter, asyncHandler(postEarlyPass));
-publicStoresRouter.post("/:slug/checkout", optionalAuthenticate, asyncHandler(createPublicStoreCheckoutSession));
-publicStoresRouter.post("/:slug/order-lookup/request", asyncHandler(requestPublicStoreOrderLookup));
-publicStoresRouter.post("/:slug/order-lookup/verify", asyncHandler(verifyPublicStoreOrderLookup));
+publicStoresRouter.post("/:slug/checkout", guestCheckoutRateLimiter, optionalAuthenticate, asyncHandler(createPublicStoreCheckoutSession));
+publicStoresRouter.post("/:slug/order-lookup/request", emailCodeRateLimiter, asyncHandler(requestPublicStoreOrderLookup));
+publicStoresRouter.post("/:slug/order-lookup/verify", emailCodeRateLimiter, asyncHandler(verifyPublicStoreOrderLookup));

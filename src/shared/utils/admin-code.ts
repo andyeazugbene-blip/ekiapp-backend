@@ -2,7 +2,9 @@ import bcrypt from "bcryptjs";
 import { authenticator } from "otplib";
 
 import { prisma } from "../../lib/prisma";
+import { logger } from "../../lib/logger";
 import { AppError } from "../errors/app-error";
+import { canSeal, isSealed, seal, unseal } from "./sealed-secret";
 
 /** Wrong codes allowed before the admin has to wait. Higher than for passwords, because one screen can send a few requests at once. */
 const MAX_TRIES = 10;
@@ -25,8 +27,12 @@ export async function checkAdminCode(record: CodeRecord, code: string, options: 
   });
   if (tried.count === 0) throw new AppError("Too many wrong codes. Wait 15 minutes, then try again.", 429, null, "2FA_LOCKED");
 
-  if (authenticator.check(code, record.secret)) {
-    await prisma.adminTwoFactor.updateMany({ where: { id: record.id }, data: clear });
+  const secret = unseal(record.secret);
+  if (secret === null) logger.error("Admin authenticator secret can't be read: check ADMIN_CODE_KEY. Backup codes still work.", { recordId: record.id });
+  if (secret && authenticator.check(code, secret)) {
+    // A secret saved before encryption was switched on is encrypted the next time it is used.
+    const upgrade = canSeal() && !isSealed(record.secret) ? { secret: seal(secret) } : {};
+    await prisma.adminTwoFactor.updateMany({ where: { id: record.id }, data: { ...clear, ...upgrade } });
     return "app";
   }
   if (!options.backup) return null;

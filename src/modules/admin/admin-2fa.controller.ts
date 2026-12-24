@@ -8,6 +8,7 @@ import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
 import { checkAdminCode } from "../../shared/utils/admin-code";
 import { recordAudit } from "../../shared/utils/audit";
+import { seal } from "../../shared/utils/sealed-secret";
 
 const BACKUP_CODE_COUNT = 10;
 const BCRYPT_ROUNDS = Math.max(
@@ -36,8 +37,8 @@ export async function setup2fa(request: Request, response: Response): Promise<vo
   // Upsert the record (not yet enabled)
   await prisma.adminTwoFactor.upsert({
     where: { userId },
-    create: { userId, secret, enabled: false },
-    update: { secret, enabled: false, backupCodes: [] },
+    create: { userId, secret: seal(secret), enabled: false },
+    update: { secret: seal(secret), enabled: false, backupCodes: [] },
   });
 
   response.status(200).json({ secret, otpauthUrl });

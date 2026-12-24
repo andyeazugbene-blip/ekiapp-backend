@@ -6,6 +6,7 @@ import { sendEmailDetailed } from "../../lib/email";
 import { emailTemplates } from "../../lib/email-templates";
 import { logger } from "../../lib/logger";
 import { AppError } from "../../shared/errors/app-error";
+import { allowCode } from "../../shared/utils/shared-count";
 
 const OTP_EXPIRY_MINUTES = 10;
 const MAX_ATTEMPTS = 5;
@@ -45,6 +46,8 @@ export const otpService = {
     if (!VALID_PURPOSES.includes(purpose)) {
       throw new AppError("Invalid purpose", 400);
     }
+
+    await allowCode(purpose, email);
 
     // Invalidate all existing unconsumed OTPs for this email+purpose
     await prisma.emailOtp.updateMany({

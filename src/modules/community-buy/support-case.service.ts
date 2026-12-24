@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { prisma } from "../../lib/prisma";
 import { logger } from "../../lib/logger";
 import { AppError } from "../../shared/errors/app-error";
+import { fileLinks } from "../../shared/utils/file-links";
 import { notificationsService } from "../notifications/notifications.service";
 
 /**
@@ -47,7 +48,7 @@ export const supportCaseService = {
         participantId: userId,
         caseType: input.caseType,
         description: input.description.trim(),
-        evidenceUrls: input.evidenceUrls ?? [],
+        evidenceUrls: fileLinks(input.evidenceUrls),
       },
     });
     return toCustomerSafeCase(supportCase);

@@ -1272,6 +1272,15 @@ model PaymentAnomaly {
   @@index([kind])
 }
 
+/// How often something was tried lately, shared by every copy of the server. `key` is a hash, never an email or address.
+model RequestCount {
+  key     String   @id
+  count   Int      @default(0)
+  resetAt DateTime
+
+  @@index([resetAt])
+}
+
 model PasswordResetToken {
   id        String    @id @default(cuid())
   userId    String
