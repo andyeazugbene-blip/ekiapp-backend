@@ -2,7 +2,7 @@ import crypto from "crypto";
 import { shareForStore } from "./share-results";
 import { giftCardPaidOn, holdGiftCard } from "../gift-cards/gift-card-payment";
 import { giftCardPaidUrl, readGiftCardPaid, remainderLine, settleWithGiftCard } from "./gift-card-settle";
-import { PROMO_HOLD_MINUTES, releaseUnusedRedemption } from "../promos/promos.service";
+import { PROMO_HOLD_MINUTES, releaseStaleRedemptions, releaseUnusedRedemption } from "../promos/promos.service";
 
 import { eventsService, EVENT_NAMES } from "../events/events.service";
 import { Prisma } from "@prisma/client";
@@ -34,6 +34,7 @@ import { earlyAccessService } from "../growth/early-access.service";
 import { newBuyerOfferService, placeOffer, type BasketPart, type NewBuyerPick } from "../growth/new-buyer-offer.service";
 import { contactKeyOf } from "../growth/new-buyer-claims";
 import { discountOn, holdSellerDiscount, moneyText } from "../growth/seller-discounts";
+import { describeMealOffer, mealRule, placeMealOffer, type MealOfferRule } from "../home-cook/meal-offers";
 import { PROMO_RULE_INCLUDE, coveredProducts, promoDiscount, promoRule, type PromoRule } from "../promos/promo-discount";
 import { sellerPermissionService } from "../communications/seller-permission.service";
 import { launchSettingsService } from "../admin/launch-settings.service";
@@ -589,7 +590,12 @@ async function listPublicStoreOrdersForEmail(email: string): Promise<PublicStore
 /** Coupons made before this day kept their product list only in the log written when they were made. */
 const PRODUCT_LIST_SINCE = new Date("2026-10-20T00:00:00Z");
 
-async function getPublicPromoForVendor(vendorId: string, code: string): Promise<{ promo: PublicStorePromo; rule: PromoRule; id: string; minOrderAmount: number | null; maxUses: number | null }> {
+const storeMoney = async (vendorId: string) => {
+  const { currency } = await prisma.vendor.findUniqueOrThrow({ where: { id: vendorId }, select: { currency: true } });
+  return (minor: number): string => moneyText(minor, currency);
+};
+
+async function getPublicPromoForVendor(vendorId: string, code: string): Promise<{ promo: PublicStorePromo; rule: PromoRule; meals: MealOfferRule | null; id: string; minOrderAmount: number | null; maxUses: number | null }> {
   const byCode = await prisma.promoCode.findFirst({
     where: { vendorId, code: code.trim().toUpperCase(), isActive: true },
     include: PROMO_RULE_INCLUDE,
@@ -606,9 +612,10 @@ async function getPublicPromoForVendor(vendorId: string, code: string): Promise<
   const now = new Date();
   if (promo.validFrom > now) throw new AppError("Promo code is not yet active", 400);
   if (promo.validUntil && promo.validUntil < now) throw new AppError("Promo code has expired", 400);
-  if (promo.maxUses && promo.usedCount >= promo.maxUses) throw new AppError("Promo code usage limit reached", 400);
+  if (promo.maxUses && promo.usedCount >= promo.maxUses && promo.usedCount - await releaseStaleRedemptions(promo.id, now) >= promo.maxUses) throw new AppError("Promo code usage limit reached", 400);
+  const meals = mealRule(promo);
 
-  if (coveredProducts(rule) === null && promo.createdAt < PRODUCT_LIST_SINCE) {
+  if (!meals && coveredProducts(rule) === null && promo.createdAt < PRODUCT_LIST_SINCE) {
     const log = await prisma.auditLog.findFirst({
       where: { actorId: vendorId, action: "vendor.promo.created", entityType: "PROMO_CODE", entityId: promo.id },
       orderBy: CURSOR_ORDER_BY,
@@ -624,12 +631,14 @@ async function getPublicPromoForVendor(vendorId: string, code: string): Promise<
       code: promo.code,
       type: promo.type,
       value: promo.value,
-      productIds: covered ? [...covered] : [],
-      appliesToAllProducts: covered === null,
+      productIds: covered && !meals ? [...covered] : [],
+      appliesToAllProducts: covered === null && !meals,
       minOrderAmount: promo.minOrderAmount,
       deal: rule.bundle ? { kind: "BUNDLE", name: rule.bundle.name } : rule.flashProductId ? { kind: "FLASH" } : null,
+      mealOffer: meals ? { label: describeMealOffer(meals, await storeMoney(vendorId)) } : null,
     },
     rule,
+    meals,
     id: promo.id,
     minOrderAmount: promo.minOrderAmount,
     maxUses: promo.maxUses,
@@ -1045,14 +1054,17 @@ export const publicStoresService = {
   deliveryCountryNames,
 
   /** Prices a basket for the screen. Checkout works everything out again. */
-  async quoteMeals(slug: string, lines: MealLineInput[], postcode: string | null, who: MenuWho = {}) {
+  async quoteMeals(slug: string, lines: MealLineInput[], postcode: string | null, who: MenuWho = {}, code: string | null = null) {
     const vendor = await findVendorBySlug(slug);
     if (lines.length === 0) return { currency: null, groups: [], totalInCents: 0 };
     const kitchen = await loadKitchen(vendor.id);
     if (!kitchen) throw new AppError("This kitchen isn't taking orders right now.", 409, undefined, "KITCHEN_CLOSED");
     const groups = await priceMealBasket(kitchen, lines, postcode, new Date(), { early: () => earlyFor(vendor.id, who) });
+    const { meals } = code ? await getPublicPromoForVendor(vendor.id, code).catch(() => ({ meals: null })) : { meals: null };
+    const answer = meals ? placeMealOffer(meals, groups, (minor) => moneyText(minor, kitchen.vendor.currency)) : null;
     return {
       currency: kitchen.vendor.currency,
+      offer: answer ? { offInCents: answer.placed?.offMinor ?? 0, delivery: answer.placed?.delivery ?? false, why: answer.why } : null,
       groups: groups.map(({ key, cookingDayName, date, from, to, arriveOn, fulfilment, subtotalInCents, deliveryFeeInCents, point, lines: priced }) => ({
         key, cookingDayName, date, from, to, arriveOn: arriveOn ?? null, fulfilment, subtotalInCents, deliveryFeeInCents, pointName: point?.name ?? null,
         lines: priced.map((line) => ({ mealId: line.productId, title: mealLineTitle(line), quantity: line.quantity, unitInCents: line.unitInCents, totalInCents: line.totalInCents })),
@@ -1196,9 +1208,11 @@ export const publicStoresService = {
     const buyer = await ensureGuestBuyer(input);
     const promo = input.promoCode ? await getPublicPromoForVendor(vendor.id, input.promoCode) : null;
     const promoCovers = promo ? coveredProducts(promo.rule) : null;
-    const priced = promo ? promoDiscount(promo.rule, pricedItems.map((item) => ({ productId: item.productId, amount: item.totalAmount, quantity: item.quantity }))) : null;
+    const mealOffer = promo?.meals ? placeMealOffer(promo.meals, mealGroups, (minor) => moneyText(minor, currency)) : null;
+    if (mealOffer && !mealOffer.placed) throw new AppError(mealOffer.why, 400, null, "PROMO_NOT_APPLICABLE");
+    const priced = promo && !promo.meals ? promoDiscount(promo.rule, pricedItems.map((item) => ({ productId: item.productId, amount: item.totalAmount, quantity: item.quantity }))) : null;
     // The minimum is on the whole order, as in the app.
-    if (promo?.minOrderAmount && originalSubtotalAmount < promo.minOrderAmount) {
+    if (promo?.minOrderAmount && !promo.meals && originalSubtotalAmount < promo.minOrderAmount) {
       throw new AppError(`Spend at least ${moneyText(promo.minOrderAmount, currency)} to use this code`, 400, null, "PROMO_MIN_ORDER");
     }
     if (promo) {
@@ -1236,6 +1250,13 @@ export const publicStoresService = {
         mealGroups = mealGroups.map((group, index) => (index === discountedMeal ? { ...costed, sellerDiscountInCents: welcomeMealDiscount, sellerDiscountLabel: sellerDiscount.label } : group));
         mealsTotalAmount = mealGroups.reduce((sum, group) => sum + group.totalInCents, 0);
       }
+    }
+    if (promo && mealOffer?.placed) {
+      const { meal, offMinor, delivery } = mealOffer.placed;
+      const target = mealGroups[meal];
+      const [costed] = await costMealGroups(vendor.id, [delivery ? { ...target, deliveryFeeInCents: 0 } : { ...target, subtotalInCents: target.subtotalInCents - offMinor }]);
+      mealGroups = mealGroups.map((group, index) => (index === meal ? { ...costed, ...(delivery ? {} : { sellerDiscountInCents: offMinor, sellerDiscountLabel: `Offer ${promo.promo.code}` }) } : group));
+      mealsTotalAmount = mealGroups.reduce((sum, group) => sum + group.totalInCents, 0);
     }
     const welcomeFoodDiscount = welcomeMealDiscount > 0 || !hasFoodstuff ? 0 : placement ? placement.offMinor : welcomeGrant ? discountOn(welcomeGrant.terms, originalSubtotalAmount) : 0;
     /** The foodstuffs the seller's discount comes off. Only a first-order offer can cover part of a basket. */
@@ -1275,6 +1296,17 @@ export const publicStoresService = {
 
     await assertGiftsOn(input.gift);
     const saveSellerEmailOptIn = input.sellerEmailOptIn === true && await launchSettingsService.isOn("SELLER_EMAIL_PERMISSION");
+
+    /** Counts the code once for this buyer, against the order it came off. */
+    const redeem = async (tx: Prisma.TransactionClient, orderId: string, off: number): Promise<void> => {
+      if (!promo) return;
+      const updated = await tx.promoCode.updateMany({
+        where: { id: promo.id, vendorId: vendor.id, isActive: true, ...(promo.maxUses ? { usedCount: { lt: promo.maxUses } } : {}) },
+        data: { usedCount: { increment: 1 } },
+      });
+      if (updated.count !== 1) throw new AppError("Promo no longer available", 409);
+      await tx.promoRedemption.create({ data: { promoCodeId: promo.id, buyerId: buyer.id, orderId, discountAmount: off } });
+    };
 
     const place = () => prisma.$transaction(async (tx) => {
       for (const item of pricedItems) {
@@ -1322,6 +1354,7 @@ export const publicStoresService = {
         ? await createMealOrders(tx, { kitchen, groups: mealGroups, checkoutId: checkout.id, buyer, currency, deliveryAddress })
         : [];
       if (sellerDiscount && welcomeMealDiscount > 0 && discountedMeal !== null) await holdSellerDiscount(tx, sellerDiscount, mealOrders[discountedMeal].id, welcomeMealDiscount, true);
+      if (mealOffer?.placed) await redeem(tx, mealOrders[mealOffer.placed.meal].id, mealOffer.placed.offMinor);
       const { giftCardCode } = input;
       if (giftCardCode) await holdGiftCard(tx, { code: giftCardCode, checkoutId: checkout.id });
       if (!hasFoodstuff) {
@@ -1392,28 +1425,7 @@ export const publicStoresService = {
         },
       });
 
-      if (promo && discountAmount > 0) {
-        const updated = await tx.promoCode.updateMany({
-          where: {
-            id: promo.id,
-            vendorId: vendor.id,
-            isActive: true,
-            ...(promo.maxUses ? { usedCount: { lt: promo.maxUses } } : {}),
-          },
-          data: { usedCount: { increment: 1 } },
-        });
-        if (updated.count !== 1) {
-          throw new AppError("Promo no longer available", 409);
-        }
-        await tx.promoRedemption.create({
-          data: {
-            promoCodeId: promo.id,
-            buyerId: buyer.id,
-            orderId: order.id,
-            discountAmount,
-          },
-        });
-      }
+      if (promo && discountAmount > 0) await redeem(tx, order.id, discountAmount);
 
       if (sellerDiscount && welcomeFoodDiscount > 0) await holdSellerDiscount(tx, sellerDiscount, order.id, welcomeFoodDiscount, mealGroups.length > 0);
       if (saveSellerEmailOptIn) {

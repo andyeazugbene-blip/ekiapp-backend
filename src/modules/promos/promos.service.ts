@@ -201,6 +201,23 @@ export async function releaseUnusedRedemption(
   return "free";
 }
 
+/** Gives back uses that unpaid or failed orders were holding, so a limited code isn't used up by people who left. */
+export async function releaseStaleRedemptions(promoCodeId: string, now = new Date()): Promise<number> {
+  const rows = await prisma.promoRedemption.findMany({ where: { promoCodeId, orderId: { not: null } }, select: { buyerId: true, orderId: true }, take: 10_000 });
+  const stale = await prisma.order.findMany({
+    where: {
+      id: { in: rows.map((row) => row.orderId ?? "") },
+      OR: [{ status: { in: ["FAILED", "CANCELLED"] } }, { status: "PENDING", createdAt: { lte: new Date(now.getTime() - PROMO_HOLD_MINUTES * 60_000) } }],
+    },
+    select: { id: true },
+    take: 200,
+  });
+  const ids = new Set(stale.map((order) => order.id));
+  let freed = 0;
+  for (const row of rows.filter((entry) => ids.has(entry.orderId ?? ""))) if ((await releaseUnusedRedemption(promoCodeId, row.buyerId, now)) === "free") freed += 1;
+  return freed;
+}
+
 export const promosService = {
   async createPromoCode(input: CreatePromoCodeInput): Promise<PromoCode> {
     const vendor = await requirePromoVendor(input);
@@ -335,7 +352,8 @@ export const promosService = {
 
     const [promoCodes, auditLogs] = await Promise.all([
       prisma.promoCode.findMany({
-        where: { vendorId: vendor.id },
+        // Offers on meals have their own screen on the kitchen side.
+        where: { vendorId: vendor.id, mealKind: null },
         orderBy: CURSOR_ORDER_BY,
       }),
       prisma.auditLog.findMany({
@@ -371,7 +389,7 @@ export const promosService = {
   async deleteVendorPromoCode(userId: string, promoId: string): Promise<void> {
     const vendor = await requireVendorByUserId(userId);
     const promo = await prisma.promoCode.findFirst({
-      where: { id: promoId, vendorId: vendor.id },
+      where: { id: promoId, vendorId: vendor.id, mealKind: null },
     });
     if (!promo) {
       throw new AppError("Promo code not found", 404);
@@ -523,6 +541,9 @@ export const promosService = {
 
     if (!promo || !promo.isActive) {
       throw new AppError("Invalid promo code for this store", 400);
+    }
+    if (promo.mealKind) {
+      throw new AppError("This code is for meals. Use it when you pay for a meal from this kitchen.", 400, null, "PROMO_MEALS_ONLY");
     }
     const rule = promoRule(promo);
 

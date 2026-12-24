@@ -2,6 +2,7 @@ import type { PublicMenu } from "../home-cook/meal-basket.service";
 import { mealPath, menuMoney } from "./menu-widgets";
 import { esc } from "./page-widgets";
 import type { PublicProduct, PublicStore } from "./public-stores.types";
+import { photoSrc } from "./small-photo";
 
 const SHOWN = 4;
 
@@ -28,7 +29,7 @@ export function renderSameKitchen(store: PublicStore, from: { menu: PublicMenu |
         <h2 id="same-kitchen" style="margin:0 0 10px;font-size:18px">From the same kitchen</h2>
         <ul style="list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px">${items.map((item) => `
           <li><a href="${esc(item.href)}" style="display:block;height:100%;box-sizing:border-box;padding:10px;border:1px solid #dbe7dd;border-radius:14px;background:#fff;color:inherit;text-decoration:none">
-            ${item.image ? `<img src="${esc(item.image)}" alt="" loading="lazy" style="display:block;width:100%;height:100px;border-radius:10px;object-fit:cover;background:#eef8ee" />` : ""}
+            ${item.image ? `<img ${photoSrc(item.image, "list")} alt="" loading="lazy" style="display:block;width:100%;height:100px;border-radius:10px;object-fit:cover;background:#eef8ee" />` : ""}
             <strong style="display:block;margin-top:8px;font-size:14px;line-height:1.3;overflow-wrap:anywhere">${esc(item.title)}</strong>
             <span style="display:block;margin-top:4px;font-size:14px;font-weight:700;color:#134f3b">${esc(item.price)}</span></a></li>`).join("")}
         </ul>

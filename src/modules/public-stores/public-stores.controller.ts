@@ -301,7 +301,8 @@ export async function quotePublicDelivery(request: Request, response: Response):
 
 export async function quotePublicMeals(request: Request, response: Response): Promise<void> {
   const postcode = typeof request.body?.postcode === "string" ? request.body.postcode.trim().slice(0, 20) : "";
-  response.status(200).json(await publicStoresService.quoteMeals(parseSlug(request), parseMealLines(request.body?.meals), postcode || null, { userId: request.user?.id, cookie: request.headers.cookie }));
+  const code = typeof request.body?.promoCode === "string" ? request.body.promoCode.trim().slice(0, 60) : "";
+  response.status(200).json(await publicStoresService.quoteMeals(parseSlug(request), parseMealLines(request.body?.meals), postcode || null, { userId: request.user?.id, cookie: request.headers.cookie }, code || null));
 }
 
 /** Handbook M06: a guest proves their email at checkout to get the store's first-order offer. */

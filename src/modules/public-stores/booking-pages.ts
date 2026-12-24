@@ -19,6 +19,7 @@ import { giftCardBox, readGiftCardCode } from "./gift-card-box";
 import { TERMS_LINKS } from "./menu-widgets";
 import { readOrderTrackToken } from "./order-track-link";
 import { calendarFile, eventUrl, renderHost, renderMoreEvents, renderShareEvent, type EventCard } from "./event-extras";
+import { photoSrc } from "./small-photo";
 import { esc, loadWebStoreFeatures, WIDGET_STYLES, type WebStoreFeatures } from "./page-widgets";
 import { NO_INDEX, productHead, scriptJson } from "./public-seo";
 import { publicStoresService } from "./public-stores.service";
@@ -166,7 +167,7 @@ export function renderServicesSection(storeSlug: string, storeName: string, serv
   const cards: string[] = [];
   for (const entry of packages) {
     cards.push(`<li class="svc-card">
-      ${entry.image ? `<img src="${esc(entry.image)}" alt="" loading="lazy" />` : ""}
+      ${entry.image ? `<img ${photoSrc(entry.image, "list")} alt="" loading="lazy" />` : ""}
       <h3>${esc(entry.title)}</h3>
       <p>A private dining experience from ${esc(storeName)}</p>
       <p class="svc-price">${money(entry.priceInCents, entry.currency)}${entry.perPerson ? " a person" : " in total"}</p>
@@ -179,7 +180,7 @@ export function renderServicesSection(storeSlug: string, storeName: string, serv
   }
   if (chef) {
     cards.push(`<li class="svc-card">
-      ${chef.photos[0] ? `<img src="${esc(chef.photos[0])}" alt="" loading="lazy" />` : ""}
+      ${chef.photos[0] ? `<img ${photoSrc(chef.photos[0], "list")} alt="" loading="lazy" />` : ""}
       <h3>Private chef</h3>
       <p>${esc(chef.headline)}</p>
       <p>Cooks in: ${esc(chef.serviceArea)}${chef.languages.length ? ` · Speaks ${esc(chef.languages.join(", "))}` : ""}</p>
@@ -197,7 +198,7 @@ export function renderServicesSection(storeSlug: string, storeName: string, serv
   const experiences: string[] = [];
   for (const entry of services.experiences) {
     experiences.push(`<li class="svc-card">
-      ${entry.image ? `<img src="${esc(entry.image)}" alt="" loading="lazy" />` : ""}
+      ${entry.image ? `<img ${photoSrc(entry.image, "list")} alt="" loading="lazy" />` : ""}
       <h3>${esc(entry.title)}</h3>
       <p class="svc-price">From ${money(entry.fromInCents, entry.currency)} a seat</p>
       ${entry.next ? `<p>Next date: ${esc(entry.next)}</p>` : ""}
@@ -549,7 +550,7 @@ function renderExperience(experience: PublicExperience, invite: string | null, g
       ${esc(session.dateWords)}, ${esc(session.fromTime)} to ${esc(session.toTime)}<small>${esc(session.area)} · ${session.seatsLeft === 0 ? "Full" : `${session.seatsLeft} ${session.seatsLeft === 1 ? "seat" : "seats"} left`}${session.movedFrom ? " · New date" : ""}</small><small>${esc(session.termsInWords)}</small></span>
       <strong>${money(session.priceInCents, experience.currency)}</strong></label>`).join("");
   const inner = `<p class="bk-sub">with ${esc(storeName)}</p>
-    ${experience.images[0] ? `<img src="${esc(experience.images[0])}" alt="" style="width:100%;border-radius:12px;margin-bottom:16px;aspect-ratio:16/10;object-fit:cover" />` : ""}
+    ${experience.images[0] ? `<img ${photoSrc(experience.images[0], "full")} alt="" style="width:100%;border-radius:12px;margin-bottom:16px;aspect-ratio:16/10;object-fit:cover" />` : ""}
     ${experience.description ? `<div class="bk-box"><h2>What to expect</h2><p style="margin:0;white-space:pre-wrap">${esc(experience.description)}</p></div>` : ""}
     <div class="bk-box"><h2>The menu</h2><p style="margin:0;white-space:pre-wrap">${esc(experience.menu)}</p>
       <p class="bk-muted">${experience.allergens.length ? `Contains: ${esc(words(experience.allergens))}` : "No listed allergens"}${experience.mayContain.length ? `. May contain: ${esc(words(experience.mayContain))}` : ""}</p>

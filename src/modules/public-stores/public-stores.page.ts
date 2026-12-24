@@ -32,6 +32,7 @@ import { NO_INDEX, productHead, publicOrigin, scriptJson, storeHead } from "./pu
 import { publicStoresService, type PlacedOrder } from "./public-stores.service";
 import type { PublicProduct, PublicStore, PublicStoreTrackedOrder } from "./public-stores.types";
 import { getExchangeRates } from "../../shared/exchange-rates";
+import { photoSrc, SMALL_PHOTO_JS, USE_ORIGINAL, type PhotoSize } from "./small-photo";
 
 const PAGE_PRODUCTS_LIMIT = 48;
 const MENU_CACHE = "public, max-age=0, s-maxage=20";
@@ -83,10 +84,11 @@ function productCode(title: string): string {
   return code || "EK";
 }
 
-function productImage(product: PublicProduct): string {
+/** Photos in view at first load at once; the rest wait until the buyer scrolls near them. */
+function productImage(product: PublicProduct, size: PhotoSize = "list", first = false): string {
   const image = product.images[0];
   if (image) {
-    return `<img src="${escape(image)}" alt="${escape(product.title)}" loading="lazy" />`;
+    return `<img ${photoSrc(image, size)} alt="${escape(product.title)}" decoding="async" ${first ? 'fetchpriority="high"' : 'loading="lazy"'} />`;
   }
   return `<div class="placeholder-pill">${escape(productCode(product.title))}</div>`;
 }
@@ -798,7 +800,7 @@ export function renderTopbar(right: string, line = "Pay securely, no app needed"
 
 function renderStoreHeader(store: PublicStore, features: WebStoreFeatures, quotes = false): string {
   const avatar = store.avatar
-    ? `<div class="avatar"><img src="${escape(store.avatar)}" alt="${escape(store.storeName)}" /></div>`
+    ? `<div class="avatar"><img ${photoSrc(store.avatar, "list")} alt="${escape(store.storeName)}" /></div>`
     : `<div class="avatar">${escape(store.storeName.slice(0, 2).toUpperCase())}</div>`;
 
   return `
@@ -831,14 +833,14 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
   const both = menu !== null && products.length > 0;
   const newest = (dates: Date[]) => Math.max(0, ...dates.map((date) => date.getTime()));
   const newestFirst = store.firstSection === "meals" || store.firstSection === "foodstuffs" ? store.firstSection : menu && newest(menu.meals.map((meal) => meal.createdAt)) >= newest(products.map((product) => product.createdAt)) ? "meals" : "foodstuffs";
-  const productsHtml = products.map((product) => {
+  const productsHtml = products.map((product, at) => {
     const productHref = `/store/${encodeURIComponent(store.storeSlug)}/product/${encodeURIComponent(product.id)}`;
     const stock = product.stock > 0 ? `${product.stock} in stock` : "No stock";
     return `
       <li class="product-card" data-product-card data-product-title="${escape(product.title.toLowerCase())}">
         <a class="product-top product-link" href="${productHref}">
           <span class="stock-pill${product.stock > 0 ? "" : " is-sold"}">${escape(stock)}</span>
-          ${productImage(product)}
+          ${productImage(product, "list", at < 4)}
         </a>
         <div class="product-body">
           <a class="product-link" href="${productHref}">
@@ -987,6 +989,19 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
         link.setAttribute('href', href.pathname + href.search);
       });
       fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/events', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ event:'open', source:source }) }).catch(function(){});
+      /** An offer on meals is worked out at checkout, so the page says it is waiting there. */
+      function showMealOffer(promo){
+        try { sessionStorage.setItem('eki_meal_code_' + storeSlug, promoCode); } catch (_error) {}
+        var spot = document.querySelector('ul.meals');
+        if(!spot) return;
+        var box = document.createElement('p'), title = document.createElement('strong');
+        box.id = 'meal-offer'; box.style.cssText = 'margin:12px 0;padding:14px 16px;border:1px solid #cfe5d8;border-radius:14px;background:#f1f9f4;font-size:14px;overflow-wrap:anywhere';
+        title.textContent = promo.mealOffer.label;
+        box.append(title, document.createTextNode(' from this kitchen. We add it when you pay.'));
+        spot.parentNode.insertBefore(box, spot);
+        // A store with both sides may have opened on foodstuffs.
+        document.getElementById('tab-meals')?.click();
+      }
       /** A bundle price needs every item, so the link offers them in one tap. */
       function showBundle(promo){
         var parts = promo.productIds.map(function(id){ return products.find(function(entry){ return entry.id === id; }); });
@@ -1011,6 +1026,7 @@ function renderStorePage(store: PublicStore, products: PublicProduct[], features
           .then(function(data){
             var promo = data && data.promo;
             if(!promo) return;
+            if(promo.mealOffer){ showMealOffer(promo); return; }
             var allowed = new Set(Array.isArray(promo.productIds) ? promo.productIds : []);
             if(promo.deal && promo.deal.kind === 'BUNDLE'){ showBundle(promo); return; }
             products.forEach(function(product){
@@ -1061,7 +1077,7 @@ function renderStoreDirectoryPage({ stores, total, page, pages }: Awaited<Return
       <a class="store-card" href="/store/${encodeURIComponent(store.storeSlug)}">
         <div class="store-card-cover">
           ${store.coverImage
-            ? `<img src="${escape(store.coverImage)}" alt="${escape(store.storeName)}" loading="lazy" />`
+            ? `<img ${photoSrc(store.coverImage, "list")} alt="${escape(store.storeName)}" loading="lazy" />`
             : `<div class="store-card-placeholder">${escape(productCode(store.storeName))}</div>`}
         </div>
         <div class="store-card-body">
@@ -1228,10 +1244,11 @@ function renderStoreDirectoryPage({ stores, total, page, pages }: Awaited<Return
     .store-card-placeholder{
       font-size:28px;font-weight:800;color:#134f3b;opacity:.5;
     }
-    .store-card-body{padding:18px;flex:1;display:flex;flex-direction:column}
+    .store-card-body{padding:18px;min-width:0;overflow-wrap:anywhere;flex:1;display:flex;flex-direction:column}
     .store-card-top{
       display:flex;justify-content:space-between;align-items:flex-start;gap:10px;
     }
+    .store-card-top>div{min-width:0}
     .store-card-top h3{margin:0;font-size:16px;font-weight:800;color:#111;line-height:1.2}
     .store-card-location{font-size:12px;color:#6b7280;margin-top:3px;display:block}
     .store-card-count{
@@ -1416,7 +1433,7 @@ function renderProductPage(store: PublicStore, product: PublicProduct, features:
       <div class="split">
         <div class="panel-media">
           <a class="back-link" href="/store/${encodeURIComponent(store.storeSlug)}">←</a>
-          <div class="hero-image">${productImage(product)}</div>
+          <div class="hero-image">${productImage(product, "full", true)}</div>
         </div>
         <div class="panel-copy">
           <div class="inline-badges">
@@ -1585,6 +1602,7 @@ function renderCartPage(store: PublicStore, products: PublicProduct[], menu: Pub
         catch(e) { return []; }
       }
       function writeCart(cart){ localStorage.setItem(cartKey, JSON.stringify(cart)); }
+      ${SMALL_PHOTO_JS}
       function esc(v){ return String(v||'').replace(/[&<>"']/g,function(c){return({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]}) }
       function fmt(n,c){ try{return new Intl.NumberFormat('en-GB',{style:'currency',currency:(c||'EUR').toUpperCase()}).format(n/100)}catch(e){return (n/100).toFixed(2)+' '+c} }
 
@@ -1628,7 +1646,7 @@ function renderCartPage(store: PublicStore, products: PublicProduct[], menu: Pub
           itemCount += qty;
 
           var imgHtml = product.image
-            ? '<img src="'+esc(product.image)+'" style="width:72px;height:72px;border-radius:10px;object-fit:cover;flex-shrink:0" />'
+            ? '<img src="'+esc(smallPhoto(product.image))+'" data-full="'+esc(product.image)+'" onerror="${USE_ORIGINAL}" style="width:72px;height:72px;border-radius:10px;object-fit:cover;flex-shrink:0" />'
             : '<div style="width:72px;height:72px;border-radius:10px;background:#eef8f2;display:flex;align-items:center;justify-content:center;font-weight:800;color:#134f3b;font-size:16px;flex-shrink:0">'+esc(product.title.slice(0,2).toUpperCase())+'</div>';
 
           itemsHtml += '<div class="cart-item" data-index="'+idx+'" style="display:flex;gap:14px;padding:16px;border:1px solid #dbe7dd;border-radius:12px;background:#fff;align-items:center">'+
@@ -1808,6 +1826,7 @@ function renderCheckoutPage(store: PublicStore, products: PublicProduct[], cance
       var products = JSON.parse(${scriptJson(serializedProducts)});
       var params = new URLSearchParams(window.location.search);
       var promoCode = String(params.get('promo') || '').trim().toUpperCase();
+      if(!promoCode && ${menu ? "true" : "false"}){ try { promoCode = String(sessionStorage.getItem('eki_meal_code_' + storeSlug) || '').toUpperCase(); } catch (_error) {} }
       /** False while the code gives nothing for this basket: it is then left out, so it never stops the payment. */
       var promoHelps = true;
       var promo = null;
@@ -1890,6 +1909,7 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
         catch (_error) { return []; }
       }
       function writeCart(cart){ localStorage.setItem(cartKey, JSON.stringify(cart)); }
+      ${SMALL_PHOTO_JS}
       function escapeHtml(value){ return String(value||'').replace(/[&<>"']/g,function(c){return({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]}); }
       function formatPrice(amount, currency){
         try { return new Intl.NumberFormat('en-GB', { style:'currency', currency:String(currency || 'EUR').toUpperCase() }).format(amount / 100); }
@@ -1905,13 +1925,12 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
         box.classList.toggle('is-error', Boolean(text));
         if(text) box.scrollIntoView({ block:'center', behavior:'smooth' });
       }
-      /** Someone collecting a meal has no address to give, and coupons are for foodstuffs. */
+      /** Someone collecting a meal has no address to give. */
       function fitForm(hasProducts){
         var needsAddress = hasProducts || delivers() || !mealLines().length;
         var card = document.getElementById('address-card');
         card.style.display = needsAddress ? '' : 'none';
         card.querySelectorAll('input,select').forEach(function(input){ input.disabled = !needsAddress; });
-        document.getElementById('promo-card').style.display = hasProducts || !mealLines().length ? '' : 'none';
       }
       /** The server's price for the meals, with the delivery fee for this postcode. */
       function askQuote(){
@@ -1920,7 +1939,7 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
         if(!lines.length){ renderSummary(); return; }
         var postcode = String(form.elements.postcode.value || '').trim();
         if(delivers() && !postcode){ renderSummary(); return; }
-        fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/menu/quote', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ meals:lines, postcode:postcode }) })
+        fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/menu/quote', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ meals:lines, postcode:postcode, promoCode:promo && promo.mealOffer ? promoCode : undefined }) })
           .then(function(response){ return response.json().then(function(data){ if(run !== quoteRun) return; if(!response.ok) throw new Error(data.message); quote = data; show(''); renderSummary(); askNewBuyer(); }); })
           .catch(function(error){ if(run !== quoteRun) return; renderSummary(); show(error && error.message && !/fetch|JSON/i.test(error.message) ? error.message : "We couldn't check your meals. Try again."); });
       }
@@ -1955,9 +1974,18 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
         if(document.getElementById('allergen-row')) document.getElementById('allergen-row').hidden = !mealLines().length;
         // The welcome offer goes on the first meal order; the server checks it again.
         var mealOff = quote && quote.groups.length ? (welcome ? welcomeOff(quote.groups[0].subtotalInCents) : newBuyerOff()) : 0;
+        var mealPromo = promo && promo.mealOffer ? promo.mealOffer : null;
+        if(promo && !cart.length && !mealPromo){ promoHelps = false; document.getElementById('promo-message').textContent = 'This code is for foodstuffs. You can still order without it.'; }
+        if(mealPromo){
+          var given = quote && quote.offer ? quote.offer : null;
+          mealOff = given ? given.offInCents : 0;
+          promoHelps = mealOff > 0;
+          document.getElementById('promo-message').textContent = !mealLines().length ? "This code is for this kitchen's meals. You can still order without it."
+            : !given ? 'Checking your code...' : mealOff ? mealPromo.label + ': added.' : given.why + ' You can still order without it.';
+        }
         if(!cart.length && mealLines().length){
           if(itemsWrap) itemsWrap.innerHTML = '';
-          showDiscount(welcome ? welcome.label : newBuyer ? newBuyer.label : '', mealOff, meals.money);
+          showDiscount(mealPromo ? mealPromo.label : welcome ? welcome.label : newBuyer ? newBuyer.label : '', mealOff, meals.money);
           document.getElementById('summary-subtotal').textContent = meals.money(mealTotal);
           document.getElementById('summary-delivery').textContent = quote && mealDelivery ? meals.money(mealDelivery) : delivers() ? (quote ? 'Free' : 'Add your address') : placeFees() && !quote ? 'Checking...' : mealLines().every(function(line){ return line.fulfilment === 'COLLECTION'; }) ? 'Free, you collect' : 'Free';
           document.getElementById('summary-delivery-label').textContent = quote && mealDelivery && quote.groups.every(function(group){ return group.fulfilment === 'COLLECTION'; }) ? 'Collection point fee' : 'Delivery';
@@ -1977,9 +2005,9 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
           var product = products.find(function(entry){ return entry.id === item.productId; });
           if(!product) return '';
           subtotal += product.priceInCents * Number(item.quantity || 0);
-          return '<div class="summary-item"><div class="summary-item-name"><span class="mini-code" style="background:#eef8ee;min-width:36px;height:36px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center">' + (product.image ? '<img src="' + escapeHtml(product.image) + '" style="width:36px;height:36px;border-radius:6px;object-fit:cover" />' : product.title.split(/\\s+/).map(function(p){return p[0]||'';}).join('').slice(0,2).toUpperCase()) + '</span><div><strong>' + escapeHtml(product.title) + '</strong><br><span class="muted">' + product.weightLabel + ' · Qty ' + Number(item.quantity || 0) + '</span></div></div><div style="display:flex;align-items:center;gap:8px"><strong>' + formatPrice(product.priceInCents * Number(item.quantity || 0), currency) + '</strong><button class="cart-remove" data-index="' + idx + '" style="width:28px;height:28px;border-radius:6px;border:1px solid #e5e7eb;background:#fff;color:#ef4444;font-weight:700;cursor:pointer;font-size:14px">✕</button></div></div>';
+          return '<div class="summary-item"><div class="summary-item-name"><span class="mini-code" style="background:#eef8ee;min-width:36px;height:36px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center">' + (product.image ? '<img src="' + escapeHtml(smallPhoto(product.image)) + '" data-full="' + escapeHtml(product.image) + '" onerror="${USE_ORIGINAL}" style="width:36px;height:36px;border-radius:6px;object-fit:cover" />' : product.title.split(/\\s+/).map(function(p){return p[0]||'';}).join('').slice(0,2).toUpperCase()) + '</span><div><strong>' + escapeHtml(product.title) + '</strong><br><span class="muted">' + product.weightLabel + ' · Qty ' + Number(item.quantity || 0) + '</span></div></div><div style="display:flex;align-items:center;gap:8px"><strong>' + formatPrice(product.priceInCents * Number(item.quantity || 0), currency) + '</strong><button class="cart-remove" data-index="' + idx + '" style="width:28px;height:28px;border-radius:6px;border:1px solid #e5e7eb;background:#fff;color:#ef4444;font-weight:700;cursor:pointer;font-size:14px">✕</button></div></div>';
         }).join('');
-        if(promo){
+        if(promo && !mealPromo){
           var allowed = new Set(Array.isArray(promo.productIds) ? promo.productIds : []);
           var eligible = cart.reduce(function(sum, item){
             var product = products.find(function(entry){ return entry.id === item.productId; });
@@ -2000,7 +2028,10 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
             : Math.min(Number(promo.value || 0) * (promo.deal && promo.deal.kind === 'FLASH' ? units : 1), eligible);
         }
         var label = 'Coupon ' + promoCode;
-        if(!promo && welcome){
+        if(mealPromo){
+          discount = mealOff;
+          label = mealPromo.label;
+        } else if(!promo && welcome){
           // Meals take the welcome offer first, as on the server.
           discount = mealLines().length ? mealOff : welcomeOff(subtotal);
           label = welcome.label;
@@ -2021,7 +2052,7 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
       if(promoCode){
         fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/promo/' + encodeURIComponent(promoCode))
           .then(function(response){ return response.ok ? response.json() : Promise.reject(new Error('invalid')); })
-          .then(function(data){ promo = data && data.promo ? data.promo : null; renderSummary(); })
+          .then(function(data){ promo = data && data.promo ? data.promo : null; if(promo && promo.mealOffer) askQuote(); renderSummary(); })
           .catch(function(error){
             promo = null;
             if(String(error && error.message) === 'invalid'){
@@ -2161,14 +2192,14 @@ ${features.gifts ? GIFT_JS : "      function readGift(){ return undefined; }"}
         var input = document.getElementById('promo-input');
         var msg = document.getElementById('promo-message');
         var code = String(input ? input.value : '').trim().toUpperCase();
-        if(!code){ if(msg) msg.textContent = promoCode ? 'Code removed.' : 'Enter a promo code.'; promo = null; promoCode = ''; renderSummary(); askNewBuyer(); return; }
+        if(!code){ if(msg) msg.textContent = promoCode ? 'Code removed.' : 'Enter a promo code.'; promo = null; promoCode = ''; try { sessionStorage.removeItem('eki_meal_code_' + storeSlug); } catch (_error) {} renderSummary(); askNewBuyer(); return; }
         fetch('/api/public/stores/' + encodeURIComponent(storeSlug) + '/promo/' + encodeURIComponent(code))
           .then(function(response){
             if(!response.ok) throw new Error('Invalid or expired code');
             return response.json();
           })
           .then(function(data){
-            if(data && data.promo){ promo = data.promo; promoCode = code; promoHelps = true; renderSummary(); askNewBuyer(); }
+            if(data && data.promo){ promo = data.promo; promoCode = code; promoHelps = true; if(promo.mealOffer) askQuote(); renderSummary(); askNewBuyer(); }
             else { promo = null; promoCode = ''; if(msg) msg.textContent = '❌ Invalid code'; renderSummary(); askNewBuyer(); }
           })
           .catch(function(){

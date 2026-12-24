@@ -1528,6 +1528,10 @@ model PromoCode {
   // entire cart from that vendor. Now the real, authoritative source:
   // empty means store-wide (the common case), unchanged behavior.
   productIds     String[]          @default([])
+  /// An offer on meals (handbook M11): PERCENT, AMOUNT, DELIVERY, BUNDLE or MORE. Null is a foodstuff code.
+  mealKind       String?
+  /// "Buy more, save more": how many meals the order needs.
+  minMeals       Int?
   vendor         Vendor            @relation(fields: [vendorId], references: [id], onDelete: Restrict)
   redemptions    PromoRedemption[]
   bundle         Bundle?

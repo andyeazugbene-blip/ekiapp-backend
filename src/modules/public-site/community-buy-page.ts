@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
+import { photoSrc } from "../public-stores/small-photo";
 
 /** Campaign states a shared link can usefully show. Everything else reads as unavailable. */
 const JOINABLE = new Set(["LIVE", "HOLD_WINDOW"]);
@@ -87,7 +88,7 @@ type PublicCampaign = {
 };
 
 function renderDetails(c: PublicCampaign): string {
-  return `${c.imageUrl ? `<img src="${esc(c.imageUrl)}" alt="" />` : ""}
+  return `${c.imageUrl ? `<img ${photoSrc(c.imageUrl, "full")} alt="" />` : ""}
 <h1>${esc(c.title)}</h1>
 ${c.description ? `<p>${esc(c.description)}</p>` : ""}
 <div class="row"><span>Price per share</span><b>${esc(money(c.pricePerShareMinor, c.currency))}</b></div>

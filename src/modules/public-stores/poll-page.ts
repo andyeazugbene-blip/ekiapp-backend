@@ -5,6 +5,7 @@ import { demandService } from "../home-cook/demand.service";
 import { esc, renderAlertWidget } from "./page-widgets";
 import { baseStyles, renderTopbar } from "./public-stores.page";
 import { scriptJson, storeUrl } from "./public-seo";
+import { SMALL_PHOTO_JS } from "./small-photo";
 
 const POLL_STYLES = `<style>
   .poll{max-width:560px;margin:0 auto;padding:20px 16px 48px}
@@ -45,6 +46,7 @@ function renderPollPage(poll: Poll): string {
     (function(){
       var poll = ${scriptJson(poll)};
       var box = document.getElementById('poll-options');
+      ${SMALL_PHOTO_JS}
       var key = 'eki_voter';
       function voter(){
         try {
@@ -67,7 +69,7 @@ function renderPollPage(poll: Poll): string {
           b.setAttribute('aria-pressed', String(data.myVote === option.id));
           function part(tag, cls, text){ var node = document.createElement(tag); if(cls) node.className = cls; if(text !== undefined) node.textContent = text; b.appendChild(node); return node; }
           if(showCounts) part('span', 'bar').style.width = share + '%';
-          if(option.image && /^https:[/][/]/.test(option.image)) { var img = part('img'); img.alt = ''; img.src = option.image; } else part('span', 'ph');
+          if(option.image && /^https:[/][/]/.test(option.image)) { var img = part('img'); img.alt = ''; img.onerror = function(){ img.onerror = null; img.src = option.image; }; img.src = smallPhoto(option.image); } else part('span', 'ph');
           part('span', 'name', option.title);
           if(showCounts) part('span', 'count', String(option.votes));
           b.addEventListener('click', function(){ vote(option.id); });

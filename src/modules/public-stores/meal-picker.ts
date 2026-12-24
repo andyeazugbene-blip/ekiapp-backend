@@ -1,6 +1,7 @@
 /** Choosing food on a page of its own: sizes, extras and a running order. Shared by market stalls and days two kitchens cook together. */
 import type { MealGroup, MealSize } from "../home-cook/meal-options";
 import { esc } from "./page-widgets";
+import { photoSrc } from "./small-photo";
 
 export const PICKER_STYLES = `<style>
     .stl-items{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:12px}
@@ -39,7 +40,7 @@ export function asPick(meal: PickSource): PickMeal {
 export const pickInput = (type: "radio" | "checkbox", name: string, value: string, on: boolean, text: string, small: string, price: string, off = false) => `<label class="pick"><input type="${type}" name="${esc(name)}" value="${esc(value)}"${on ? " checked" : ""}${off ? " disabled" : ""} /><span class="pick-text">${esc(text)}${small ? `<small>${esc(small)}</small>` : ""}</span><b>${esc(price)}</b></label>`;
 
 export const renderPickItem = (meal: PickMeal, index: number, open: boolean, money: (cents: number) => string): string => `<li class="stl-item" data-item="${index}">
-    <div class="stl-top">${meal.image ? `<img src="${esc(meal.image)}" alt="${esc(meal.title)}" loading="lazy" />` : ""}<div>
+    <div class="stl-top">${meal.image ? `<img ${photoSrc(meal.image, "list")} alt="${esc(meal.title)}" loading="lazy" />` : ""}<div>
       <h3>${esc(meal.title)}</h3>
       <p class="price">${meal.sizes.length > 1 ? "From " : ""}${esc(money(meal.from))}</p>
       <p>${meal.allergens.length ? `Contains ${esc(meal.allergens.join(", "))}` : "No listed allergens"}</p>

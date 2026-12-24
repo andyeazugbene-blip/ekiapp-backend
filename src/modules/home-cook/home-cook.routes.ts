@@ -29,6 +29,7 @@ import { kitchenChangesService } from "./kitchen-changes.service";
 import { kitchenPrepService } from "./kitchen-prep.service";
 import { kitchenScheduleService } from "./kitchen-schedule.service";
 import { kitsService } from "./kits.service";
+import { mealOffersService } from "./meal-offers.service";
 import { mealBoxesService } from "./meal-boxes.service";
 import { stallsService } from "./stalls.service";
 import { mealPlansService } from "./meal-plans.service";
@@ -243,6 +244,17 @@ homeCookRouter.post("/me/shopping/:id/basket", asyncHandler(async (request, resp
 homeCookRouter.delete("/me/shopping/:id", asyncHandler(async (request, response) => {
   await shoppingListsService.remove(userId(request), String(request.params.id));
   response.status(204).end();
+}));
+
+// Offers on meals.
+homeCookRouter.get("/me/meal-offers", asyncHandler(async (request, response) => {
+  response.json(await mealOffersService.view(userId(request)));
+}));
+homeCookRouter.post("/me/meal-offers", asyncHandler(async (request, response) => {
+  response.status(201).json(await mealOffersService.create(userId(request), body(request)));
+}));
+homeCookRouter.post("/me/meal-offers/:id/end", asyncHandler(async (request, response) => {
+  response.json(await mealOffersService.end(userId(request), String(request.params.id)));
 }));
 
 // Ingredient kits, and sellers who run both sides.

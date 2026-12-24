@@ -93,6 +93,11 @@ export async function createWebCheckoutSession(request: Request, response: Respo
   response.status(200).json(result);
 }
 
+export async function getCheckoutStatus(request: Request, response: Response): Promise<void> {
+  response.setHeader("Cache-Control", "private, no-store");
+  response.status(200).json(await subscriptionsService.checkoutStatus(requireUserId(request), request.query.sessionId));
+}
+
 export async function cancelSubscription(request: Request, response: Response): Promise<void> {
   const subscription = await subscriptionsService.cancelSubscription(requireUserId(request));
   response.status(200).json({ subscription });

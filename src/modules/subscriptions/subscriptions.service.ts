@@ -12,6 +12,7 @@ import type {
 import { prisma } from "../../lib/prisma";
 import { launchSettingsService } from "../admin/launch-settings.service";
 import { LIVE_LISTING, runningTrial } from "./membership-rules";
+import type Stripe from "stripe";
 import { stripe } from "../../lib/stripe";
 import { AppError } from "../../shared/errors/app-error";
 import { resolveSalesCommissionPolicy } from "./subscription-plan-utils";
@@ -932,7 +933,7 @@ export const subscriptionsService = {
       customer: customerId,
       mode: "subscription",
       line_items: [lineItem],
-      success_url: `${frontendUrl}/business-portal?success=true&email=${encodeURIComponent(input.email)}`,
+      success_url: `${frontendUrl}/business-portal?success=true&session_id={CHECKOUT_SESSION_ID}&email=${encodeURIComponent(input.email)}`,
       cancel_url: `${frontendUrl}/business-portal?cancelled=true&email=${encodeURIComponent(input.email)}`,
       metadata,
       subscription_data: {
@@ -946,6 +947,31 @@ export const subscriptionsService = {
     }
 
     return { checkoutUrl: session.url };
+  },
+
+  /**
+   * What really happened to a membership payment, for the page Stripe sends the seller back to.
+   * ACTIVE only once our own record says so; the link alone proves nothing.
+   */
+  async checkoutStatus(userId: string, sessionId: unknown): Promise<{ state: "ACTIVE" | "PENDING" | "NOT_PAID" }> {
+    const vendor = await prisma.vendor.findUnique({ where: { userId }, select: { id: true } });
+    if (!vendor) throw new AppError("Vendor profile required", 403);
+    const mine = await prisma.vendorSubscription.findUnique({ where: { vendorId: vendor.id }, select: { status: true, stripeSubscriptionId: true } });
+    const active = mine?.status === "ACTIVE" && Boolean(mine.stripeSubscriptionId);
+    // Links made before the payment's own reference was added to them.
+    if (typeof sessionId !== "string" || !/^cs_\w{8,250}$/.test(sessionId)) return { state: active ? "ACTIVE" : "PENDING" };
+
+    let session: Stripe.Checkout.Session;
+    try {
+      session = await stripe.checkout.sessions.retrieve(sessionId);
+    } catch (error) {
+      if ((error as { statusCode?: number }).statusCode === 404) throw new AppError("Payment not found", 404);
+      throw new AppError("We couldn't reach the payment service. Check again in a moment.", 503);
+    }
+    if (session.metadata?.vendorId !== vendor.id) throw new AppError("Payment not found", 404);
+    if (session.status !== "complete") return { state: "NOT_PAID" };
+    const stripeSubscriptionId = typeof session.subscription === "string" ? session.subscription : session.subscription?.id;
+    return { state: active && session.payment_status !== "unpaid" && mine?.stripeSubscriptionId === stripeSubscriptionId ? "ACTIVE" : "PENDING" };
   },
 
   async cancelSubscription(userId: string) {

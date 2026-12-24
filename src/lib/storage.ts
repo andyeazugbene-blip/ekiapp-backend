@@ -168,7 +168,7 @@ export async function storePublicObject(key: string, body: Buffer, contentType: 
     return `${mockBaseUrl}/api/uploads/mock-download?key=${encodeURIComponent(key)}`;
   }
   const url = getPublicUrl(key);
-  await s3.send(new PutObjectCommand({ Bucket: BUCKET, Key: key, Body: body, ContentType: contentType }));
+  await s3.send(new PutObjectCommand({ Bucket: BUCKET, Key: key, Body: body, ContentType: contentType, CacheControl: "public, max-age=31536000, immutable" }));
   return url;
 }
 

@@ -1,5 +1,30 @@
 {
   "version": 2,
+  "images": {
+    "sizes": [
+      480,
+      1080
+    ],
+    "qualities": [
+      75
+    ],
+    "formats": [
+      "image/webp"
+    ],
+    "minimumCacheTTL": 2678400,
+    "remotePatterns": [
+      {
+        "protocol": "https",
+        "hostname": "pub-29ae2f4344894a4bb136efd5be978924.r2.dev",
+        "pathname": "^/(product|avatar|cover|review)/.*$"
+      },
+      {
+        "protocol": "https",
+        "hostname": "pub-29ae2f4344894a4bb136efd5be978924.r2.dev",
+        "pathname": "^/seed-[^/]*$"
+      }
+    ]
+  },
   "builds": [
     {
       "src": "src/app.ts",

@@ -6,6 +6,7 @@ import type { PublicStall } from "../home-cook/stalls.service";
 import { APP_PASS_JS, esc } from "./page-widgets";
 import { scriptJson } from "./public-seo";
 import type { PublicStore } from "./public-stores.types";
+import { photoSrc, SMALL_PHOTO_JS, USE_ORIGINAL } from "./small-photo";
 
 export type MenuMeal = PublicMenu["meals"][number];
 
@@ -124,6 +125,7 @@ export function renderMealBasketScript(store: PublicStore, menu: PublicMenu | nu
       }
       function money(cents){ return new Intl.NumberFormat(data.locale, { style:'currency', currency:data.currency.toUpperCase() }).format(cents / 100); }
       function day(date){ return new Intl.DateTimeFormat(data.locale, { weekday:'long', day:'numeric', month:'long', timeZone:'UTC' }).format(new Date(date + 'T00:00:00Z')); }
+      ${SMALL_PHOTO_JS}
       function safe(value){ return String(value == null ? '' : value).replace(/[&<>"']/g, function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); }
       function describe(line){
         var meal = data.meals.find(function(entry){ return entry.id === line.mealId; });
@@ -167,7 +169,7 @@ export function renderMealBasketScript(store: PublicStore, menu: PublicMenu | nu
           box.innerHTML = groups().map(function(group){
             return '<div class="meal-group">' + heading(group) + group.lines.map(function(entry){
               var line = entry.line, about = describe(line);
-              return '<div class="meal-line">' + (about.image && !small ? '<img class="meal-thumb" alt="" src="' + safe(about.image) + '">' : '') +
+              return '<div class="meal-line">' + (about.image && !small ? '<img class="meal-thumb" alt="" src="' + safe(smallPhoto(about.image)) + '" data-full="' + safe(about.image) + '" onerror="${USE_ORIGINAL}">' : '') +
                 '<div class="about"><strong>' + safe(about.title) + '</strong>' + (about.choices ? '<small>' + safe(about.choices) + '</small>' : '') + '<small>' + (about.ok ? about.allergens ? 'Contains ' + safe(about.allergens) : 'No listed allergens' : '') + '</small>' + (line.note ? '<small>Note: ' + safe(line.note) + '</small>' : '') +
                 (about.ok ? '<strong>' + safe(money(about.unit * line.quantity)) + '</strong>' : '<span class="bad">Not available any more</span>') + '</div>' +
                 '<div class="count"><button type="button" data-meal-step="-1" data-meal-line="' + entry.index + '" aria-label="' + (line.quantity > 1 ? 'One less ' : 'Remove ') + safe(about.title) + '">' + (line.quantity > 1 ? '−' : '✕') + '</button><span>' + line.quantity + '</span><button type="button" data-meal-step="1" data-meal-line="' + entry.index + '" aria-label="One more ' + safe(about.title) + '">+</button></div></div>';
@@ -280,7 +282,7 @@ export function renderMenuSection(store: PublicStore, menu: PublicMenu): string 
   const days = new Map(menu.meals.map((meal) => [meal.id, mealDays(menu, meal)]));
   const cards = menu.meals.map((meal) => `
         <li class="meal-card" data-days="${(days.get(meal.id) ?? []).map((entry) => `${entry.date}:${entry.ways.join(",")}`).join(" ")}" data-suits="${esc(meal.dietary.join(" "))}"><a href="${mealPath(store.storeSlug, meal.id)}">
-          ${meal.images[0] ? `<img src="${esc(meal.images[0])}" alt="${esc(meal.title)}" loading="lazy" />` : ""}
+          ${meal.images[0] ? `<img ${photoSrc(meal.images[0], "list")} alt="${esc(meal.title)}" loading="lazy" />` : ""}
           <div>
             <h3>${esc(meal.title)}</h3>
             ${meal.description ? `<p>${esc(meal.description)}</p>` : ""}
