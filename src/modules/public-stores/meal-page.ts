@@ -106,7 +106,7 @@ export function renderMealBody(store: PublicStore, menu: PublicMenu, meal: MenuM
         <p id="meal-contains"><strong>${meal.allergens.length ? `Contains ${esc(meal.allergens.join(", "))}` : "No listed allergens"}</strong></p>
         ${meal.mayContain.length ? `<p>May contain ${esc(meal.mayContain.join(", "))}</p>` : ""}
         ${meal.dietary.length ? `<p>Suitable for: ${esc(meal.dietary.map((label) => DIETARY_WORDS[label] ?? label).join(", "))}</p>` : ""}
-        <p>This comes from ${esc(store.storeName)}. Ask them before you order if you're not sure.</p>
+        <p>Allergen information comes from ${esc(store.storeName)}. Message them if you have questions before ordering.</p>
       </div>
       ${ask ? `<details><summary>Ask ${esc(store.storeName)} a question</summary>${ask}</details>` : ""}
       ${meal.careNote ? `<details><summary>Storage and reheating</summary><p>${esc(meal.careNote)}</p></details>` : ""}

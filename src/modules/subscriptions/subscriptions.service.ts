@@ -1,3 +1,5 @@
+import { logger } from "../../lib/logger";
+import { notificationsService } from "../notifications/notifications.service";
 import { deriveVendorSubscriptionState } from "./vendor-subscription-state";
 import { Prisma } from "@prisma/client";
 import type {
@@ -618,12 +620,19 @@ export const subscriptionsService = {
 
   async assignVendorPlan(adminId: string, vendorId: string, input: AssignVendorPlanInput, reason?: string) {
     const [vendor, sellerPlan] = await Promise.all([
-      prisma.vendor.findUnique({ where: { id: vendorId }, select: { id: true } }),
+      prisma.vendor.findUnique({ where: { id: vendorId }, select: { id: true, userId: true } }),
       findSellerPlan(input.plan, true),
     ]);
     if (!vendor) throw new AppError("Vendor not found", 404);
     if (!sellerPlan || sellerPlan.deletedAt) throw new AppError("Seller plan not found", 404);
-    const previousSubscription = await prisma.vendorSubscription.findUnique({ where: { vendorId }, select: { status: true, sellerPlan: { select: { slug: true } } } });
+    const previousSubscription = await prisma.vendorSubscription.findUnique({ where: { vendorId }, select: { status: true, stripeSubscriptionId: true, sellerPlan: { select: { slug: true } } } });
+    // A plan the seller pays for by card keeps charging them whatever we write here, so it has to end at Stripe.
+    const paidByCard = !!previousSubscription?.stripeSubscriptionId && ["ACTIVE", "PAST_DUE"].includes(previousSubscription.status);
+    if (paidByCard && sellerPlan.monthlyPriceCents === 0) {
+      throw new AppError("This seller pays for their plan by card. Cancel it in Stripe, or ask them to cancel it, and it ends by itself.", 409, undefined, "PAID_BY_CARD");
+    }
+    // Dates of an earlier trial or a cancelled plan would make the new plan look ended.
+    const fresh = paidByCard ? {} : { stripeSubscriptionId: null, trialEndsAt: null, currentPeriodStart: new Date(), currentPeriodEnd: null };
 
     const subscription = await prisma.vendorSubscription.upsert({
       where: { vendorId },
@@ -632,6 +641,7 @@ export const subscriptionsService = {
         plan: sellerPlan.legacyPlan ?? legacyPlanForSlug(sellerPlan.slug),
         status: "ACTIVE",
         cancelledAt: null,
+        ...fresh,
       },
       create: {
         vendorId,
@@ -654,6 +664,17 @@ export const subscriptionsService = {
         metadata: { sellerPlanId: sellerPlan.id, slug: sellerPlan.slug },
       },
     });
+
+    const changed = previousSubscription?.status !== "ACTIVE" || previousSubscription.sellerPlan?.slug !== sellerPlan.slug;
+    if (changed) {
+      await notificationsService.enqueue({
+        userId: vendor.userId,
+        type: "SUBSCRIPTION_UPDATE",
+        title: sellerPlan.monthlyPriceCents > 0 ? `Your ${sellerPlan.name} plan is on` : `You're now on the ${sellerPlan.name} plan`,
+        body: sellerPlan.monthlyPriceCents > 0 ? "Eki switched it on for you. You can use everything in it now." : "Your store, orders and earnings stay as they are. See what your plan includes.",
+        data: { type: "membership" },
+      }).catch((error: unknown) => logger.error("Could not tell the seller about their plan", { vendorId, errorMessage: error instanceof Error ? error.message : String(error) }));
+    }
 
     return formatSubscriptionResponse(subscription);
   },

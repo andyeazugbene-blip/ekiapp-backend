@@ -111,7 +111,7 @@ export const vendorDashboardService = {
     // Best selling product
     const bestSelling = await prisma.orderItem.groupBy({
       by: ["productTitle"],
-      where: { vendorId: vendor.id },
+      where: { vendorId: vendor.id, order: { status: { notIn: ["PENDING", "FAILED", "CANCELLED", "REFUNDED"] } } },
       _sum: { quantity: true },
       orderBy: { _sum: { quantity: "desc" } },
       take: 1,
