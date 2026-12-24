@@ -3,6 +3,8 @@ export interface DashboardAlert {
   type: "order_action" | "low_stock" | "message" | "payout";
   label: string;
   count: number;
+  /** The part of `count` that is foodstuffs, for a seller who also cooks. */
+  foodstuffs?: number;
 }
 
 export interface RecommendedAction {

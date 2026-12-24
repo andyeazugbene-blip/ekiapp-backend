@@ -63,11 +63,17 @@ export const vendorDashboardService = {
     });
 
     // Get order counts for alerts
-    const [actionableOrders, lowStockProducts, unreadMessages] = await Promise.all([
+    const [actionableOrders, actionableFoodstuffs, lowStockProducts, unreadMessages] = await Promise.all([
       prisma.orderItem.count({
         where: {
           vendorId: vendor.id,
           order: { status: { in: ["PAID", "CONFIRMED"] } },
+        },
+      }),
+      prisma.orderItem.count({
+        where: {
+          vendorId: vendor.id,
+          order: { status: { in: ["PAID", "CONFIRMED"] }, mealMethod: null },
         },
       }),
       prisma.product.count({
@@ -89,7 +95,7 @@ export const vendorDashboardService = {
     // "unavailable" (nothing to act on), so it's dropped, not shown as 0.
     const alerts: DashboardAlert[] = [];
     if (actionableOrders > 0) {
-      alerts.push({ id: "a1", type: "order_action", label: "Orders requiring action", count: actionableOrders });
+      alerts.push({ id: "a1", type: "order_action", label: "Orders requiring action", count: actionableOrders, foodstuffs: actionableFoodstuffs });
     }
     if (lowStockProducts > 0) {
       alerts.push({ id: "a2", type: "low_stock", label: "Low stock alerts", count: lowStockProducts });

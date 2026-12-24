@@ -45,10 +45,11 @@ export interface UpcomingItem { key: string; open: TodayItem["open"]; title: str
 /** What is coming up in the next two weeks, and what is waiting for the seller. */
 async function aheadOf(vendorId: string, date: string) {
   const after = { gt: dayToDate(date), lte: new Date(dayToDate(date).getTime() + 14 * 86_400_000) };
-  const [bookings, sessions, toAccept, toQuote, balances] = await Promise.all([
+  const [bookings, sessions, toAccept, mealsToAccept, toQuote, balances] = await Promise.all([
     prisma.serviceBooking.findMany({ where: { vendorId, status: "BOOKED", date: after }, orderBy: [{ date: "asc" }, { fromTime: "asc" }], take: 6, select: { id: true, occasion: true, date: true, fromTime: true, guests: true } }),
     prisma.experienceSession.findMany({ where: { vendorId, status: "OPEN", date: after }, orderBy: [{ date: "asc" }, { fromTime: "asc" }], take: 6, select: { id: true, date: true, fromTime: true, capacity: true, experience: { select: { product: { select: { title: true } } } }, _count: { select: { tickets: { where: { order: { status: { in: BUYER_COUNTED_ORDER_STATUSES } } } } } } } }),
     prisma.order.count({ where: { vendorId, status: { in: ["PAID", "PAYMENT_SECURED"] }, bookingId: null, sessionId: null } }),
+    prisma.order.count({ where: { vendorId, status: { in: ["PAID", "PAYMENT_SECURED"] }, bookingId: null, sessionId: null, mealMethod: { not: null } } }),
     prisma.serviceBooking.count({ where: { vendorId, status: "REQUESTED" } }),
     prisma.serviceBooking.count({ where: { vendorId, status: "BOOKED", quotes: { some: { status: "ACCEPTED", depositInCents: { gt: 0 } } }, orders: { none: { bookingPart: "BALANCE", status: { in: BUYER_COUNTED_ORDER_STATUSES } } } } }),
   ]);
@@ -57,7 +58,7 @@ async function aheadOf(vendorId: string, date: string) {
     ...sessions.map((session): UpcomingItem => ({ key: session.id, open: { type: "EVENT", id: session.id }, title: session.experience.product.title, date: dateToDay(session.date), from: session.fromTime, line: `${session._count.tickets} of ${session.capacity} seats taken` })),
   ];
   upcoming.sort((a, b) => `${a.date} ${a.from}`.localeCompare(`${b.date} ${b.from}`));
-  return { upcoming: upcoming.slice(0, 6), needs: { toAccept, toQuote, balances } };
+  return { upcoming: upcoming.slice(0, 6), needs: { toAccept, mealsToAccept, toQuote, balances } };
 }
 
 /** One list for the day in time order: foodstuff orders waiting to be packed, then food to cook by its time. */
