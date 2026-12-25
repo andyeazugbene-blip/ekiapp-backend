@@ -92,6 +92,10 @@ export async function adminListPurchasedGiftCards(request: Request, response: Re
   response.status(200).json(result);
 }
 
+export async function adminGiftCardSummary(_request: Request, response: Response): Promise<void> {
+  response.status(200).json({ byCurrency: await giftCardsService.adminSummary() });
+}
+
 export async function adminGetPurchasedGiftCard(request: Request, response: Response): Promise<void> {
   response.status(200).json({ purchasedGiftCard: await giftCardsService.adminGetPurchased(requireIdParam(request)) });
 }

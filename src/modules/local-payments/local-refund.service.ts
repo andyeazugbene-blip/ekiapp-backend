@@ -200,8 +200,13 @@ async function flagInterruptedRefunds(): Promise<void> {
  * stopped between closing the order and asking for it. Stops after a few refusals and leaves it to a person.
  */
 export async function retryOwedRefunds(): Promise<{ sent: number; failed: number }> {
+  // Left out of the search, not only skipped below: they stay in this state, and would fill the list for good.
+  const [givenUp, onTheWay] = await Promise.all([
+    prisma.refund.groupBy({ by: ["orderId"], where: { status: RefundStatus.FAILED, provider: { not: "stripe" } }, having: { orderId: { _count: { gte: AUTOMATIC_TRIES } } } }),
+    prisma.refund.findMany({ where: { status: { in: [RefundStatus.REQUESTED, RefundStatus.PROCESSING] }, provider: { not: "stripe" } }, select: { orderId: true } }),
+  ]);
   const owed = await prisma.paystackTransaction.findMany({
-    where: { status: "SUCCESS", order: { status: { in: ["CANCELLED", "FAILED"] } } },
+    where: { status: "SUCCESS", orderId: { notIn: [...givenUp, ...onTheWay].map((refund) => refund.orderId) }, order: { status: { in: ["CANCELLED", "FAILED"] } } },
     select: { orderId: true }, orderBy: { updatedAt: "asc" }, take: 100,
   });
   const result = { sent: 0, failed: 0 };

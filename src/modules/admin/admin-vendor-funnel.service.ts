@@ -215,7 +215,7 @@ export const adminVendorFunnelService = {
       buildStage("product_added", "Added a foodstuff", (id) => firstProductAt.get(id) ?? null),
       buildStage("delivery_configured", "Set up delivery", (id) => firstZoneAt.get(id) ?? null),
       buildStage("verified", "Verified their account", (id) => byId.get(id)?.verifiedAt ?? null),
-      buildStage("store_visited", "Store ever visited (proxy for “shared”)", (id) => firstViewAt.get(id) ?? null),
+      buildStage("store_visited", "Store opened by a visitor", (id) => firstViewAt.get(id) ?? null),
       buildStage("first_order", "First order", (id) => firstOrderAt.get(id) ?? null),
     ];
 
@@ -236,16 +236,17 @@ export const adminVendorFunnelService = {
     const steps: FunnelStep[] = stages.map((s, i) => {
       const previousCount = i === 0 ? s.vendorCount : stages[i - 1].vendorCount;
       const startCount = stages[0].vendorCount || 1;
-      const stuckIds = i === 0 ? new Set<string>() : [...stages[i - 1].reachedIds].filter((id) => !s.reachedIds.has(id));
+      const stuckIds: string[] = i === 0 ? [] : [...stages[i - 1].reachedIds].filter((id) => !s.reachedIds.has(id));
       return {
         available: true,
         id: s.id,
         label: s.label,
         vendorCount: s.vendorCount,
         medianDaysFromRegistration: s.medianDaysFromRegistration,
-        conversionFromPrevious: previousCount === 0 ? 0 : Math.round((s.vendorCount / previousCount) * 1000) / 10,
+        // Of the vendors who reached the step before, how many reached this one too. The steps can happen in any order.
+        conversionFromPrevious: previousCount === 0 ? 0 : Math.round(((previousCount - stuckIds.length) / previousCount) * 1000) / 10,
         conversionFromStart: Math.round((s.vendorCount / startCount) * 1000) / 10,
-        droppedHere: i === 0 ? 0 : stages[i - 1].reachedIds.size - s.reachedIds.size,
+        droppedHere: stuckIds.length,
         stuckVendors: vendorRefs(new Set(stuckIds)),
       };
     });

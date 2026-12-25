@@ -247,6 +247,7 @@ export const promosService = {
   async listPromoCodes(): Promise<PromoCode[]> {
     return prisma.promoCode.findMany({
       orderBy: CURSOR_ORDER_BY,
+      include: { vendor: { select: { storeName: true, storeSlug: true } } },
     });
   },
 

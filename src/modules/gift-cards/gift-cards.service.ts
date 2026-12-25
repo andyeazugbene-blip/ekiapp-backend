@@ -535,6 +535,23 @@ export const giftCardsService = {
     return { items: items.map((i) => this.toAdminRow(i)), nextCursor };
   },
 
+  /** Per currency, never added together: cards paid for, what they were worth, and what holders can still spend. */
+  async adminSummary() {
+    const now = new Date();
+    const [sold, unspent] = await Promise.all([
+      prisma.purchasedGiftCard.groupBy({ by: ["currency"], where: { paidAt: { not: null }, status: { not: "CANCELLED" } }, _count: { _all: true }, _sum: { amount: true } }),
+      prisma.purchasedGiftCard.groupBy({
+        by: ["currency"],
+        where: { paidAt: { not: null }, status: { in: ["ACTIVE", "PAUSED"] }, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+        _sum: { remainingBalance: true },
+      }),
+    ]);
+    const left = new Map(unspent.map((row) => [row.currency, row._sum.remainingBalance ?? 0]));
+    return sold
+      .map((row) => ({ currency: row.currency, soldCount: row._count._all, soldMinor: row._sum.amount ?? 0, unspentMinor: left.get(row.currency) ?? 0 }))
+      .sort((a, b) => b.soldCount - a.soldCount);
+  },
+
   toAdminRow(i: any) {
     return {
       id: i.id,
@@ -564,9 +581,14 @@ export const giftCardsService = {
         giftCard: { select: { title: true } },
         buyer: { select: { id: true, name: true, email: true } },
         redemptions: { orderBy: { createdAt: "desc" } },
+        payments: { orderBy: { createdAt: "desc" } },
       },
     });
     if (!card) throw new AppError("Purchased gift card not found", 404);
+    const orders = card.payments.length
+      ? await prisma.order.findMany({ where: { id: { in: card.payments.map((p) => p.orderId) } }, select: { id: true, orderNumber: true } })
+      : [];
+    const orderNumbers = new Map(orders.map((o) => [o.id, o.orderNumber]));
     const redeemerIds = Array.from(new Set(card.redemptions.map((r) => r.redeemerId)));
     const redeemers = redeemerIds.length
       ? await prisma.user.findMany({ where: { id: { in: redeemerIds } }, select: { id: true, name: true, email: true } })
@@ -584,6 +606,16 @@ export const giftCardsService = {
         orderId: r.orderId,
         createdAt: r.createdAt.toISOString(),
         redeemer: byId.get(r.redeemerId) ?? { id: r.redeemerId, name: null, email: null },
+      })),
+      payments: card.payments.map((p) => ({
+        id: p.id,
+        orderId: p.orderId,
+        orderNumber: orderNumbers.get(p.orderId) ?? null,
+        amountMinor: p.amountMinor,
+        refundedMinor: p.refundedMinor,
+        currency: p.currency,
+        status: p.status,
+        createdAt: p.createdAt.toISOString(),
       })),
     };
   },

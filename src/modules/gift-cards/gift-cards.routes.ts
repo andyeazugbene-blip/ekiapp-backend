@@ -11,6 +11,7 @@ import {
   adminCancelPurchasedGiftCard,
   adminCreateGiftCard,
   adminGetPurchasedGiftCard,
+  adminGiftCardSummary,
   adminListGiftCards,
   adminListPurchasedGiftCards,
   adminPauseGiftCard,
@@ -36,6 +37,7 @@ adminGiftCardsRouter.get("/", ...read, asyncHandler(adminListGiftCards));
 adminGiftCardsRouter.post("/", ...mutate, asyncHandler(adminCreateGiftCard));
 // Purchased cards (registered before "/:id").
 adminGiftCardsRouter.get("/purchased", ...read, asyncHandler(adminListPurchasedGiftCards));
+adminGiftCardsRouter.get("/summary", ...read, asyncHandler(adminGiftCardSummary));
 adminGiftCardsRouter.get("/purchased/:id", ...read, asyncHandler(adminGetPurchasedGiftCard));
 adminGiftCardsRouter.post("/purchased/:id/cancel", ...mutate, asyncHandler(require2fa), asyncHandler(adminCancelPurchasedGiftCard));
 adminGiftCardsRouter.post("/purchased/:id/pause", ...mutate, asyncHandler(adminPausePurchasedGiftCard));

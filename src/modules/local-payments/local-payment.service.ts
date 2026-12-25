@@ -1,3 +1,5 @@
+import type { PaystackTransaction } from "@prisma/client";
+
 import { retryLostRace } from "../../lib/lost-race";
 import { logger } from "../../lib/logger";
 import { nomba, type NombaPayment } from "../../lib/nomba";
@@ -63,28 +65,37 @@ export async function closeUnpaidLocalOrder(orderId: string): Promise<boolean> {
 
 const PAGE_OPEN_MS = 60 * 60_000;
 const GIVE_UP_MS = 24 * 60 * 60_000;
+const SWEEP_FOR_MS = 20_000;
 
 /**
  * Unpaid orders keep stock from other buyers, so close them after an hour. The payment company is asked
  * first, because its notice may have been lost, and its page is closed so nobody pays for a closed order.
  */
 export async function closeStaleLocalOrders(): Promise<{ closed: number; paid: number }> {
-  const stale = await prisma.paystackTransaction.findMany({
-    where: { status: "PENDING", createdAt: { lt: new Date(Date.now() - PAGE_OPEN_MS) }, order: { status: "PENDING", escrowType: "DOMESTIC_AFRICA" } },
-    orderBy: { createdAt: "asc" }, take: 50,
-  });
+  const started = new Date();
   const result = { closed: 0, paid: 0 };
-  for (const payment of stale) {
-    const old = payment.createdAt.getTime() < Date.now() - GIVE_UP_MS;
-    try {
-      const state = await askAndClosePage(payment.reference, asLocalProvider(payment.provider), payment.providerOrderId);
-      if (state === "paid") result.paid++;
-      else if ((state === "closed" || old) && await closeUnpaidLocalOrder(payment.orderId)) result.closed++;
-    } catch (error) {
-      logger.error("Unpaid order could not be checked", { reference: payment.reference, error: error instanceof Error ? error.message : String(error) });
-    }
+  while (Date.now() - started.getTime() < SWEEP_FOR_MS) {
+    const stale = await prisma.paystackTransaction.findMany({
+      where: { status: "PENDING", createdAt: { lt: new Date(started.getTime() - PAGE_OPEN_MS) }, updatedAt: { lt: started }, order: { status: "PENDING", escrowType: "DOMESTIC_AFRICA" } },
+      orderBy: { updatedAt: "asc" }, take: 20,
+    });
+    if (stale.length === 0) break;
+    // Looked at once per run, and behind the others next time, so ones that can't be settled never hold up the rest.
+    await prisma.paystackTransaction.updateMany({ where: { id: { in: stale.map((payment) => payment.id) }, status: "PENDING" }, data: { updatedAt: new Date() } });
+    for (const payment of stale) await settleStaleOrder(payment, result);
   }
   return result;
+}
+
+async function settleStaleOrder(payment: PaystackTransaction, result: { closed: number; paid: number }): Promise<void> {
+  const old = payment.createdAt.getTime() < Date.now() - GIVE_UP_MS;
+  try {
+    const state = await askAndClosePage(payment.reference, asLocalProvider(payment.provider), payment.providerOrderId);
+    if (state === "paid") result.paid++;
+    else if ((state === "closed" || old) && await closeUnpaidLocalOrder(payment.orderId)) result.closed++;
+  } catch (error) {
+    logger.error("Unpaid order could not be checked", { reference: payment.reference, error: error instanceof Error ? error.message : String(error) });
+  }
 }
 
 async function askAndClosePage(reference: string, provider: "paystack" | "nomba", providerOrderId: string | null): Promise<"paid" | "open" | "closed"> {
