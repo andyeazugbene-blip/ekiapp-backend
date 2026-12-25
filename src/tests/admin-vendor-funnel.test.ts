@@ -142,6 +142,23 @@ describe("adminVendorFunnelService.getFunnel", () => {
     expect(firstOrder.droppedHere).toBe(0); // nobody reached "shared" to drop from
   });
 
+  it("never shows more than 100% when vendors take the steps in another order", async () => {
+    m.vendor.findMany.mockResolvedValue([
+      { id: "v1", storeName: "A", createdAt: day(1), verifiedAt: day(2), user: { email: "a@x.com" } },
+      { id: "v2", storeName: "B", createdAt: day(1), verifiedAt: day(2), user: { email: "b@x.com" } },
+      { id: "v3", storeName: "C", createdAt: day(1), verifiedAt: null, user: { email: "c@x.com" } },
+    ]);
+    // Only v3 set up delivery, while v1 and v2 verified without it: 2 verified after a step that 1 vendor reached.
+    m.deliveryZone.groupBy.mockResolvedValue([{ vendorId: "v3", _min: { createdAt: day(3) } }]);
+
+    const verified = (await adminVendorFunnelService.getFunnel("30d")).steps[3];
+
+    expect(verified.vendorCount).toBe(2);
+    expect(verified.conversionFromPrevious).toBe(0); // v3, the only one from the step before, did not verify
+    expect(verified.droppedHere).toBe(1);
+    expect(verified.stuckVendors.map((v) => v.vendorId)).toEqual(["v3"]);
+  });
+
   it("stuckVendors on the product_added stage lists exactly the vendors who never added a product, newest-registration-first by days-since, capped at 50", async () => {
     m.vendor.findMany.mockResolvedValue([
       { id: "v1", storeName: "Reached", createdAt: day(1), verifiedAt: null, user: { email: "a@x.com" } },

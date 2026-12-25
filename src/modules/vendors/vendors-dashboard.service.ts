@@ -4,6 +4,7 @@ import { CURSOR_ORDER_BY } from "../../shared/constants";
 import { AppError } from "../../shared/errors/app-error";
 import { releaseVendorEarnings } from "../../shared/utils/wallet-release";
 import { subscriptionsService } from "../subscriptions/subscriptions.service";
+import { launchSettingsService } from "../admin/launch-settings.service";
 import { marketConfigurationService } from "../community-buy/market-configuration.service";
 import { vendorMarketsService } from "./vendor-markets.service";
 import type { DashboardAlert, DashboardToolEntry, RecommendedAction, VendorDashboardData, VendorEarningsData } from "./vendors-dashboard.types";
@@ -162,8 +163,9 @@ export const vendorDashboardService = {
       : vendor.country
         ? [await marketConfigurationService.get(vendor.country)]
         : [];
+    const inApp = await launchSettingsService.read(["APP_COMMUNITY_BUY", "APP_SUBSCRIPTIONS"]);
     const anyMarketHas = (flag: "regularDeliveriesEnabled" | "communityBuyEnabled"): boolean =>
-      marketConfigs.some((config) => config?.[flag] === true);
+      inApp[flag === "communityBuyEnabled" ? "APP_COMMUNITY_BUY" : "APP_SUBSCRIPTIONS"] === 1 && marketConfigs.some((config) => config?.[flag] === true);
 
     const buyersCount = buyerOrderCounts.length;
     const repeatBuyers = buyerOrderCounts.filter((b) => b._count._all >= 2).length;
@@ -182,7 +184,7 @@ export const vendorDashboardService = {
       recommendedAction = { id: "first_sale_campaign", type: "first_sale_campaign", label: "Start your First Sale Campaign", reason: "We'll help you reach your first buyers.", route: "/(vendor)/first-sale-campaign" };
     } else if (account.limits.bundles && bundleCount === 0 && flashSaleCount === 0) {
       recommendedAction = { id: "try_marketing_tools", type: "try_marketing_tools", label: "Try a Bundle or Flash Sale", reason: "You haven't used any marketing tools yet.", route: "/(vendor)/create-bundle" };
-    } else if (repeatBuyers > 0) {
+    } else if (repeatBuyers > 0 && inApp.APP_SUBSCRIPTIONS === 1) {
       recommendedAction = { id: "offer_subscription", type: "offer_subscription", label: "Offer a Foodstuff Subscription", reason: "You have buyers who order again.", route: "/(vendor)/regular-deliveries" };
     } else {
       recommendedAction = { id: "invite_vendors", type: "invite_vendors", label: "Invite other vendors", reason: "Earn credit towards your Eki Membership.", route: "/(vendor)/referrals" };

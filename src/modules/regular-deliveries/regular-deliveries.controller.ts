@@ -3,6 +3,7 @@ import type { Request, Response } from "express";
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
 import { recordAudit } from "../../shared/utils/audit";
+import { launchSettingsService } from "../admin/launch-settings.service";
 import { subscriptionOffersService } from "./subscription-offers.service";
 import { buyerSubscriptionsService } from "./buyer-subscriptions.service";
 import { buyerPaymentMethodsService } from "./payment-methods.service";
@@ -129,7 +130,8 @@ export async function getPublicSubscriptionOffer(request: Request, response: Res
 export async function listPublicSubscriptionOffers(request: Request, response: Response): Promise<void> {
   const country = typeof request.query.country === "string" ? request.query.country : undefined;
   const vendorId = typeof request.query.vendorId === "string" ? request.query.vendorId : undefined;
-  const items = await subscriptionOffersService.listPublic({ country, vendorId, viewerIsTest: await viewerIsTest(request.user?.id) });
+  const open = await launchSettingsService.isOn("APP_SUBSCRIPTIONS");
+  const items = open ? await subscriptionOffersService.listPublic({ country, vendorId, viewerIsTest: await viewerIsTest(request.user?.id) }) : [];
   response.json({ items });
 }
 

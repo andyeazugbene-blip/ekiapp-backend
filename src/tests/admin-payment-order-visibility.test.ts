@@ -14,6 +14,7 @@ vi.mock("../lib/prisma", () => ({
   prisma: {
     order: { findMany: vi.fn(), findUnique: vi.fn(), count: vi.fn().mockResolvedValue(0) },
     payment: { findMany: vi.fn(), findUnique: vi.fn(), count: vi.fn().mockResolvedValue(0) },
+    paystackTransaction: { findMany: vi.fn(), findUnique: vi.fn().mockResolvedValue(null), count: vi.fn() },
     vendor: { findMany: vi.fn(), findUnique: vi.fn() },
     refund: { findMany: vi.fn().mockResolvedValue([]) },
     dispute: { findUnique: vi.fn().mockResolvedValue(null) },
@@ -77,7 +78,8 @@ describe("listOrders — enum validation + cursor pagination", () => {
     const result = await adminListingsService.listOrders({ limit: "3" });
 
     expect(result.items).toHaveLength(3);
-    expect(result.nextCursor).toBe("order-3");
+    // The last row shown: the next page skips the cursor row itself.
+    expect(result.nextCursor).toBe("order-2");
   });
 
   it("returns null nextCursor when everything fit on one page", async () => {
@@ -165,5 +167,34 @@ describe("getPayment — 404 + real vendor-name enrichment", () => {
     const result = await adminListingsService.getPayment("pay-1");
     expect(m.vendor.findUnique).not.toHaveBeenCalled();
     expect(result.vendorName).toBeNull();
+  });
+});
+
+describe("payments taken in Africa", () => {
+  const local = { id: "loc-1", orderId: "o1", reference: "ref-1", amount: 5000, currency: "NGN", status: "SUCCESS", provider: "nomba", providerTransactionId: "t-1", checkoutUrl: "https://pay.test/secret", paystackResponse: { card: "x" }, createdAt: new Date(), updatedAt: new Date() };
+  const order = { id: "o1", orderNumber: "Eki-1", vendorId: null, platformFeeAmount: 500, vendorEarnings: 4500, payment: null, checkout: null, items: [] };
+
+  it("shows them on the order like any other payment, without anything private", async () => {
+    m.order.findUnique.mockResolvedValue({ ...order, paystackTransaction: local });
+    const seen = await adminListingsService.getOrder("o1");
+    expect(seen.payment).toMatchObject({ provider: "nomba", status: "SUCCEEDED", amount: 5000, moneyCollected: true, platformFeeAmount: 500, vendorEarningsAmount: 4500, providerReference: "t-1" });
+    expect(JSON.stringify(seen)).not.toMatch(/pay\.test|paystackResponse|checkoutUrl/);
+  });
+
+  it("never shows a split for money that didn't arrive", async () => {
+    m.order.findUnique.mockResolvedValue({ ...order, paystackTransaction: { ...local, status: "PENDING" } });
+    const seen = await adminListingsService.getOrder("o1") as unknown as Record<string, unknown>;
+    expect(seen.payment).toMatchObject({ status: "PENDING", moneyCollected: false, platformFeeAmount: null, vendorEarningsAmount: null, processedAt: null });
+    expect(seen.vendorEarnings).toBeNull();
+  });
+
+  it("lists them page by page without losing one", async () => {
+    m.vendor.findMany.mockResolvedValue([]); m.paystackTransaction.count.mockResolvedValue(3);
+    m.paystackTransaction.findMany.mockResolvedValue(["a", "b", "c"].map((id) => ({ ...local, id, order })));
+    const page = await adminListingsService.listPayments({ provider: "nomba", limit: "2" });
+    // The next page starts after the last row shown, so "c" comes first there.
+    expect(page.items.map((row) => row.id)).toEqual(["a", "b"]);
+    expect(page.nextCursor).toBe("b");
+    expect(m.payment.findMany).not.toHaveBeenCalled();
   });
 });

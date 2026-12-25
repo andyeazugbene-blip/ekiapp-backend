@@ -48,7 +48,7 @@ export interface SellerReadinessInput {
   closedAt: Date | null;
   stripeAccountId: string | null;
   stripeChargesEnabled: boolean;
-  bankAccounts?: Array<{ paystackRecipientCode: string | null }>;
+  bankAccounts?: Array<{ paystackRecipientCode: string | null; nameCheckedAt?: Date | null }>;
 }
 
 export const SELLER_READINESS_SELECT = {
@@ -58,7 +58,7 @@ export const SELLER_READINESS_SELECT = {
   closedAt: true,
   stripeAccountId: true,
   stripeChargesEnabled: true,
-  bankAccounts: { select: { paystackRecipientCode: true } },
+  bankAccounts: { select: { paystackRecipientCode: true, nameCheckedAt: true } },
 } as const;
 
 export const SELLER_REASON_MESSAGES: Record<SellerNotReadyReason, string> = {
@@ -76,8 +76,8 @@ export function assessSellerReadiness(v: SellerReadinessInput): { ready: boolean
   if (v.stripeAccountId) {
     return v.stripeChargesEnabled ? { ready: true, reason: null } : { ready: false, reason: "SELLER_PAYMENTS_NOT_ENABLED" };
   }
-  const paystackReady = (v.bankAccounts ?? []).some((b) => Boolean(b.paystackRecipientCode));
-  return paystackReady ? { ready: true, reason: null } : { ready: false, reason: "SELLER_PAYMENTS_NOT_ENABLED" };
+  const bankReady = (v.bankAccounts ?? []).some((b) => Boolean(b.paystackRecipientCode ?? b.nameCheckedAt));
+  return bankReady ? { ready: true, reason: null } : { ready: false, reason: "SELLER_PAYMENTS_NOT_ENABLED" };
 }
 
 /** Prisma `where` for Vendor mirroring assessSellerReadiness (buyer feeds). */
@@ -94,7 +94,7 @@ export function purchasableVendorWhere(): Prisma.VendorWhereInput {
     closedAt: null,
     OR: [
       { stripeAccountId: { not: null }, stripeChargesEnabled: true },
-      { stripeAccountId: null, bankAccounts: { some: { paystackRecipientCode: { not: null } } } },
+      { stripeAccountId: null, bankAccounts: { some: { OR: [{ paystackRecipientCode: { not: null } }, { nameCheckedAt: { not: null } }] } } },
     ],
   };
 }

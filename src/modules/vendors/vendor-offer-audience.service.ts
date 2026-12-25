@@ -3,6 +3,7 @@ import { OrderStatus } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
 import { launchSettingsService } from "../admin/launch-settings.service";
+import { WALK_IN_DOMAIN } from "../public-stores/tap-kind";
 import { sellerPermissionService } from "../communications/seller-permission.service";
 
 /**
@@ -89,7 +90,8 @@ export interface ResolvedOfferAudience extends OfferAudienceBreakdown {
 /** One row per buyer who has a counted order with this vendor. */
 export async function loadVendorBuyerStats(vendorId: string): Promise<VendorBuyerStat[]> {
   const orders = await prisma.order.findMany({
-    where: { vendorId, status: { in: BUYER_COUNTED_ORDER_STATUSES } },
+    // People who tapped a card at a stall share one stand-in account, so they aren't a buyer to count or write to.
+    where: { vendorId, status: { in: BUYER_COUNTED_ORDER_STATUSES }, buyer: { email: { not: { endsWith: WALK_IN_DOMAIN } } } },
     select: { id: true, buyerId: true, totalAmount: true, createdAt: true },
     orderBy: { createdAt: "desc" },
   });
@@ -179,34 +181,41 @@ export async function resolveOfferAudience(
   return { audience, segmentTotal: segment.length, ...(await splitByPermission(vendorId, vendor.isTest, segment)) };
 }
 
-/** Who of these people this store may send marketing to, and how. One rule for offers and campaigns. */
-export async function splitByPermission<T extends { buyerId: string }>(vendorId: string, storeIsTest: boolean, segment: T[]) {
+/**
+ * Who of these people this store may send marketing to, and how. One rule for offers and campaigns.
+ * WhatsApp has its own yes, so it is only looked at when a campaign asks for it.
+ */
+export async function splitByPermission<T extends { buyerId: string }>(vendorId: string, storeIsTest: boolean, segment: T[], options: { whatsApp?: boolean } = {}) {
   const users = await prisma.user.findMany({
     where: { id: { in: segment.map((row) => row.buyerId) } },
     select: { id: true, email: true, isTest: true, isSuspended: true, anonymisedAt: true, marketingConsentAt: true },
   });
   const userById = new Map(users.map((user) => [user.id, user]));
-  const [permissions, emailsOn] = await Promise.all([
+  const [permissions, emailsOn, onWhatsApp] = await Promise.all([
     sellerPermissionService.statesFor(vendorId, segment.map((row) => row.buyerId)),
     launchSettingsService.isOn("SELLER_EMAIL_PERMISSION"),
+    options.whatsApp ? sellerPermissionService.statesFor(vendorId, segment.map((row) => row.buyerId), "WHATSAPP") : null,
   ]);
 
   const excluded: Partial<Record<OfferExclusionReason, number>> = {};
   const recipients: T[] = [];
   const emailRecipients: ResolvedOfferAudience["emailRecipients"] = [];
+  const whatsAppRecipients: T[] = [];
   let eligible = 0;
   for (const row of segment) {
     const user = userById.get(row.buyerId);
     const permission = permissions.get(row.buyerId);
     const byMessage = !!user?.marketingConsentAt && permission?.state !== "withdrawn";
     const byEmail = emailsOn && permission?.state === "granted";
+    const agreed = onWhatsApp?.get(row.buyerId);
+    const byWhatsApp = agreed?.state === "granted" && !!agreed.destination;
     const reason: OfferExclusionReason | null = !user || user.anonymisedAt
       ? "account_closed"
       : user.isTest !== storeIsTest
         ? "test_account_boundary"
         : user.isSuspended
           ? "account_suspended"
-          : !byMessage && !byEmail
+          : !byMessage && !byEmail && !byWhatsApp
             ? "no_marketing_consent"
             : null;
     if (reason || !user) {
@@ -214,9 +223,10 @@ export async function splitByPermission<T extends { buyerId: string }>(vendorId:
       continue;
     }
     eligible += 1;
+    if (byWhatsApp) whatsAppRecipients.push(row);
     if (byMessage) recipients.push(row);
     if (byEmail && permission) emailRecipients.push({ buyerId: row.buyerId, email: user.email, permissionId: permission.permissionId });
   }
 
-  return { eligible, excluded, recipients, emailRecipients };
+  return { eligible, excluded, recipients, emailRecipients, whatsAppRecipients };
 }

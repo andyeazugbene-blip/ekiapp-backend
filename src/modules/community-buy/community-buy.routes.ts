@@ -22,6 +22,7 @@ import {
 } from "./supplier-offers.controller";
 
 import { authenticate } from "../../middlewares/authenticate";
+import { requireAppFeature } from "../../middlewares/require-app-feature";
 import { requireApprovedSupplier, requireApprovedSupplierForOwnCampaign } from "../../middlewares/require-capability";
 import { asyncHandler } from "../../shared/utils/async-handler";
 import { launchSettingsService } from "../admin/launch-settings.service";
@@ -139,7 +140,7 @@ import { hideStaffFields } from "./campaign-views";
 // Public discovery + participant actions — mounted at /community-buy.
 export const communityBuyRouter = Router();
 communityBuyRouter.use(hideStaffFields);
-communityBuyRouter.post("/campaigns/:id/interest", publicInterestRateLimiter, asyncHandler(async (request, response) => {
+communityBuyRouter.post("/campaigns/:id/interest", requireAppFeature("APP_COMMUNITY_BUY"), publicInterestRateLimiter, asyncHandler(async (request, response) => {
   response.status(201).json(await registerPublicCampaignInterest(String(request.params.id), (request.body as { email?: unknown } | undefined)?.email));
 }));
 communityBuyRouter.post("/markets/:country/notify-me", authenticate, asyncHandler(requestMarketNotification));
@@ -168,14 +169,14 @@ communityBuyRouter.post("/campaigns/:id/updates", authenticate, asyncHandler(pos
 // method (see /buyer/payment-methods for the SetupIntent flow itself).
 // No money moves until the campaign succeeds; see community-buy.
 // controller.ts's pledgeContribution and its file-header comment.
-communityBuyRouter.post("/campaigns/:id/contributions", authenticate, asyncHandler(pledgeContribution));
+communityBuyRouter.post("/campaigns/:id/contributions", authenticate, requireAppFeature("APP_COMMUNITY_BUY"), asyncHandler(pledgeContribution));
 communityBuyRouter.get("/contributions/:id", authenticate, asyncHandler(getContribution));
 communityBuyRouter.post("/contributions/:id/retry-charge", authenticate, asyncHandler(retryContributionCharge));
 
 // M2 — AUTHORISE_THEN_CAPTURE participant flow (spec §16). Deliberately
 // separate from the pledge/retry-charge routes above — see
 // campaign-authorisation.service.ts's commit() doc comment.
-communityBuyRouter.post("/campaigns/:id/commit", authenticate, asyncHandler(commitToCampaign));
+communityBuyRouter.post("/campaigns/:id/commit", authenticate, requireAppFeature("APP_COMMUNITY_BUY"), asyncHandler(commitToCampaign));
 communityBuyRouter.get("/campaigns/:id/authorisation-summary", authenticate, asyncHandler(getCampaignAuthorisationSummary));
 communityBuyRouter.post("/contributions/:id/confirm-setup", authenticate, asyncHandler(confirmContributionSetup));
 communityBuyRouter.post("/contributions/:id/withdraw", authenticate, asyncHandler(withdrawContribution));
@@ -186,7 +187,7 @@ communityBuyRouter.post("/contributions/:id/refresh-hold", authenticate, asyncHa
 
 // Buyers/organisers join a live campaign — kept on the same router since
 // it's participant-facing, not an organiser-only action.
-communityBuyRouter.post("/campaigns/:id/join", authenticate, asyncHandler(joinCampaign));
+communityBuyRouter.post("/campaigns/:id/join", authenticate, requireAppFeature("APP_COMMUNITY_BUY"), asyncHandler(joinCampaign));
 communityBuyRouter.post("/campaigns/:id/support-cases", authenticate, asyncHandler(createSupportCase));
 
 // Supplier invitations — public-by-token (mandate item 7: the invitee may
@@ -203,22 +204,22 @@ organiserRouter.use(authenticate);
 
 // Phase 1: Community Buys built on an approved supplier offer.
 organiserRouter.get("/offers", asyncHandler(listOffersForOrganiser));
-organiserRouter.post("/demand-requests", asyncHandler(createDemandRequest));
+organiserRouter.post("/demand-requests", requireAppFeature("APP_COMMUNITY_BUY"), asyncHandler(createDemandRequest));
 organiserRouter.get("/checks", asyncHandler(getOrganiserChecks));
 organiserRouter.post("/checks/phone/send", asyncHandler(sendPhoneCode));
 organiserRouter.post("/checks/phone/confirm", asyncHandler(confirmPhoneCode));
-organiserRouter.post("/offer-campaigns", asyncHandler(createOfferCampaign));
+organiserRouter.post("/offer-campaigns", requireAppFeature("APP_COMMUNITY_BUY"), asyncHandler(createOfferCampaign));
 organiserRouter.patch("/offer-campaigns/:id", asyncHandler(updateOfferCampaign));
-organiserRouter.post("/offer-campaigns/:id/submit", asyncHandler(submitOfferCampaign));
+organiserRouter.post("/offer-campaigns/:id/submit", requireAppFeature("APP_COMMUNITY_BUY"), asyncHandler(submitOfferCampaign));
 organiserRouter.post("/offer-campaigns/:id/withdraw", asyncHandler(withdrawOfferCampaign));
-organiserRouter.post("/campaigns/:id/interest", asyncHandler(registerCampaignInterest));
+organiserRouter.post("/campaigns/:id/interest", requireAppFeature("APP_COMMUNITY_BUY"), asyncHandler(registerCampaignInterest));
 organiserRouter.get("/history", asyncHandler(getOrganiserHistory));
 organiserRouter.get("/profile", asyncHandler(getMyOrganiserProfile));
 organiserRouter.patch("/profile", asyncHandler(updateMyOrganiserProfile));
 organiserRouter.post("/applications", asyncHandler(applyAsOrganiser));
 organiserRouter.get("/suppliers", asyncHandler(listVerifiedSuppliers));
 organiserRouter.get("/campaigns", asyncHandler(listMyOrganiserCampaigns));
-organiserRouter.post("/campaigns", asyncHandler(createOrganiserCampaign));
+organiserRouter.post("/campaigns", requireAppFeature("APP_COMMUNITY_BUY"), asyncHandler(createOrganiserCampaign));
 organiserRouter.patch("/campaigns/:id", asyncHandler(updateOrganiserCampaign));
 organiserRouter.delete("/campaigns/:id", asyncHandler(deleteOrganiserDraft));
 // Necessary companion to supplier decline — moves a still-draft campaign
@@ -228,8 +229,8 @@ organiserRouter.post("/campaigns/:id/supplier", asyncHandler(reassignCampaignSup
 organiserRouter.post("/campaigns/:id/supplier-invitations", asyncHandler(createSupplierInvitation));
 organiserRouter.get("/campaigns/:id/supplier-invitations", asyncHandler(listSupplierInvitations));
 organiserRouter.post("/supplier-invitations/:id/revoke", asyncHandler(revokeSupplierInvitation));
-organiserRouter.post("/campaigns/:id/submit", asyncHandler(submitOrganiserCampaign));
-organiserRouter.post("/campaigns/:id/publish", asyncHandler(publishOrganiserCampaign));
+organiserRouter.post("/campaigns/:id/submit", requireAppFeature("APP_COMMUNITY_BUY"), asyncHandler(submitOrganiserCampaign));
+organiserRouter.post("/campaigns/:id/publish", requireAppFeature("APP_COMMUNITY_BUY"), asyncHandler(publishOrganiserCampaign));
 // Phase 2 (organiser controls) — pause/resume reuse admin pause()/resume()'s
 // exact status transitions, scoped to the organiser's own campaign.
 organiserRouter.post("/campaigns/:id/pause", asyncHandler(pauseOrganiserCampaign));

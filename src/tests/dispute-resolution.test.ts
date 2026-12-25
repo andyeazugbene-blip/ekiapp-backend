@@ -1,5 +1,26 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
+/** What the code sees inside a transaction: one Paystack payment of 50.00 with nothing refunded yet. */
+const inside = vi.hoisted(() => {
+  const payment = { id: "tx-1", orderId: "order-1", reference: "ref_123", amount: 5000, provider: "paystack", status: "SUCCESS", providerTransactionId: null, order: { currency: "gbp", status: "DISPUTED", buyerId: "buyer-1", orderNumber: "ORD-1", items: [] } };
+  const row = { id: "refund-row-1", orderId: "order-1", amountMinor: 5000, currency: "gbp" };
+  return {
+    $queryRaw: vi.fn(),
+    dispute: { update: vi.fn() },
+    order: { update: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    user: { update: vi.fn() },
+    paystackTransaction: { update: vi.fn(), findUnique: vi.fn().mockResolvedValue(payment), findUniqueOrThrow: vi.fn().mockResolvedValue(payment) },
+    refund: {
+      aggregate: vi.fn(async ({ where }: any) => ({ _sum: { amountMinor: where.status === "COMPLETED" ? 5000 : 0 } })),
+      count: vi.fn().mockResolvedValue(0),
+      create: vi.fn().mockResolvedValue(row),
+      findUniqueOrThrow: vi.fn().mockResolvedValue(row),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+    },
+    ledgerEntry: { findMany: vi.fn().mockResolvedValue([]) },
+  };
+});
+
 vi.mock("../lib/prisma", () => ({
   prisma: {
     dispute: { findUnique: vi.fn(), update: vi.fn() },
@@ -14,14 +35,11 @@ vi.mock("../lib/prisma", () => ({
       create: vi.fn().mockResolvedValue({ id: "refund-row-1" }),
       update: vi.fn().mockResolvedValue({}),
       findUnique: vi.fn().mockResolvedValue(null),
+      findFirst: vi.fn().mockResolvedValue(null),
       findMany: vi.fn().mockResolvedValue([]),
     },
-    $transaction: vi.fn(async (fn: any) => fn({
-      dispute: { update: vi.fn() },
-      order: { update: vi.fn() },
-      user: { update: vi.fn() },
-      paystackTransaction: { update: vi.fn() },
-    })),
+    paymentAnomaly: { upsert: vi.fn().mockResolvedValue({}) },
+    $transaction: vi.fn(async (fn: any) => fn(inside)),
   },
 }));
 
@@ -135,9 +153,13 @@ describe("disputeService.resolveDispute — refund-before-commit", () => {
 
     await expect(
       disputeService.resolveDispute("dispute-1", "admin-1", { resolution: "buyer", note: "refund the buyer" }),
-    ).rejects.toThrow(/refund failed/i);
+    ).rejects.toMatchObject({ statusCode: 502, code: "REFUND_UNCLEAR" });
 
-    expect(m.$transaction).not.toHaveBeenCalled();
+    // Only the refund request itself was written down.
+    expect(m.$transaction).toHaveBeenCalledTimes(1);
+    expect(inside.dispute.update).not.toHaveBeenCalled();
+    expect(inside.order.updateMany).not.toHaveBeenCalled();
+    expect(inside.paystackTransaction.update).not.toHaveBeenCalled();
   });
 
   it("a successful Paystack refund commits RESOLVED_BUYER / order REFUNDED", async () => {
@@ -149,12 +171,34 @@ describe("disputeService.resolveDispute — refund-before-commit", () => {
 
     expect(result.status).toBe("RESOLVED_BUYER");
     expect(refundTransaction).toHaveBeenCalledWith("ref_123", undefined);
-    // Once inside executeOrderRefund() (order status + PaystackTransaction),
-    // once again for the dispute's own resolution commit (dispute status,
-    // order status, trust-score adjustment) — two distinct, sequential
-    // transactions is the correct "real side effect first, then commit"
-    // shape this suite documents above, not a regression.
-    expect(m.$transaction).toHaveBeenCalledTimes(2);
+    // The refund request, then its result (order status + PaystackTransaction), then
+    // the dispute's own resolution commit (dispute status, order status, trust-score
+    // adjustment): the real side effect comes first, the resolution last.
+    expect(m.$transaction).toHaveBeenCalledTimes(3);
+    expect(inside.paystackTransaction.update).toHaveBeenCalledWith({ where: { id: "tx-1" }, data: { status: "REVERSED" } });
+    expect(inside.dispute.update).toHaveBeenCalledTimes(1);
+  });
+
+  describe("when this dispute's refund already went out", () => {
+    const earlier = (over = {}) => m.refund.findFirst.mockResolvedValueOnce({ id: "r1", status: "COMPLETED", amountMinor: 2000, currency: "ngn", reason: "dispute_resolution:dispute-1:partial", ...over } as never);
+    const resolve = (input: object) => disputeService.resolveDispute("dispute-1", "admin-1", { note: "checked", ...input } as never);
+    beforeEach(() => { m.dispute.findUnique.mockResolvedValue(openDispute() as never); });
+
+    it("closes the dispute without sending the money again", async () => {
+      earlier();
+      expect((await resolve({ resolution: "partial", refundAmount: 2000 })).status).toBe("RESOLVED_PARTIAL");
+      expect(refundTransaction).not.toHaveBeenCalled();
+    });
+    it.each([["another amount", { resolution: "partial", refundAmount: 3000 }], ["the seller", { resolution: "vendor" }]])("won't resolve it for %s", async (_, input) => {
+      earlier();
+      await expect(resolve(input)).rejects.toMatchObject({ statusCode: 409 });
+      expect(inside.dispute.update).not.toHaveBeenCalled();
+    });
+    it("waits while nobody knows whether it went", async () => {
+      earlier({ status: "PROCESSING" });
+      await expect(resolve({ resolution: "partial", refundAmount: 2000 })).rejects.toMatchObject({ statusCode: 409, code: "REFUND_UNCLEAR" });
+      expect(refundTransaction).not.toHaveBeenCalled();
+    });
   });
 
   it("refuses to resolve in the buyer's favour when the order has no payment of any kind to refund, rather than silently marking it refunded", async () => {
@@ -313,6 +357,6 @@ describe("dispute + refund canonical events", () => {
     refundTransaction.mockResolvedValue(undefined as never);
     await disputeService.resolveDispute("dispute-1", "admin-1", { resolution: "buyer", note: "refund the buyer" });
     expect(names()).toEqual(["refund_requested", "refund_completed", "dispute_resolved"]);
-    expect(emit.mock.calls[1][0].payload).toMatchObject({ eventKey: "refund_completed:ref_123:5000", provider: "paystack" });
+    expect(emit.mock.calls[1][0].payload).toMatchObject({ eventKey: "refund_completed:refund-row-1", provider: "paystack" });
   });
 });

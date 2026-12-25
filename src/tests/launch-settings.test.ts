@@ -8,7 +8,7 @@ const m = vi.hoisted(() => ({
 }));
 
 vi.mock("../lib/prisma", () => ({
-  prisma: { adminPlatformSetting: { findUnique: m.findUnique, findMany: m.findMany, upsert: m.upsert } },
+  prisma: { adminPlatformSetting: { findUnique: m.findUnique, findMany: m.findMany, upsert: m.upsert }, escrowProviderConfig: { findMany: async () => [] } },
 }));
 vi.mock("../shared/utils/audit", () => ({ recordAudit: m.recordAudit, requireAuditReason: (reason: string) => reason }));
 
@@ -84,7 +84,7 @@ describe("the admin list and the public view", () => {
   });
 
   it("gives the apps only what they need", async () => {
-    expect(await launchSettingsService.publicView()).toEqual({ ukLaunchMode: true, launchMarket: "GB", vendorTrialDays: 30, offerReviewHours: 24, campaignReviewHours: 24 });
+    expect(await launchSettingsService.publicView()).toEqual({ ukLaunchMode: true, launchMarket: "GB", vendorTrialDays: 30, offerReviewHours: 24, campaignReviewHours: 24, localCountries: [] });
   });
 });
 

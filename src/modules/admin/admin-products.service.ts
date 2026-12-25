@@ -4,7 +4,7 @@ import { env } from "../../config/env";
 import { sendEmail } from "../../lib/email";
 import { logger } from "../../lib/logger";
 import { prisma } from "../../lib/prisma";
-import { CURSOR_ORDER_BY } from "../../shared/constants";
+import { CURSOR_ORDER_BY, takePage } from "../../shared/constants";
 import { AppError } from "../../shared/errors/app-error";
 import { notificationsService } from "../notifications/notifications.service";
 import { computeProductStatus, isProductComplete } from "../products/products.service";
@@ -128,8 +128,7 @@ export const adminProductsService = {
       take: limit + 1,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     });
-    let nextCursor: string | null = null;
-    if (rows.length > limit) nextCursor = rows.pop()?.id ?? null;
+    const nextCursor = takePage(rows, limit);
 
     const statusCounts = await prisma.product.groupBy({ by: ["status"], _count: { _all: true } });
     const countFor = (s: RealProductStatus) => statusCounts.find((c) => c.status === s)?._count._all ?? 0;

@@ -27,10 +27,14 @@ import { campaignSupplierProposalService } from "../community-buy/campaign-suppl
 import { campaignAuthorisationService } from "../community-buy/campaign-authorisation.service";
 import { privacyExpirySweep } from "../community-buy/community-buy-privacy.service";
 import { escrowService } from "../paystack/escrow.service";
+import { closeStaleLocalOrders } from "../local-payments/local-payment.service";
+import { retryOwedRefunds } from "../local-payments/local-refund.service";
 import { escrowHealthService } from "../paystack/escrow-health.service";
 import { reconciliationService } from "../ledger/reconciliation.service";
 import { paymentAnomalyService } from "../ledger/payment-anomaly.service";
 import { failPendingOrderAndReleaseStock } from "../orders/pending-order-stock.service";
+import { isTap } from "../public-stores/tap-kind";
+import { cancelUnpaidCheckout } from "../public-stores/unpaid-checkout";
 import { fulfilmentDelayService } from "../community-buy/fulfilment-delay.service";
 import { enqueueEmail } from "../../lib/email-queue";
 import { checkPushReceipts } from "../../lib/expo-push";
@@ -280,7 +284,9 @@ async function runPrivacyExpirySweep() {
 async function runEscrowSweep() {
   const cancelled = await escrowService.processVendorTimeouts();
   const released = await escrowService.processAutoReleases();
-  return { vendorTimeoutsCancelled: cancelled, autoReleased: released };
+  const unpaid = await closeStaleLocalOrders();
+  const refunds = await retryOwedRefunds();
+  return { vendorTimeoutsCancelled: cancelled, autoReleased: released, unpaidClosed: unpaid.closed, latePaymentsFound: unpaid.paid, refundsSent: refunds.sent, refundsFailed: refunds.failed };
 }
 
 // Same dead-worker problem as runEscrowSweep — alerts ops when outstanding
@@ -297,12 +303,17 @@ async function runCartCleanup() {
   const cutoff = new Date(Date.now() - 30 * 60 * 1000);
   const staleOrders = await prisma.order.findMany({
     where: { status: "PENDING", createdAt: { lt: cutoff }, payment: { status: "PENDING" } },
-    include: { items: { select: { productId: true, quantity: true, kitParts: true } }, payment: { select: { id: true } } },
+    include: { items: { select: { productId: true, quantity: true, kitParts: true } }, payment: { select: { id: true } }, checkout: { select: { metadata: true } } },
   });
   let restored = 0;
   for (const order of staleOrders) {
     try {
       if (!order.payment) continue;
+      // A tapped card must be closed at Stripe first, or it could still be charged with no order behind it.
+      if (order.checkoutId && isTap(order.checkout?.metadata)) {
+        if (await cancelUnpaidCheckout(order.checkoutId)) restored++;
+        continue;
+      }
       const released = await prisma.$transaction((tx) =>
         failPendingOrderAndReleaseStock(tx, {
           orderId: order.id,

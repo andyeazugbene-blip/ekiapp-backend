@@ -4,6 +4,7 @@ import { logger } from "../../lib/logger";
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../shared/errors/app-error";
 import { recordAudit } from "../../shared/utils/audit";
+import { openLocalCountries } from "../local-payments/local-provider";
 
 /**
  * Owner instruction (2026-11-06): where the client documents leave a decision
@@ -23,6 +24,8 @@ type SettingDefinition = {
   /** yes/no settings are stored as 1 and 0. */
   kind: "number" | "toggle";
   unit?: string;
+  /** Changes what the phone app shows, so it is also on Admin's App control page. */
+  app?: boolean;
   source: string;
 };
 
@@ -99,6 +102,7 @@ export const LAUNCH_SETTINGS = {
     min: 0,
     max: 1,
     kind: "toggle",
+    app: true,
     source: "Owner decisions: kill switch",
   },
   FIRST_SALE_MAX_BUYERS: {
@@ -311,6 +315,7 @@ export const LAUNCH_SETTINGS = {
     min: 0,
     max: 1,
     kind: "toggle",
+    app: true,
     source: "Home Cook handbook, 19 Dec 2026: app download incentive. Starts off because it changes prices",
   },
   CAMPAIGNS_PER_30_DAYS: {
@@ -323,6 +328,61 @@ export const LAUNCH_SETTINGS = {
     kind: "number",
     unit: "campaigns",
     source: "Home Cook handbook, 19 Dec 2026: fair-use limits instead of unlimited. 12 is the engineering default",
+  },
+  SELLER_WHATSAPP: {
+    group: "Home Cook",
+    label: "WhatsApp messages from sellers",
+    help: "On: web checkout shows a separate, unticked WhatsApp box, and sellers can send a campaign by WhatsApp to buyers who ticked it. It works only once Eki's WhatsApp Business number, keys and approved message are set up on the server; until then nothing is shown or sent. Meta charges Eki for each message.",
+    default: 0,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    app: true,
+    source: "Home Cook handbook, 19 Dec 2026: WhatsApp with its own permission, approved templates and a cost limit",
+  },
+  WHATSAPP_FREE_MESSAGES: {
+    group: "Home Cook",
+    label: "WhatsApp messages in 30 days, free plan",
+    help: "How many WhatsApp messages a seller without a membership can send in 30 days. One message to one person counts as one.",
+    default: 20,
+    min: 0,
+    max: 5000,
+    kind: "number",
+    unit: "messages",
+    source: "Home Cook handbook, 19 Dec 2026: 20 on Free, to test",
+  },
+  WHATSAPP_MEMBER_MESSAGES: {
+    group: "Home Cook",
+    label: "WhatsApp messages in 30 days, members",
+    help: "The same limit for sellers with a membership or a free trial of it.",
+    default: 100,
+    min: 0,
+    max: 5000,
+    kind: "number",
+    unit: "messages",
+    source: "Home Cook handbook, 19 Dec 2026: 100 on membership or trial, to test",
+  },
+  WHATSAPP_PRICE_CENTS: {
+    group: "Home Cook",
+    label: "What one WhatsApp message costs Eki",
+    help: "Used to keep spending under the limit below. Set it to the highest marketing price on Meta's price list for the countries you send to.",
+    default: 15,
+    min: 1,
+    max: 100,
+    kind: "number",
+    unit: "euro cents",
+    source: "Engineering default, set on the safe side. Meta's price list decides the real one",
+  },
+  WHATSAPP_MOST_EUR: {
+    group: "Home Cook",
+    label: "Most Eki spends on WhatsApp in 30 days",
+    help: "Once all sellers together reach this, WhatsApp campaigns stop until older messages are more than 30 days old. App and email still work.",
+    default: 50,
+    min: 0,
+    max: 100000,
+    kind: "number",
+    unit: "euros",
+    source: "Home Cook handbook, 19 Dec 2026: maximum spend in currency. 50 is the engineering default",
   },
   CAMPAIGN_GAP_DAYS: {
     group: "Home Cook",
@@ -343,7 +403,19 @@ export const LAUNCH_SETTINGS = {
     min: 0,
     max: 1,
     kind: "toggle",
+    app: true,
     source: "Home Cook handbook, 19 Dec 2026. Starts off until the whole build is accepted",
+  },
+  STALL_TAP_TO_PAY: {
+    group: "Home Cook",
+    label: "Tap a card on the cook's phone",
+    help: "On: a cook at a market stall can take a contactless card on their own phone. Turn it on only after Tap to Pay is approved for Eki's Stripe account, and by Apple for iPhones. It works only for kitchens in the same country as Eki's Stripe account. Off: cooks still have payment links, cash and their own card machine.",
+    default: 0,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    app: true,
+    source: "Home Cook handbook, 19 Dec 2026, U07: only after account, device and region approval",
   },
   COOK_TOGETHER: {
     group: "Home Cook",
@@ -353,6 +425,7 @@ export const LAUNCH_SETTINGS = {
     min: 0,
     max: 1,
     kind: "toggle",
+    app: true,
     source: "Home Cook handbook, 19 Dec 2026, GL11 and GL12. One order per kitchen is the payment split; confirm with Andy",
   },
   GIFT_CARD_AT_CHECKOUT: {
@@ -373,6 +446,7 @@ export const LAUNCH_SETTINGS = {
     min: 0,
     max: 1,
     kind: "toggle",
+    app: true,
     source: "Owner's decision, 24 Dec 2026: the shop stays as it was and \"Your kitchens\" is a space of its own",
   },
   SHARE_RESULTS: {
@@ -383,6 +457,7 @@ export const LAUNCH_SETTINGS = {
     min: 0,
     max: 1,
     kind: "toggle",
+    app: true,
     source: "Home Cook handbook, 19 Dec 2026, section 8: link and QR analytics that show which shares bring orders",
   },
   BOOKING_TIPS: {
@@ -393,6 +468,7 @@ export const LAUNCH_SETTINGS = {
     min: 0,
     max: 1,
     kind: "toggle",
+    app: true,
     source: "App screenbook C10: Add a tip",
   },
   TIP_FEE_PERCENT: {
@@ -406,11 +482,102 @@ export const LAUNCH_SETTINGS = {
     unit: "%",
     source: "Default until Andy decides. The screenbook doesn't mention a fee",
   },
+  APP_GIFT_CARDS: {
+    group: "Phone app",
+    label: "Gift cards in the app",
+    help: "On: buyers can buy an Eki gift card in the app. Off: nobody can buy one there. Cards already bought still work and can still be added to a wallet. The web shop has its own switch, Gift cards for meals.",
+    default: 1,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    app: true,
+    source: "Owner's decision, 24 Dec 2026: Admin turns parts of the phone app on and off without a new store version",
+  },
+  APP_COMMUNITY_BUY: {
+    group: "Phone app",
+    label: "Community Buy",
+    help: "On: buyers can start and join group orders in the countries opened in Community Buy, Markets. Off: nobody can start or join one anywhere. Groups already running carry on, and people still see the ones they joined.",
+    default: 1,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    app: true,
+    source: "Owner's decision, 24 Dec 2026: Admin turns parts of the phone app on and off without a new store version",
+  },
+  APP_SUBSCRIPTIONS: {
+    group: "Phone app",
+    label: "Foodstuff Subscriptions",
+    help: "On: buyers can subscribe to a seller's regular basket. Off: no new subscriptions. Running ones keep renewing, and buyers can still pause or cancel them.",
+    default: 1,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    app: true,
+    source: "Owner's decision, 24 Dec 2026: Admin turns parts of the phone app on and off without a new store version",
+  },
+  APP_DEALS: {
+    group: "Phone app",
+    label: "Hot Deals and Deals page",
+    help: "On: the shop shows Hot Deals and the Deals and bundles page. Off: both are hidden. Prices don't change: end a deal in Offers, or a seller's own offer in the store, to stop the discount.",
+    default: 1,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    app: true,
+    source: "Owner's decision, 24 Dec 2026: Admin turns parts of the phone app on and off without a new store version",
+  },
+  APP_REFER_FRIEND: {
+    group: "Phone app",
+    label: "Refer a friend",
+    help: "On: buyers see their invite code and link. Off: both are hidden. Codes already shared still count.",
+    default: 1,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    app: true,
+    source: "Owner's decision, 24 Dec 2026: Admin turns parts of the phone app on and off without a new store version",
+  },
+  APP_CLOSED: {
+    group: "Phone app",
+    label: "Close the app for maintenance",
+    help: "On: everyone who opens the phone app sees that Eki is closed for a short while, and nothing else. Orders, payments and the website carry on. Use it only for real maintenance.",
+    default: 0,
+    min: 0,
+    max: 1,
+    kind: "toggle",
+    app: true,
+    source: "Owner's decision, 24 Dec 2026: Admin turns parts of the phone app on and off without a new store version",
+  },
+  APP_OLDEST_IPHONE: {
+    group: "Phone app",
+    label: "Oldest iPhone build allowed",
+    help: "Phones with an older build than this are asked to update from the App Store before they can go on. 0 asks nobody. Set it only once that build is live in the store, or people will be stuck.",
+    default: 0,
+    min: 0,
+    max: 100000,
+    kind: "number",
+    unit: "build",
+    app: true,
+    source: "Owner's decision, 24 Dec 2026: Admin turns parts of the phone app on and off without a new store version",
+  },
+  APP_OLDEST_ANDROID: {
+    group: "Phone app",
+    label: "Oldest Android build allowed",
+    help: "Phones with an older build than this are asked to update from the Play Store before they can go on. 0 asks nobody. Set it only once that build is live in the store, or people will be stuck.",
+    default: 0,
+    min: 0,
+    max: 100000,
+    kind: "number",
+    unit: "build",
+    app: true,
+    source: "Owner's decision, 24 Dec 2026: Admin turns parts of the phone app on and off without a new store version",
+  },
 } as const satisfies Record<string, SettingDefinition>;
 
 export type LaunchSettingKey = keyof typeof LAUNCH_SETTINGS;
 
 const KEYS = Object.keys(LAUNCH_SETTINGS) as LaunchSettingKey[];
+const APP_KEYS = ["HOME_COOK", "SELLER_SUGGESTIONS", "APP_GIFT_CARDS", "APP_COMMUNITY_BUY", "APP_SUBSCRIPTIONS", "APP_DEALS", "APP_REFER_FRIEND", "APP_CLOSED", "APP_OLDEST_IPHONE", "APP_OLDEST_ANDROID"] as const;
 
 function isLaunchSettingKey(key: string): key is LaunchSettingKey {
   return (KEYS as string[]).includes(key);
@@ -446,6 +613,36 @@ export const launchSettingsService = {
     return (await this.get(key)) === 1;
   },
 
+  /** Several at once, in one read. */
+  async read<K extends LaunchSettingKey>(keys: readonly K[]): Promise<Record<K, number>> {
+    let saved = new Map<string, number>();
+    try {
+      const rows = await prisma.adminPlatformSetting.findMany({ where: { key: { in: [...keys] } }, select: { key: true, value: true } });
+      saved = new Map(rows.map((row) => [row.key, row.value]));
+    } catch (error) {
+      logger.warn("Could not read launch settings, using their defaults", { error: error instanceof Error ? error.message : String(error) });
+    }
+    return Object.fromEntries(keys.map((key) => [key, saved.get(key) ?? LAUNCH_SETTINGS[key].default])) as Record<K, number>;
+  },
+
+  /** What the phone app shows and hides. Read by every phone when it opens and when it comes back to the front. */
+  async appView() {
+    const [value, localCountries] = await Promise.all([this.read(APP_KEYS), openLocalCountries()]);
+    const homeCook = value.HOME_COOK === 1;
+    return {
+      homeCook,
+      sellerSuggestions: !homeCook || value.SELLER_SUGGESTIONS === 1,
+      giftCards: value.APP_GIFT_CARDS === 1,
+      communityBuy: value.APP_COMMUNITY_BUY === 1,
+      subscriptions: value.APP_SUBSCRIPTIONS === 1,
+      deals: value.APP_DEALS === 1,
+      referFriend: value.APP_REFER_FRIEND === 1,
+      closed: value.APP_CLOSED === 1,
+      oldestBuild: { ios: value.APP_OLDEST_IPHONE, android: value.APP_OLDEST_ANDROID },
+      localCountries,
+    };
+  },
+
   async list() {
     const rows = await prisma.adminPlatformSetting.findMany({ where: { key: { in: KEYS } } });
     const byKey = new Map(rows.map((row) => [row.key, row]));
@@ -459,6 +656,7 @@ export const launchSettingsService = {
         help: definition.help,
         kind: definition.kind,
         unit: definition.unit ?? null,
+        app: definition.app ?? false,
         min: definition.min,
         max: definition.max,
         source: definition.source,
@@ -497,12 +695,13 @@ export const launchSettingsService = {
 
   /** What the apps need. Holds no admin detail. */
   async publicView() {
-    const [ukLaunchMode, vendorTrialDays, offerReviewHours, campaignReviewHours] = await Promise.all([
+    const [ukLaunchMode, vendorTrialDays, offerReviewHours, campaignReviewHours, localCountries] = await Promise.all([
       this.isOn("UK_LAUNCH_MODE"),
       this.get("VENDOR_TRIAL_DAYS"),
       this.get("REVIEW_HOURS_SUPPLIER_OFFER"),
       this.get("REVIEW_HOURS_CAMPAIGN"),
+      openLocalCountries(),
     ]);
-    return { ukLaunchMode, launchMarket: "GB", vendorTrialDays, offerReviewHours, campaignReviewHours };
+    return { ukLaunchMode, launchMarket: "GB", vendorTrialDays, offerReviewHours, campaignReviewHours, localCountries };
   },
 };

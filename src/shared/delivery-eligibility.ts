@@ -34,8 +34,9 @@ export async function findGlobalDeliveryZone(country: string): Promise<DeliveryZ
 export function countrySpellings(country: string): string[] {
   const trimmed = country.trim();
   const code = resolveMarketCode(trimmed);
-  // Australia isn't a Community Buy market, so the table above leaves it out.
-  const names = code ? [code, ...countryNamesForMarketCode(code)] : /^(au|australia)$/i.test(trimmed) ? ["Australia", "AU"] : [];
+  // These aren't Community Buy markets, so the table above leaves them out.
+  const other = [["Australia", "AU"], ["Nigeria", "NG"], ["Ghana", "GH"]].find((pair) => pair.some((name) => name.toLowerCase() === trimmed.toLowerCase()));
+  const names = code ? [code, ...countryNamesForMarketCode(code)] : other ?? [];
   return [...new Set([trimmed, ...names].filter(Boolean))];
 }
 

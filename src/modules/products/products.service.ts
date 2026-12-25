@@ -4,7 +4,7 @@ import type { Product, ProductStatus } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
 import { deliveryRegion } from "../../shared/delivery-eligibility";
-import { CURSOR_ORDER_BY } from "../../shared/constants";
+import { CURSOR_ORDER_BY, takePage } from "../../shared/constants";
 import { currencyFromCountry } from "../../shared/currency";
 import { AppError } from "../../shared/errors/app-error";
 import { subscriptionsService } from "../subscriptions/subscriptions.service";
@@ -451,11 +451,7 @@ export const productsService = {
       ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
     });
 
-    let nextCursor: string | null = null;
-    if (items.length > query.limit) {
-      const next = items.pop();
-      nextCursor = next?.id ?? null;
-    }
+    const nextCursor = takePage(items, query.limit);
 
     return { items, nextCursor };
   },

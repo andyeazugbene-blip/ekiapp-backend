@@ -178,6 +178,7 @@ function parseCheckoutBody(body: unknown) {
     attemptKey: parseAttemptKey(raw.attemptKey),
     previousAttemptKey: parseAttemptKey(raw.previousAttemptKey),
     sellerEmailOptIn: raw.sellerEmailOptIn === true,
+    sellerWhatsAppOptIn: raw.sellerWhatsAppOptIn === true,
     appToken: typeof raw.appToken === "string" && raw.appToken.length <= 400 ? raw.appToken : undefined,
     newBuyerProof: typeof raw.newBuyerProof === "string" && raw.newBuyerProof.length <= 800 ? raw.newBuyerProof : undefined,
     newBuyerShown: raw.newBuyerShown === true,

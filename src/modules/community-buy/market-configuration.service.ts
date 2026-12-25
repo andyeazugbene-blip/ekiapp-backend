@@ -4,6 +4,7 @@ import { AppError } from "../../shared/errors/app-error";
 import { resolveMarketCode } from "../../shared/currency";
 import { isIndividualDeliveryEnabled } from "./community-buy-privacy.service";
 import { notificationsService } from "../notifications/notifications.service";
+import { launchSettingsService } from "../admin/launch-settings.service";
 import { adminRolesService } from "../admin/admin-roles.service";
 import { notifyUserInAppAndEmail } from "./community-buy-notices";
 
@@ -117,6 +118,16 @@ export interface PublicMarketConfiguration {
   // M4 — global kill-switch (COMMUNITY_BUY_INDIVIDUAL_DELIVERY_ENABLED),
   // not a per-market column; identical for every country.
   individualDeliveryEnabled: boolean;
+}
+
+/** A market is open to people only while the whole feature is on in Admin, App control. Every app version already reads these two. */
+async function openInApp(): Promise<(market: PublicMarketConfiguration) => PublicMarketConfiguration> {
+  const on = await launchSettingsService.read(["APP_COMMUNITY_BUY", "APP_SUBSCRIPTIONS"]);
+  return (market) => ({
+    ...market,
+    communityBuyEnabled: market.communityBuyEnabled && on.APP_COMMUNITY_BUY === 1,
+    regularDeliveriesEnabled: market.regularDeliveriesEnabled && on.APP_SUBSCRIPTIONS === 1,
+  });
 }
 
 function toPublicShape(config: {
@@ -409,14 +420,14 @@ export const marketConfigurationService = {
 
   /** SEC-01: public/unauthenticated equivalent of list() — feature-gating flags only. */
   async listPublic(): Promise<PublicMarketConfiguration[]> {
-    const configs = await this.list();
-    return configs.map(toPublicShape);
+    const [configs, open] = await Promise.all([this.list(), openInApp()]);
+    return configs.map((config) => open(toPublicShape(config)));
   },
 
   /** SEC-01: public/unauthenticated equivalent of get() — feature-gating flags only. */
   async getPublic(countryCode: string): Promise<PublicMarketConfiguration | null> {
-    const config = await this.get(countryCode);
-    return config ? toPublicShape(config) : null;
+    const [config, open] = await Promise.all([this.get(countryCode), openInApp()]);
+    return config ? open(toPublicShape(config)) : null;
   },
 
   /**

@@ -4,7 +4,7 @@ import type { NotificationType, Order, OrderStatus } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
 import { logger } from "../../lib/logger";
-import { CURSOR_ORDER_BY } from "../../shared/constants";
+import { CURSOR_ORDER_BY, takePage } from "../../shared/constants";
 import { AppError } from "../../shared/errors/app-error";
 import { releaseVendorEarnings } from "../../shared/utils/wallet-release";
 import { notificationsService } from "../notifications/notifications.service";
@@ -43,6 +43,8 @@ const orderInclude = {
       withdrawalFeeBps: true,
     },
   },
+  // Paid through a local company in Africa instead: who took it, and whether it arrived. Nothing private.
+  paystackTransaction: { select: { provider: true, status: true } },
   deliveryZone: {
     select: { id: true, name: true, country: true },
   },
@@ -113,11 +115,7 @@ export const ordersService = {
       ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
     });
 
-    let nextCursor: string | null = null;
-    if (items.length > query.limit) {
-      const next = items.pop();
-      nextCursor = next?.id ?? null;
-    }
+    const nextCursor = takePage(items, query.limit);
 
     // What the buyer paid, after an Eki offer that Eki paid for.
     const checkouts = new Map((await prisma.checkout.findMany({ where: { id: { in: items.flatMap((order) => order.checkoutId ?? []) } }, select: { id: true, metadata: true } })).map((row) => [row.id, row.metadata]));
@@ -169,11 +167,7 @@ export const ordersService = {
       ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
     });
 
-    let nextCursor: string | null = null;
-    if (items.length > query.limit) {
-      const next = items.pop();
-      nextCursor = next?.id ?? null;
-    }
+    const nextCursor = takePage(items, query.limit);
 
     return { items, nextCursor };
   },
@@ -260,6 +254,11 @@ export const ordersService = {
         null,
         "PAYMENT_NOT_CONFIRMED",
       );
+    }
+
+    // These orders have no Payment row, so the check above can't see that nobody has paid yet.
+    if (newStatus !== "CANCELLED" && order.escrowType === "DOMESTIC_AFRICA" && order.status === "PENDING") {
+      throw new AppError("This order's payment has not been confirmed yet, so it cannot be confirmed, processed, or dispatched.", 409, null, "PAYMENT_NOT_CONFIRMED");
     }
 
     const allowedTransitions = VENDOR_STATUS_TRANSITIONS[order.status] ?? [];

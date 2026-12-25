@@ -4,12 +4,14 @@ import { authenticate, requireRole } from "../../middlewares/authenticate";
 import { requireAdminPermission } from "../../middlewares/require-admin-permission";
 import { require2fa } from "../../middlewares/require-2fa";
 import { giftCardRedeemRateLimiter } from "../../middlewares/rate-limit";
+import { requireAppFeature } from "../../middlewares/require-app-feature";
 import { asyncHandler } from "../../shared/utils/async-handler";
 import {
   adminArchiveGiftCard,
   adminCancelPurchasedGiftCard,
   adminCreateGiftCard,
   adminGetPurchasedGiftCard,
+  adminGiftCardSummary,
   adminListGiftCards,
   adminListPurchasedGiftCards,
   adminPauseGiftCard,
@@ -35,6 +37,7 @@ adminGiftCardsRouter.get("/", ...read, asyncHandler(adminListGiftCards));
 adminGiftCardsRouter.post("/", ...mutate, asyncHandler(adminCreateGiftCard));
 // Purchased cards (registered before "/:id").
 adminGiftCardsRouter.get("/purchased", ...read, asyncHandler(adminListPurchasedGiftCards));
+adminGiftCardsRouter.get("/summary", ...read, asyncHandler(adminGiftCardSummary));
 adminGiftCardsRouter.get("/purchased/:id", ...read, asyncHandler(adminGetPurchasedGiftCard));
 adminGiftCardsRouter.post("/purchased/:id/cancel", ...mutate, asyncHandler(require2fa), asyncHandler(adminCancelPurchasedGiftCard));
 adminGiftCardsRouter.post("/purchased/:id/pause", ...mutate, asyncHandler(adminPausePurchasedGiftCard));
@@ -47,6 +50,6 @@ adminGiftCardsRouter.post("/:id/archive", ...mutate, asyncHandler(adminArchiveGi
 
 // Buyer routes (mounted at /api/gift-cards)
 giftCardsRouter.get("/active", asyncHandler(listActiveGiftCards));
-giftCardsRouter.post("/purchase", authenticate, asyncHandler(purchaseGiftCard));
+giftCardsRouter.post("/purchase", authenticate, requireAppFeature("APP_GIFT_CARDS"), asyncHandler(purchaseGiftCard));
 giftCardsRouter.get("/me", authenticate, asyncHandler(listPurchasedGiftCards));
 giftCardsRouter.post("/redeem", authenticate, giftCardRedeemRateLimiter, asyncHandler(redeemGiftCard));

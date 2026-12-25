@@ -1,5 +1,6 @@
 import type { Request, Response } from "express";
 
+import { nomba } from "../../lib/nomba";
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
 import { paystack } from "../../lib/paystack";
@@ -138,6 +139,18 @@ async function runHealthChecks(): Promise<HealthReport> {
     }
   } else {
     checks.paystack = { status: "skipped", detail: "PAYSTACK_SECRET_KEY not configured" };
+  }
+
+  if (nomba.isConfigured()) {
+    const started = Date.now();
+    try {
+      await nomba.ping();
+      checks.nomba = { status: "ok", latencyMs: Date.now() - started };
+    } catch (error) {
+      checks.nomba = { status: "error", latencyMs: Date.now() - started, detail: error instanceof Error ? error.message : String(error) };
+    }
+  } else {
+    checks.nomba = { status: "skipped", detail: "Not configured" };
   }
 
   checks.storage = isStorageConfigured()

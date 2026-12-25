@@ -46,7 +46,7 @@ export function shareAgreedPrice(lines: PricedMealLine[], agreedInCents: number)
 }
 
 type Row = KitchenManualOrder;
-type State = "PAID_OUTSIDE" | "UNPAID" | "LINK_WAITING" | "LINK_EXPIRED" | "PAID_ON_EKI" | "DONE" | "CANCELLED";
+type State = "PAID_OUTSIDE" | "UNPAID" | "LINK_WAITING" | "LINK_EXPIRED" | "TAP_WAITING" | "PAID_ON_EKI" | "DONE" | "CANCELLED";
 
 async function own(vendorId: string, id: string): Promise<Row> {
   // Sales at a market stall belong to the stall's own screen.
@@ -63,8 +63,9 @@ export async function orderStatuses(rows: Pick<Row, "orderId">[]): Promise<Map<s
 export function stateOf(row: Row, orderStatus: string | undefined, now = new Date()): State {
   if (row.cancelledAt) return "CANCELLED";
   if (row.doneAt) return "DONE";
-  if (row.payment !== "LINK") return row.payment;
+  if (row.payment !== "LINK" && row.payment !== "TAP") return row.payment;
   if (orderStatus && !["PENDING", "FAILED"].includes(orderStatus)) return ["CANCELLED", "REFUNDED"].includes(orderStatus) ? "CANCELLED" : "PAID_ON_EKI";
+  if (row.payment === "TAP") return orderStatus === "PENDING" ? "TAP_WAITING" : "CANCELLED";
   return row.linkExpiresAt && row.linkExpiresAt > now ? "LINK_WAITING" : "LINK_EXPIRED";
 }
 

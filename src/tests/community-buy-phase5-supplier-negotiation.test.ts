@@ -18,7 +18,7 @@ vi.mock("../lib/prisma", () => ({
     auditLog: { create: vi.fn() },
   },
 }));
-vi.mock("../lib/logger", () => ({ logger: { error: vi.fn() } }));
+vi.mock("../lib/logger", () => ({ logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 vi.mock("../modules/notifications/notifications.service", () => ({ notificationsService: { enqueue: vi.fn() } }));
 vi.mock("../modules/automation/automation.service", () => ({ automationService: { trigger: vi.fn() } }));
 

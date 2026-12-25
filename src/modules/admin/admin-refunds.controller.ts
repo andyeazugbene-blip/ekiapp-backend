@@ -5,7 +5,6 @@ import { NotificationType, RefundStatus, type OrderStatus, type Refund } from "@
 
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
-import { paystack } from "../../lib/paystack";
 import { logger } from "../../lib/logger";
 import { AppError } from "../../shared/errors/app-error";
 import { adminApprovalsService } from "./admin-approvals.service";
@@ -14,6 +13,7 @@ import { recordAudit } from "../../shared/utils/audit";
 import { completeGiftCardRefund, splitRefund } from "../gift-cards/gift-card-payment";
 import { completeWalletRefund, inChargedCurrency, orderPaid, refundedBy, type OrderPaid } from "../orders/order-paid";
 import { reverseRefundedOrder } from "../orders/refund-reversal";
+import { needsRefundAnswer, refundLocalPayment } from "../local-payments/local-refund.service";
 
 interface OrderRefundResult {
   refundId: string;
@@ -23,7 +23,7 @@ interface OrderRefundResult {
   amount: number;
   currency: string;
   status: string;
-  provider: "stripe" | "paystack" | "gift_card" | "wallet" | "none";
+  provider: "stripe" | "paystack" | "nomba" | "gift_card" | "wallet" | "none";
 }
 
 /**
@@ -69,7 +69,9 @@ export async function executeOrderRefund(
   if (!order) throw new AppError("Order not found", 404);
   // Both terminal states mean the money has already been (or is already
   // being) returned — refunding a second time would double-refund.
-  if (order.status === "REFUNDED" || order.status === "CANCELLED") {
+  // The exception is an order that closed while its African payment company still holds the buyer's money.
+  const stillOwed = order.status === "CANCELLED" && order.paystackTransaction?.status === "SUCCESS";
+  if (order.status === "REFUNDED" || (order.status === "CANCELLED" && !stillOwed)) {
     throw new AppError("Order already refunded or cancelled", 409);
   }
   // A disputed order's outcome is decided by Stripe/the card network, not
@@ -264,66 +266,16 @@ export async function executeOrderRefund(
     if (!order.paystackTransaction?.reference) throw new AppError("No Paystack transaction found for this order", 400);
     if (order.paystackTransaction.status !== "SUCCESS") throw new AppError("Can only refund successful Paystack payments", 400);
 
-    try {
-      // Paystack transactions are 1:1 with an order (PaystackTransaction.
-      // orderId is unique, unlike Stripe's shared-PaymentIntent-per-checkout
-      // model) — no normalized/native split applies here, so the amount is
-      // already in the right currency/scale as-is.
-      const finalAmount = amount ?? order.paystackTransaction.amount;
-      await prisma.refund.create({
-        data: {
-          orderId, amountMinor: finalAmount, currency: order.currency, status: RefundStatus.COMPLETED, provider: "paystack",
-          providerRefundId: order.paystackTransaction.reference, reason: refundReason || "No reason recorded",
-          idempotencyKey: clientIdempotencyKey?.trim() || `refund:${orderId}:${finalAmount}:${refundCount}`, actorId: adminId,
-        },
-      });
-      await paystack.refundTransaction(order.paystackTransaction.reference, amount);
-      logger.info("Admin Paystack refund issued", { orderId, reference: order.paystackTransaction.reference });
-      // Paystack confirms synchronously (no refund webhook is wired), so request and completion are the same moment.
-      const paystackRefundKey = `${order.paystackTransaction.reference}:${finalAmount}`;
-      eventsService.emit({
-        name: EVENT_NAMES.refund_requested, actorType: "admin", actorId: adminId, entityType: "Refund", entityId: order.paystackTransaction.reference,
-        secondaryEntities: { orderId }, source: "admin_refund", amountMinor: finalAmount, currency: order.currency,
-        payload: { eventKey: `refund_requested:${paystackRefundKey}`, provider: "paystack" },
-      });
-      eventsService.emit({
-        name: EVENT_NAMES.refund_completed, actorType: "system", entityType: "Refund", entityId: order.paystackTransaction.reference,
-        secondaryEntities: { orderId }, source: "paystack_refund_sync", amountMinor: finalAmount, currency: order.currency,
-        payload: { eventKey: `refund_completed:${paystackRefundKey}`, provider: "paystack" },
-      });
-
-      await prisma.$transaction(async (tx) => {
-        await tx.order.update({ where: { id: orderId }, data: { status: finalStatus } });
-        await tx.paystackTransaction.update({
-          where: { reference: order.paystackTransaction!.reference },
-          data: { status: "REVERSED" },
-        });
-      });
-
-      await recordAudit({
-        actorId: adminId, action: "ORDER_REFUNDED", entityType: "Order", entityId: orderId,
-        reason: refundReason || undefined,
-        beforeState: { orderStatus: order.status }, afterState: { orderStatus: finalStatus },
-        metadata: { refundId: order.paystackTransaction.reference, amount: finalAmount, reason: refundReason },
-        request, failClosed: true,
-      });
-
-      // Paystack has no webhook-driven refund confirmation wired up here
-      // (unlike Stripe's charge.refunded handler) — this synchronous success
-      // is the only confirmation there is, so notify here rather than never.
-      notificationsService.enqueue({
-        userId: order.buyerId,
-        type: NotificationType.ADMIN_BROADCAST,
-        title: "Refund processed",
-        body: "Your refund has been processed.",
-        data: { type: "order_refunded", orderIds: [orderId] },
-      }).catch(() => {});
-
-      return { refundId: order.paystackTransaction.reference, amount: finalAmount, currency: order.currency, status: "reversed", provider: "paystack" };
-    } catch (error) {
-      logger.error("Paystack refund failed", { orderId, error: error instanceof Error ? error.message : String(error) });
-      throw new AppError("Paystack refund failed", 502);
-    }
+    // One payment per order here, always in the order's own currency, so no conversion applies.
+    const refund = await refundLocalPayment({ orderId, amount, actorId: adminId, reason: refundReason, finalStatus, key: clientIdempotencyKey?.trim() });
+    if (!refund.repeat) await recordAudit({
+      actorId: adminId, action: "ORDER_REFUNDED", entityType: "Order", entityId: orderId,
+      reason: refundReason || undefined,
+      beforeState: { orderStatus: order.status }, afterState: { orderStatus: refund.full ? finalStatus : order.status },
+      metadata: { refundId: refund.reference, refundRowId: refund.refundRowId, amount: refund.amount, reason: refundReason },
+      request, failClosed: true,
+    });
+    return { refundId: refund.reference, amount: refund.amount, currency: refund.currency, status: refund.status, provider: refund.provider };
   }
 
   throw new AppError("No payment provider found for this order", 400);
@@ -494,6 +446,10 @@ interface AdminRefundListItem {
   decidedBy: { id: string; name: string; email: string } | null;
   createdAt: Date;
   decidedAt: Date | null;
+  /** Only on rows that reached a payment company. */
+  provider?: string;
+  failureReason?: string | null;
+  needsAnswer?: boolean;
 }
 
 /**
@@ -572,8 +528,11 @@ export async function adminListOrderRefunds(_request: Request, response: Respons
         amount: r.amountMinor,
         currency: r.currency,
         reason: r.reason,
-        // "REQUESTED" in the list means awaiting a 2nd admin (an AdminApproval); a Refund row is already with Stripe.
+        // "REQUESTED" in the list means awaiting a 2nd admin (an AdminApproval); a Refund row is already with the payment company.
         status: r.status === "COMPLETED" ? "COMPLETED" : r.status === "FAILED" ? "FAILED" : "PROCESSING",
+        provider: r.provider,
+        failureReason: r.failureReason,
+        needsAnswer: needsRefundAnswer(r),
         requestedBy: actorById.get(r.actorId) ?? null,
         decidedBy: null,
         createdAt: r.createdAt,

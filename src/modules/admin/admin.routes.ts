@@ -90,6 +90,7 @@ import {
 } from "../stripe/stripe-disputes.controller";
 import { adminAdjustTrustScore } from "../paystack/trust-score.controller";
 import { getEscrowHealth, updateEscrowProvider } from "../paystack/escrow-health.controller";
+import { adminRecordRefundAnswer } from "../local-payments/local-payments.controller";
 import { listLaunchSettings, updateLaunchSetting, listOperationalThresholds, updateOperationalThreshold, listPlatformFlags, upsertPlatformFlag, getSettingHistory, getWhatsappCooldownSetting, updateWhatsappCooldownSetting } from "./admin-platform-settings.controller";
 import {
   adminApproveVerificationReview,
@@ -859,6 +860,7 @@ adminRouter.post("/2fa/backup-codes/regenerate", asyncHandler(regenerateBackupCo
 
 // ─── Sensitive operations requiring 2FA (if enabled) ────────────────────────
 adminRouter.get("/refunds", asyncHandler(requireAdminPermission("orders.read")), asyncHandler(adminListOrderRefunds));
+adminRouter.post("/refunds/:id/answer", asyncHandler(requireAdminPermission("payments.mutate")), asyncHandler(require2fa), asyncHandler(adminRecordRefundAnswer));
 adminRouter.post("/orders/:id/refund", asyncHandler(requireAdminPermission("payments.mutate")), asyncHandler(require2fa), asyncHandler(adminRefundOrder));
 adminRouter.patch("/vendors/:id/suspend", asyncHandler(requireAdminPermission("vendors.mutate")), asyncHandler(require2fa), asyncHandler(suspendVendor));
 adminRouter.patch("/vendors/:id/unsuspend", asyncHandler(requireAdminPermission("vendors.mutate")), asyncHandler(require2fa), asyncHandler(unsuspendVendor));
