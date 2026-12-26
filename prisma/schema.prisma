@@ -409,6 +409,8 @@ model Vendor {
   sellingCategories               VendorSellingCategory[]
   homeCookProfile                 HomeCookProfile?
   membershipTrial                 MembershipTrial?
+  membershipOffers                MembershipOffer[]
+  plansPageLinks                  PlansPageLink[]
   demandAlerts                    DemandAlert[]
   cookPolls                       CookPoll[]
   appWelcomeOffer                 AppWelcomeOffer?
@@ -1836,6 +1838,8 @@ model VendorSubscription {
   // Stripe subscription (trial_start / trial_end) so admin + vendor see real dates.
   trialStartedAt       DateTime?
   trialEndsAt          DateTime?
+  /// The payment page the seller opened last. Opening another one closes it.
+  openCheckoutId       String?
   sellerPlan           SellerPlan?        @relation(fields: [sellerPlanId], references: [id], onDelete: SetNull)
   createdAt            DateTime           @default(now())
   updatedAt            DateTime           @updatedAt
@@ -6749,4 +6753,57 @@ model CookTogether {
   @@index([guestId, date])
   @@index([hostDayId])
   @@index([guestDayId])
+}
+
+/// Free months or a discount an admin gave one seller on their membership.
+model MembershipOffer {
+  id                   String    @id @default(cuid())
+  vendorId             String
+  /// FREE_MONTHS, PERCENT or AMOUNT
+  kind                 String
+  /// Months, a percentage, or an amount in the currency's smallest unit
+  value                Int
+  /// How many monthly payments a discount covers. Empty: until it is stopped.
+  months               Int?
+  currency             String?
+  /// FREE_TIME adds card-free time in Eki. CARD changes what the seller's card pays.
+  channel              String
+  /// PENDING waits for the seller to choose membership. ACTIVE, ENDED, STOPPED, FAILED. UNSURE: the payment service didn't answer.
+  status               String
+  /// The seller's id while an offer on card payments is open, so there is only ever one.
+  openKey              String?   @unique
+  /// Sent by the Admin screen, so a repeated tap never gives the same offer twice.
+  requestKey           String    @unique
+  reason               String
+  createdById          String
+  claimBy              DateTime?
+  startsAt             DateTime?
+  endsAt               DateTime?
+  stripeCouponId       String?
+  stripeSubscriptionId String?
+  stoppedAt            DateTime?
+  stoppedById          String?
+  stopReason           String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+  vendor               Vendor    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@index([vendorId, createdAt])
+  @@index([status])
+  @@index([stripeSubscriptionId])
+}
+
+/// A one-time link from the app to the sellers' plans page. Only fingerprints of the secrets are kept.
+model PlansPageLink {
+  id               String    @id @default(cuid())
+  vendorId         String
+  tokenHash        String    @unique
+  expiresAt        DateTime
+  usedAt           DateTime?
+  sessionHash      String?   @unique
+  sessionExpiresAt DateTime?
+  createdAt        DateTime  @default(now())
+  vendor           Vendor    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@index([vendorId, createdAt])
 }

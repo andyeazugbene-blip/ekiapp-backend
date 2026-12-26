@@ -13,6 +13,7 @@ import { LIVE_LISTING } from "../subscriptions/membership-rules";
 import { BUYER_COUNTED_ORDER_STATUSES } from "../vendors/vendor-offer-audience.service";
 import { homeCookCountry } from "./food-rules";
 import { type Input, requiredText } from "./input";
+import { offerText } from "../subscriptions/membership-offer-rules";
 
 const DAY = 86_400_000;
 const PAGE = 25;
@@ -223,13 +224,14 @@ export const adminNumbersService = {
 
   async memberships(query: Input) {
     const now = new Date();
-    const [subs, trials, rewards, credits, limit, sent] = await Promise.all([
+    const [subs, trials, rewards, credits, limit, sent, open] = await Promise.all([
       prisma.vendorSubscription.findMany({ where: { OR: [{ sellerPlan: { monthlyPriceCents: { gt: 0 } } }, { stripeSubscriptionId: { not: null } }, { cancelledAt: { not: null } }] }, select: { vendorId: true, status: true, trialEndsAt: true, currentPeriodEnd: true, cancelledAt: true, sellerPlan: { select: { name: true, monthlyPriceCents: true } } } }),
       prisma.membershipTrial.findMany({ select: { vendorId: true, endsAt: true, endedAt: true } }),
       prisma.cookInviteReward.findMany({ where: { status: { in: ["ADDED", "CREDITED"] } }, select: { vendorId: true } }),
       prisma.vendorReferralCredit.findMany({ where: { status: "RELEASED" }, select: { referrerId: true } }),
       launchSettingsService.get("CAMPAIGNS_PER_30_DAYS"),
       prisma.sellerCampaign.groupBy({ by: ["vendorId"], where: { OR: [{ status: "SCHEDULED" }, { startedAt: { gte: new Date(now.getTime() - 30 * DAY) }, status: { in: ["SENDING", "SENT", "CANCELLED"] } }] }, _count: { _all: true } }),
+      prisma.membershipOffer.findMany({ where: { OR: [{ status: "UNSURE" }, { status: "PENDING", claimBy: { gt: now } }, { status: "ACTIVE", OR: [{ endsAt: null }, { endsAt: { gt: now } }] }] }, orderBy: { createdAt: "asc" }, select: { vendorId: true, kind: true, value: true, months: true, currency: true, status: true, claimBy: true, endsAt: true } }),
     ]);
     type State = "ACTIVE" | "PAST_DUE" | "TRIAL" | "CANCELLED" | "ENDED";
     const rank: State[] = ["ACTIVE", "PAST_DUE", "TRIAL", "CANCELLED", "ENDED"];
@@ -251,13 +253,15 @@ export const adminNumbersService = {
     const used = new Map(sent.map((row) => [row.vendorId, row._count._all]));
     const flagged = new Set([...used].filter(([, count]) => count >= limit).map(([id]) => id));
 
-    const all = new Set([...members.keys(), ...months.keys(), ...flagged]);
+    const offers = new Map(open.map((offer) => [offer.vendorId, { text: offerText(offer), waiting: offer.status === "PENDING", unsure: offer.status === "UNSURE", until: offer.status === "PENDING" ? offer.claimBy : offer.endsAt }]));
+
+    const all = new Set([...members.keys(), ...months.keys(), ...flagged, ...offers.keys()]);
     const search = typeof query.q === "string" ? query.q.trim().slice(0, 100) : "";
     const vendors = await prisma.vendor.findMany({ where: { id: { in: [...all] }, ...notTest(), ...(search ? { OR: [{ storeName: { contains: search, mode: "insensitive" as const } }, { user: { email: { contains: search, mode: "insensitive" as const } } }] } : {}) }, select: { id: true, storeName: true }, orderBy: { storeName: "asc" } });
     const stateOf = (id: string) => members.get(id)?.state;
     const views: Record<string, (id: string) => boolean> = {
       TRIAL: (id) => stateOf(id) === "TRIAL", ACTIVE: (id) => stateOf(id) === "ACTIVE", PAST_DUE: (id) => stateOf(id) === "PAST_DUE",
-      CANCELLED: (id) => stateOf(id) === "CANCELLED" || stateOf(id) === "ENDED", PROMO: (id) => months.has(id), FAIR_USE: (id) => flagged.has(id),
+      CANCELLED: (id) => stateOf(id) === "CANCELLED" || stateOf(id) === "ENDED", OFFER: (id) => offers.has(id), PROMO: (id) => months.has(id), FAIR_USE: (id) => flagged.has(id),
     };
     const show = typeof query.show === "string" && query.show in views ? query.show : "ALL";
     const page = Math.max(1, Math.trunc(Number(query.page)) || 1);
@@ -267,7 +271,7 @@ export const adminNumbersService = {
     return {
       tiles: Object.fromEntries(Object.entries(views).map(([key, matches]) => [key, vendors.filter((vendor) => matches(vendor.id)).length])),
       show, page, total: picked.length, pageSize: PAGE, campaignLimit: limit,
-      rows: slice.map((vendor) => ({ vendorId: vendor.id, storeName: vendor.storeName, state: stateOf(vendor.id) ?? "FREE", plan: members.get(vendor.id)?.plan ?? "Free", until: members.get(vendor.id)?.until ?? null, liveListings: live.get(vendor.id) ?? 0, campaigns: used.get(vendor.id) ?? 0, promoMonths: months.get(vendor.id) ?? 0, overFairUse: flagged.has(vendor.id) })),
+      rows: slice.map((vendor) => ({ vendorId: vendor.id, storeName: vendor.storeName, state: stateOf(vendor.id) ?? "FREE", plan: members.get(vendor.id)?.plan ?? "Free", until: members.get(vendor.id)?.until ?? null, liveListings: live.get(vendor.id) ?? 0, campaigns: used.get(vendor.id) ?? 0, promoMonths: months.get(vendor.id) ?? 0, offer: offers.get(vendor.id) ?? null, overFairUse: flagged.has(vendor.id) })),
     };
   },
 };

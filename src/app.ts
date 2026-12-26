@@ -25,7 +25,7 @@ import "./lib/sentry";
 import { swaggerSpec } from "./lib/swagger";
 import { errorHandler } from "./middlewares/error-handler";
 import { notFoundHandler } from "./middlewares/not-found";
-import { adminRateLimiter, generalRateLimiter } from "./middlewares/rate-limit";
+import { adminRateLimiter, generalRateLimiter, plansPageRateLimiter } from "./middlewares/rate-limit";
 import { resolveCorsOrigins } from "./config/cors";
 import { getPublicCommunityBuyPage } from "./modules/public-site/community-buy-page";
 import { logger } from "./lib/logger";
@@ -36,7 +36,6 @@ import {
   getPublicAccountDeletionPage,
   getPublicFindOrderPage,
   getPublicHelpPage,
-  getPublicHomePage,
   getPublicSellPage,
   getPublicInvitePage,
   getIdentityReturnPage,
@@ -52,6 +51,9 @@ import {
   getPublicVendorPortalPage,
   getPublicBuyerCartPage,
 } from "./modules/public-site/public-site.page";
+import { getPublicHomePage } from "./modules/public-site/home-page";
+import { choosePlan, getPlansPage, openPlanBilling, planPayment } from "./modules/public-site/plans-page";
+import { getSiteFile } from "./modules/public-site/site-files";
 import {
   getPublicStoreCheckoutPage,
   getPublicStoreCartPage,
@@ -116,7 +118,7 @@ const publicPageHelmet = helmet({
 // Private pages opened from a signed link run their own inline scripts and show
 // uploaded photos. They hold order details, so everything else stays closed:
 // no outside scripts, and nothing on the page can send data to another site.
-const PRIVATE_LINK_PAGES = ["/track/", "/gift/", "/gift-cards", "/group/", "/group-organiser/", "/meal-box/", "/stall/", "/together/", "/pay/", "/booking/", "/kitchen-sheets/", "/statement/", "/question/", "/order-again/", "/reset-password"];
+const PRIVATE_LINK_PAGES = ["/track/", "/gift/", "/gift-cards", "/group/", "/group-organiser/", "/meal-box/", "/stall/", "/together/", "/pay/", "/booking/", "/kitchen-sheets/", "/statement/", "/question/", "/order-again/", "/reset-password", "/membership"];
 const privateLinkHelmet = helmet({
   contentSecurityPolicy: { directives: { "script-src": ["'self'", "'unsafe-inline'"], "script-src-attr": ["'unsafe-inline'"], "img-src": ["'self'", "data:", "https:"], "connect-src": ["'self'"] } },
 });
@@ -203,6 +205,7 @@ if (docsOpen(process.env)) {
   app.get(["/openapi.json", "/api-json", "/swagger.json"], (_req, res) => res.json(swaggerSpec));
 }
 
+app.get("/assets/public-site/:version/:name", getSiteFile);
 app.get("/assets/public-site/hero-phone-mockup.jpg", (_req, res) => {
   res.type("jpeg").sendFile(path.join(__dirname, "modules/public-site/hero-phone-mockup.jpg"));
 });
@@ -211,8 +214,18 @@ app.get("/assets/public-site/hero-phone-mockup.png", (_req, res) => {
 });
 
 // Public web routes (server-rendered pages outside /api).
-app.get("/", (req, res, next) => {
-  Promise.resolve(getPublicHomePage(req, res)).catch(next);
+app.get("/", getPublicHomePage);
+app.get("/membership", (req, res, next) => {
+  Promise.resolve(getPlansPage(req, res)).catch(next);
+});
+app.post("/membership/choose", plansPageRateLimiter, (req, res, next) => {
+  Promise.resolve(choosePlan(req, res)).catch(next);
+});
+app.post("/membership/billing", plansPageRateLimiter, (req, res, next) => {
+  Promise.resolve(openPlanBilling(req, res)).catch(next);
+});
+app.get("/membership/payment", (req, res, next) => {
+  Promise.resolve(planPayment(req, res)).catch(next);
 });
 app.get("/sell", (req, res, next) => {
   Promise.resolve(getPublicSellPage(req, res)).catch(next);
