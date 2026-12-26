@@ -23,6 +23,7 @@ import { recordAudit } from "../../shared/utils/audit";
 import { launchSettingsService } from "../admin/launch-settings.service";
 import { hasOpenIncident } from "../home-cook/food-incidents.service";
 import { tellCook } from "../home-cook/buyer-messages";
+import { addMonths, offerText, runningOffer, waitingOffer } from "./membership-offer-rules";
 import { LIVE_LISTING, runningTrial } from "./membership-rules";
 import { subscriptionsService } from "./subscriptions.service";
 
@@ -132,7 +133,7 @@ async function restorable(vendorId: string) {
   return out;
 }
 
-async function tellSellerByEmail(vendorId: string, title: string, body: string) {
+export async function tellSellerByEmail(vendorId: string, title: string, body: string) {
   try {
     const vendor = await prisma.vendor.findUnique({ where: { id: vendorId }, select: { storeName: true, contactEmail: true, user: { select: { email: true } } } });
     const to = vendor?.contactEmail || vendor?.user.email;
@@ -176,8 +177,9 @@ export const membershipTrialService = {
       prisma.vendorFollow.count({ where: { vendorId: vendor.id } }),
     ]);
     const running = trial && !trial.endedAt && trial.endsAt > now ? trial : null;
-    const sub = await prisma.vendorSubscription.findUnique({ where: { vendorId: vendor.id }, select: { trialStartedAt: true } });
+    const sub = await prisma.vendorSubscription.findUnique({ where: { vendorId: vendor.id }, select: { trialStartedAt: true, stripeSubscriptionId: true, status: true } });
     const kind = limits.paid ? "MEMBER" : running ? "TRIAL" : "FREE";
+    const offer = (await runningOffer(vendor.id, now)) ?? (await waitingOffer(vendor.id, now));
     const daysLeft = running ? Math.max(1, Math.ceil((running.endsAt.getTime() - now.getTime()) / DAY_MS)) : 0;
     const keepLimit = limits.listings === -1 ? listings.length : limits.listings;
     const ranked = rankForKeeping(listings);
@@ -185,6 +187,8 @@ export const membershipTrialService = {
     return {
       kind,
       planName: limits.planName,
+      paysByCard: !!sub?.stripeSubscriptionId && (sub.status === "ACTIVE" || sub.status === "PAST_DUE"),
+      offer: offer ? { text: offerText(offer), waiting: offer.status === "PENDING", until: offer.status === "PENDING" ? offer.claimBy : offer.endsAt } : null,
       canStartTrial: kind === "FREE" && offered && (!trial || trial.source === "REWARD") && !sub?.trialStartedAt,
       trialDays,
       trial: trial
@@ -341,7 +345,34 @@ export const membershipTrialService = {
     return { trial, pausedListings: paused };
   },
 
-  /** Admin entitlement: start or extend a card-free trial. */
+  /** Whole months of card-free time from an admin, added after any free time already running. */
+  async addFreeMonths(vendorId: string, months: number, now = new Date()): Promise<{ from: Date; endsAt: Date }> {
+    const existing = await prisma.membershipTrial.findUnique({ where: { vendorId } });
+    const running = !!existing && existing.endsAt > now;
+    const from = running ? existing.endsAt : now;
+    const endsAt = addMonths(from, months);
+    const days = Math.round((endsAt.getTime() - from.getTime()) / DAY_MS);
+    if (existing) {
+      // The old end date in the filter stops two admins from writing over each other's months.
+      const saved = await prisma.membershipTrial.updateMany({ where: { id: existing.id, endsAt: existing.endsAt }, data: { endsAt, endedAt: null, reminder7At: null, reminder1At: null, extendedDays: existing.extendedDays + days, source: "ADMIN" } });
+      if (saved.count === 0) throw new AppError("This seller's free time has just changed. Refresh and try again.", 409, undefined, "FREE_TIME_CHANGED");
+    } else {
+      await prisma.membershipTrial.create({ data: { vendorId, startedAt: now, endsAt, source: "ADMIN", extendedDays: days } });
+    }
+    return { from, endsAt };
+  },
+
+  /** Takes card-free time back from the end. Returns the new end, or null when none is left and the free time is over. */
+  async takeBackTime(vendorId: string, ms: number, now = new Date()): Promise<Date | null> {
+    const trial = await prisma.membershipTrial.findUnique({ where: { vendorId } });
+    if (!trial || trial.endedAt || trial.endsAt <= now) return null;
+    const endsAt = ms >= trial.endsAt.getTime() - now.getTime() ? now : new Date(trial.endsAt.getTime() - Math.max(0, ms));
+    await prisma.membershipTrial.update({ where: { id: trial.id }, data: { endsAt, reminder7At: null, reminder1At: null } });
+    if (endsAt > now) return endsAt;
+    await this.end(trial.id, now);
+    return null;
+  },
+
   /** A month earned by inviting a cook, or by being invited. Added after any free time already running. */
   async addRewardDays(vendorId: string, days: number, reason: string): Promise<Date> {
     const now = new Date();
@@ -356,6 +387,7 @@ export const membershipTrialService = {
 
   isPaidMember: paidMember,
 
+  /** Admin entitlement: start or extend a card-free trial. */
   async adminExtend(vendorId: string, days: unknown, reason: string, adminId: string, request?: Request) {
     const extra = typeof days === "number" && Number.isInteger(days) ? days : Number.NaN;
     if (!(extra >= 1 && extra <= 365)) throw new AppError("Days must be a whole number from 1 to 365", 400);

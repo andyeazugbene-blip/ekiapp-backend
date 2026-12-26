@@ -121,6 +121,7 @@ import { firstSaleCampaignService } from "../growth/first-sale-campaign.service"
 import { cookInvitesService } from "../growth/cook-invites.service";
 import { vendorReferralsService } from "../growth/vendor-referrals.service";
 import { requireAuditReason } from "../../shared/utils/audit";
+import { membershipOffersService } from "../subscriptions/membership-offers.service";
 import { membershipTrialService } from "../subscriptions/membership-trial.service";
 import {
   createDeliveryZone,
@@ -379,6 +380,21 @@ adminRouter.get("/vendors/:id/membership", asyncHandler(requireAdminPermission("
 adminRouter.post("/vendors/:id/membership/trial", asyncHandler(requireAdminPermission("subscriptions.mutate")), asyncHandler(require2fa), asyncHandler(async (request, response) => {
   const adminId = requireAdminUserId(request);
   response.json(await membershipTrialService.adminExtend(String(request.params.id), request.body?.days, requireAuditReason(request.body?.reason), adminId, request));
+}));
+adminRouter.post("/vendors/:id/membership/trial/end", asyncHandler(requireAdminPermission("subscriptions.mutate")), asyncHandler(require2fa), asyncHandler(async (request, response) => {
+  const adminId = requireAdminUserId(request);
+  response.json(await membershipOffersService.endFreeTime(String(request.params.id), requireAuditReason(request.body?.reason), adminId, request));
+}));
+adminRouter.get("/vendors/:id/membership/offers", asyncHandler(requireAdminPermission("subscriptions.read")), asyncHandler(async (request, response) => {
+  response.json(await membershipOffersService.view(String(request.params.id)));
+}));
+adminRouter.post("/vendors/:id/membership/offers", asyncHandler(requireAdminPermission("subscriptions.mutate")), asyncHandler(require2fa), asyncHandler(async (request, response) => {
+  const adminId = requireAdminUserId(request);
+  response.status(201).json(await membershipOffersService.give(String(request.params.id), request.body, requireAuditReason(request.body?.reason), adminId, request));
+}));
+adminRouter.post("/vendors/:id/membership/offers/:offerId/stop", asyncHandler(requireAdminPermission("subscriptions.mutate")), asyncHandler(require2fa), asyncHandler(async (request, response) => {
+  const adminId = requireAdminUserId(request);
+  response.json(await membershipOffersService.stop(String(request.params.id), String(request.params.offerId), requireAuditReason(request.body?.reason), adminId, request));
 }));
 adminRouter.get("/growth/referral-credits", asyncHandler(requireAdminPermission("subscriptions.read")), asyncHandler(async (_request, response) => {
   response.json({ ...(await vendorReferralsService.listForAdmin()), cookInvites: await cookInvitesService.listForAdmin() });

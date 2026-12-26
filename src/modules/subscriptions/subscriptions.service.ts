@@ -11,6 +11,8 @@ import type {
 
 import { prisma } from "../../lib/prisma";
 import { launchSettingsService } from "../admin/launch-settings.service";
+import { closeCheckout, couponFor } from "./membership-coupons";
+import { couponMonths, waitingOffer } from "./membership-offer-rules";
 import { LIVE_LISTING, runningTrial } from "./membership-rules";
 import type Stripe from "stripe";
 import { stripe } from "../../lib/stripe";
@@ -452,6 +454,29 @@ async function getPlanForSubscription(subscription: VendorSubscription | null): 
   return getStarterPlan();
 }
 
+/** The paid plan sellers can choose: the first one on sale. */
+async function firstPaidPlan(): Promise<SellerPlanWithTiers | null> {
+  if (typeof (prisma.sellerPlan as { findFirst?: unknown } | undefined)?.findFirst !== "function") return findSellerPlan("growth");
+  await ensureDefaultPlanConfigs();
+  return prisma.sellerPlan.findFirst({
+    where: { isActive: true, deletedAt: null, monthlyPriceCents: { gt: 0 } },
+    orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }],
+    include: { commissionTiers: true },
+  });
+}
+
+/**
+ * The plan whose tools a seller can use. Card-free time promises full access, so
+ * it opens the paid plan's tools. The name, price and fees stay those of their own plan.
+ */
+async function withFreeTime(vendorId: string, own: SellerPlanWithTiers): Promise<SellerPlanWithTiers> {
+  if (own.monthlyPriceCents > 0 || !(await runningTrial(vendorId))) return own;
+  const paid = await firstPaidPlan();
+  if (!paid) return { ...own, maxProducts: -1 };
+  const { id, slug, name, description, legacyPlan, stripePriceId, monthlyPriceCents, currency, defaultPlatformFeeBps, withdrawalFeeBps, commissionTiers } = own;
+  return { ...paid, id, slug, name, description, legacyPlan, stripePriceId, monthlyPriceCents, currency, defaultPlatformFeeBps, withdrawalFeeBps, commissionTiers, maxProducts: -1 };
+}
+
 export const subscriptionsService = {
   async getSubscription(userId: string) {
     const vendor = await prisma.vendor.findUnique({
@@ -736,6 +761,16 @@ export const subscriptionsService = {
     return getPlanForSubscription(subscription);
   },
 
+  paidPlan: firstPaidPlan,
+
+  /** What a seller without a membership is on. */
+  defaultPlan: getStarterPlan,
+
+  /** The same, with the paid tools opened while card-free time runs. */
+  async toolsForVendor(vendorId: string): Promise<SellerPlanWithTiers> {
+    return withFreeTime(vendorId, await this.planForVendor(vendorId));
+  },
+
   async enforceProductLimit(vendorId: string): Promise<void> {
     // A running card-free trial has no listing limit.
     if (await runningTrial(vendorId)) return;
@@ -761,14 +796,12 @@ export const subscriptionsService = {
     vendorId: string,
     feature: "analytics" | "flashSales" | "bundles" | "discounts" | "customerDatabase" | "repeatBuyerMarketing" | "professionalStorefront" | "orderManagement" | "storeLinkSharing" | "marketingTools" | "prioritySupport",
   ): Promise<boolean> {
-    const subscription = await prisma.vendorSubscription.findUnique({ where: { vendorId } });
-    const limits = await getPlanForSubscription(subscription);
+    const limits = await this.toolsForVendor(vendorId);
     return Boolean((limits as any)[feature]);
   },
 
   async enforceCouponLimit(vendorId: string): Promise<void> {
-    const subscription = await prisma.vendorSubscription.findUnique({ where: { vendorId } });
-    const limits = await getPlanForSubscription(subscription);
+    const limits = await this.toolsForVendor(vendorId);
     const maxCoupons = (limits as any).maxCoupons;
     if (maxCoupons === null || maxCoupons === undefined || maxCoupons === -1) return;
     if (maxCoupons === 0) {
@@ -787,8 +820,7 @@ export const subscriptionsService = {
   },
 
   async enforceBundleLimit(vendorId: string): Promise<void> {
-    const subscription = await prisma.vendorSubscription.findUnique({ where: { vendorId } });
-    const limits = await getPlanForSubscription(subscription);
+    const limits = await this.toolsForVendor(vendorId);
     const maxBundles = (limits as any).maxBundles;
     if (maxBundles === null || maxBundles === undefined || maxBundles === -1) return;
     if (maxBundles === 0) {
@@ -853,6 +885,8 @@ export const subscriptionsService = {
     userId: string;
     email: string;
     plan: string;
+    /** Where the payment page sends the seller back to. The business portal unless given. */
+    returnTo?: { paid: string; cancelled: string };
   }): Promise<{ checkoutUrl: string }> {
     const planConfig = await findSellerPlan(input.plan);
     if (!planConfig) {
@@ -867,6 +901,11 @@ export const subscriptionsService = {
     let subscription = await prisma.vendorSubscription.findUnique({
       where: { vendorId: input.vendorId },
     });
+
+    // A second payment page would start a second membership on the same card.
+    if (subscription?.stripeSubscriptionId && (subscription.status === "ACTIVE" || subscription.status === "PAST_DUE")) {
+      throw new AppError("You already have a membership. Open Manage billing to change your card or cancel.", 409, undefined, "ALREADY_MEMBER");
+    }
 
     let customerId = subscription?.stripeCustomerId;
 
@@ -921,32 +960,67 @@ export const subscriptionsService = {
           quantity: 1,
         };
 
-    // First-time Growth subscribers get a 14-day free trial before the paid
-    // plan takes over. Vendors who have already had a Stripe subscription
-    // (i.e. are re-subscribing after a cancellation) don't get a second one.
-    // Free trial for the Growth plan, the only paid vendor service on offer. Length is an admin setting.
-    // One trial per business: a seller who had the card-free trial gets none here.
-    const hadCardFreeTrial = prisma.membershipTrial ? (await prisma.membershipTrial.count({ where: { vendorId: input.vendorId } })) > 0 : false;
-    const trialDays = planConfig.slug === "growth" && !subscription?.stripeSubscriptionId && !hadCardFreeTrial ? await launchSettingsService.get("VENDOR_TRIAL_DAYS") : 0;
+    const terms = await this.checkoutTerms(input.vendorId, planConfig, subscription);
+    const now = new Date();
+    const offer = terms.offer;
+    if (offer?.kind === "AMOUNT" && offer.currency !== planConfig.currency) {
+      throw new AppError("Your offer is for a plan in another currency. Contact Eki and we'll fix it.", 409, undefined, "OFFER_CURRENCY");
+    }
+    const discountMonths = offer?.months ? couponMonths(offer.months, now, terms.firstPayment) : null;
+    const couponId = offer ? await couponFor(offer, discountMonths) : null;
+    if (offer) await prisma.membershipOffer.update({ where: { id: offer.id }, data: { stripeCouponId: couponId } });
+    // Paid a moment ago, and Stripe's message about it is still on its way: another page would charge twice.
+    if ((await closeCheckout(subscription?.openCheckoutId)) === "PAID") {
+      throw new AppError("Your payment is still being confirmed. Please don't pay again. Check back in a few minutes.", 409, undefined, "PAYMENT_CONFIRMING");
+    }
 
+    const paidUrl = input.returnTo?.paid ?? `${frontendUrl}/business-portal?success=true&session_id={CHECKOUT_SESSION_ID}&email=${encodeURIComponent(input.email)}`;
+    const cancelledUrl = input.returnTo?.cancelled ?? `${frontendUrl}/business-portal?cancelled=true&email=${encodeURIComponent(input.email)}`;
     const session = await stripe.checkout.sessions.create({
       customer: customerId,
       mode: "subscription",
       line_items: [lineItem],
-      success_url: `${frontendUrl}/business-portal?success=true&session_id={CHECKOUT_SESSION_ID}&email=${encodeURIComponent(input.email)}`,
-      cancel_url: `${frontendUrl}/business-portal?cancelled=true&email=${encodeURIComponent(input.email)}`,
-      metadata,
+      success_url: paidUrl,
+      cancel_url: cancelledUrl,
+      metadata: { ...metadata, ...(offer ? { membershipOfferId: offer.id, membershipOfferMonths: String(discountMonths ?? "") } : {}) },
+      ...(couponId ? { discounts: [{ coupon: couponId }] } : {}),
       subscription_data: {
-        metadata,
-        ...(trialDays > 0 ? { trial_period_days: trialDays } : {}),
+        metadata: { ...metadata, ...(terms.freeUntil ? { keepsFreeTime: "true" } : {}) },
+        ...(terms.freeUntil ? { trial_end: Math.floor(terms.freeUntil.getTime() / 1000) } : terms.trialDays > 0 ? { trial_period_days: terms.trialDays } : {}),
       },
     });
 
     if (!session.url) {
       throw new AppError("Failed to create checkout session", 502);
     }
+    if (subscription) {
+      // Two taps at once: only the first page is kept, so a seller can never pay on both.
+      const kept = await prisma.vendorSubscription.updateMany({ where: { id: subscription.id, openCheckoutId: subscription.openCheckoutId ?? null }, data: { openCheckoutId: session.id } });
+      if (kept.count === 0) {
+        await closeCheckout(session.id);
+        throw new AppError("Your payment page is already opening in another window.", 409, undefined, "CHECKOUT_OPENING");
+      }
+    }
 
     return { checkoutUrl: session.url };
+  },
+
+  /** What a seller would pay and when, if they chose this plan now. The plans page and the payment page both use it. */
+  async checkoutTerms(vendorId: string, plan: SellerPlanWithTiers, subscription: Pick<VendorSubscription, "stripeSubscriptionId"> | null) {
+    const now = new Date();
+    // First-time Growth subscribers get a 14-day free trial before the paid
+    // plan takes over. Vendors who have already had a Stripe subscription
+    // (i.e. are re-subscribing after a cancellation) don't get a second one.
+    // Free trial for the Growth plan, the only paid vendor service on offer. Length is an admin setting.
+    // One trial per business: a seller who had the card-free trial gets none here.
+    const hadCardFreeTrial = prisma.membershipTrial ? (await prisma.membershipTrial.count({ where: { vendorId } })) > 0 : false;
+    const trialDays = plan.slug === "growth" && !subscription?.stripeSubscriptionId && !hadCardFreeTrial ? await launchSettingsService.get("VENDOR_TRIAL_DAYS") : 0;
+
+    // Free months Eki gave are kept: the first payment waits until they end. Stripe needs at least two days' notice.
+    const free = await runningTrial(vendorId);
+    const freeUntil = free && free.source !== "SELF" && free.endsAt.getTime() > now.getTime() + 49 * 3_600_000 ? free.endsAt : null;
+    const firstPayment = freeUntil ?? new Date(now.getTime() + trialDays * 86_400_000);
+    return { offer: await waitingOffer(vendorId, now), trialDays, freeUntil, firstPayment };
   },
 
   /**
@@ -1028,7 +1102,7 @@ export const subscriptionsService = {
     return formatSubscriptionResponse(updated);
   },
 
-  async createBillingPortalSession(userId: string): Promise<{ portalUrl: string }> {
+  async createBillingPortalSession(userId: string, returnUrl?: string): Promise<{ portalUrl: string }> {
     const vendor = await prisma.vendor.findUnique({
       where: { userId },
       select: { id: true },
@@ -1048,7 +1122,7 @@ export const subscriptionsService = {
     const frontendUrl = process.env.FRONTEND_URL ?? "https://culinarytales.app";
     const portalSession = await stripe.billingPortal.sessions.create({
       customer: subscription.stripeCustomerId,
-      return_url: `${frontendUrl}/business-portal`,
+      return_url: returnUrl ?? `${frontendUrl}/business-portal`,
     });
 
     return { portalUrl: portalSession.url };
@@ -1099,7 +1173,7 @@ export const subscriptionsService = {
     }
 
     const sub = await prisma.vendorSubscription.findUnique({ where: { vendorId: vendor.id } });
-    const limits = await getPlanForSubscription(sub);
+    const limits = await withFreeTime(vendor.id, await getPlanForSubscription(sub));
 
     const [currentProducts, currentOrders] = await Promise.all([
       prisma.product.count({ where: { vendorId: vendor.id, isActive: true } }),
@@ -1137,7 +1211,7 @@ export const subscriptionsService = {
       where: { vendorId: vendor.id },
       include: { sellerPlan: { include: { commissionTiers: true } } },
     });
-    const plan = await getPlanForSubscription(sub);
+    const plan = await withFreeTime(vendor.id, await getPlanForSubscription(sub));
 
     const [currentProducts, currentOrders, currentCoupons, currentBundles] = await Promise.all([
       prisma.product.count({ where: { vendorId: vendor.id, isActive: true } }),

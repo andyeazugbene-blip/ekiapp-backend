@@ -119,6 +119,13 @@ export const signInRateLimiter = [
   createRateLimiter({ windowMs: AUTH_WINDOW_MS, max: 10, message: AUTH_MESSAGE, onlyFailures: true, shared: "sign-in-failed" }),
 ];
 
+/** Opening a payment or billing page from the sellers' plans page. */
+export const plansPageRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  message: { error: "You've tried many times. Wait a few minutes, then try again." },
+});
+
 /** Its own count, so a busy coming-soon page on shared Wi-Fi can't lock anyone out of signing in. */
 export const publicInterestRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,

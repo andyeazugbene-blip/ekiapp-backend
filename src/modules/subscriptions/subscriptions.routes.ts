@@ -3,6 +3,7 @@ import { Router } from "express";
 import { authenticate } from "../../middlewares/authenticate";
 import { requireVendorProfileOrAdmin } from "../../middlewares/require-capability";
 import { asyncHandler } from "../../shared/utils/async-handler";
+import { plansLinkService } from "../public-site/plans-link.service";
 import { membershipTrialService } from "./membership-trial.service";
 import {
   activateSubscription,
@@ -39,6 +40,11 @@ subscriptionsRouter.put("/membership/keep", requireVendorProfileOrAdmin(), async
 }));
 subscriptionsRouter.post("/membership/swap", requireVendorProfileOrAdmin(), asyncHandler(async (request, response) => {
   response.json(await membershipTrialService.swapOut(request.user!.id, request.body?.id, request));
+}));
+// A one-time link to the plans page, so nobody signs in again in the browser.
+subscriptionsRouter.post("/membership/plans-link", requireVendorProfileOrAdmin(), asyncHandler(async (request, response) => {
+  response.setHeader("Cache-Control", "private, no-store");
+  response.status(201).json(await plansLinkService.create(request.user!.id));
 }));
 subscriptionsRouter.post("/membership/restore", requireVendorProfileOrAdmin(), asyncHandler(async (request, response) => {
   response.json(await membershipTrialService.restore(request.user!.id));

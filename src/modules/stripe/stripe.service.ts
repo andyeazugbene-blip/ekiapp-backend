@@ -44,6 +44,8 @@ import { LedgerAccountType, LedgerDirection, LedgerOwnerType } from "@prisma/cli
 import { AppError } from "../../shared/errors/app-error";
 import { creditWallet } from "../buyer-wallet/wallet-credit";
 import { notifyVendorTrialEnding } from "../automation/vendor-trial-ending";
+import { takeOffSubscription } from "../subscriptions/membership-coupons";
+import { endCardOffers, startPaidOffer } from "../subscriptions/membership-offer-rules";
 import type { StripeWebhookInput, StripeWebhookResult } from "./stripe.types";
 
 /**
@@ -1054,6 +1056,7 @@ class StripeWebhookService {
         return { received: true, ignored: true, eventId: event.id, type: event.type };
       }
 
+      await endCardOffers(stripeSubscription.id);
       if (subscription.status !== "CANCELLED") {
         await prisma.vendorSubscription.update({
           where: { id: subscription.id },
@@ -1158,10 +1161,12 @@ class StripeWebhookService {
     // Captured inside the transaction below, read after it commits — see
     // the M-01 trial-started notification after the transaction.
     let trialJustStarted: Date | null = null;
+    let offerWasStopped = false;
 
     try {
       const result: StripeWebhookResult = await settleOnce(() => prisma.$transaction(async (tx) => {
         trialJustStarted = null; // This can run again after losing a race; start clean.
+        offerWasStopped = false;
         if (await this.isDuplicate(tx, event.id, event.type, { orderId: vendorId })) {
           return { received: true, duplicate: true, eventId: event.id, type: event.type };
         }
@@ -1178,7 +1183,8 @@ class StripeWebhookService {
           if (stripeSubscription.trial_start && stripeSubscription.trial_end) {
             trialStartedAt = new Date(stripeSubscription.trial_start * 1000);
             trialEndsAt = new Date(stripeSubscription.trial_end * 1000);
-            trialJustStarted = trialStartedAt;
+            // Free months Eki gave, carried over, are not a new trial to announce.
+            if (stripeSubscription.metadata?.keepsFreeTime !== "true") trialJustStarted = trialStartedAt;
           }
           // Billing-period dates live on the subscription item, not the
           // subscription itself, as of the "basil" API version. During a
@@ -1233,6 +1239,7 @@ class StripeWebhookService {
             currentPeriodStart: periodStart,
             currentPeriodEnd: periodEnd,
             cancelledAt: null,
+            openCheckoutId: null,
             ...(trialStartedAt && trialEndsAt ? { trialStartedAt, trialEndsAt } : {}),
           },
           create: {
@@ -1246,6 +1253,8 @@ class StripeWebhookService {
             ...(trialStartedAt && trialEndsAt ? { trialStartedAt, trialEndsAt } : {}),
           },
         });
+
+        if (session.metadata?.membershipOfferId) offerWasStopped = !(await startPaidOffer(tx, session.metadata, vendorId, stripeSubscriptionId, now));
 
         await tx.webhookEvent.update({
           where: { stripeEventId: event.id },
@@ -1262,6 +1271,11 @@ class StripeWebhookService {
 
         return { received: true, eventId: event.id, type: event.type };
       }, { isolationLevel: "Serializable" }));
+
+      // An admin stopped the offer while the seller was paying, so it must not run on.
+      if (offerWasStopped) {
+        await takeOffSubscription(stripeSubscriptionId, session.metadata!.membershipOfferId).catch((error) => logger.error("A stopped membership offer may still be on", { eventId: event.id, stripeSubscriptionId, ...serializeError(error) }));
+      }
 
       // Handoff M-01 "trial.started" — fired after the transaction commits,
       // non-blocking; dedupeKey makes a re-delivered webhook a no-op.

@@ -33,6 +33,7 @@
         "maxLambdaSize": "50mb",
         "includeFiles": [
           "prisma/**",
+          "src/modules/public-site/site/**",
           "node_modules/.prisma/**",
           "node_modules/@prisma/client/**",
           "node_modules/@prisma/engines/**"

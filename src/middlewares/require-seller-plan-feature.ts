@@ -2,6 +2,8 @@ import type { NextFunction, Request, Response } from "express";
 
 import { AppError } from "../shared/errors/app-error";
 import { prisma } from "../lib/prisma";
+import { runningTrial } from "../modules/subscriptions/membership-rules";
+import { subscriptionsService } from "../modules/subscriptions/subscriptions.service";
 
 type SellerPlanFeature = "analytics" | "bundles" | "flashSales" | "discounts" | "marketingTools" | "canReceiveOrders";
 
@@ -27,7 +29,9 @@ export function requireSellerPlanFeature(feature: SellerPlanFeature) {
         select: { sellerPlan: { select: { [feature]: true } } },
       });
 
-      const allowed = Boolean((subscription?.sellerPlan as Record<string, boolean> | null)?.[feature]);
+      const inPlan = Boolean((subscription?.sellerPlan as Record<string, boolean> | null)?.[feature]);
+      // Card-free time opens the paid plan's tools too.
+      const allowed = inPlan || ((await runningTrial(vendor.id)) !== null && Boolean((await subscriptionsService.toolsForVendor(vendor.id))[feature]));
       if (!allowed) {
         throw new AppError(`${FEATURE_LABELS[feature]} isn't included in your current plan. Upgrade your Vendor Account to use it.`, 403, undefined, "PLAN_FEATURE_REQUIRED");
       }
