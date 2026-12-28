@@ -61,6 +61,22 @@ function getPlatformFeeBps(): number {
 // path no longer exists, so there is exactly one authoritative source
 // left (the DB), not two that could drift out of sync.
 
+const DEFAULT_ADMIN_WEB_URL = "https://admin-web-gray-six.vercel.app";
+
+/**
+ * Where the Admin site lives. In production it is never the shop site: that
+ * site has no admin pages, so an invitation pointing there cannot be opened.
+ */
+export function resolveAdminWebUrl(configured: string | undefined, shopUrl: string, isProduction: boolean): string {
+  const clean = (url: string): string => url.trim().replace(/\/+$/, "");
+  const site = (url: string): string => clean(url).toLowerCase().replace(/^https?:\/\/(www\.)?/, "");
+  const chosen = clean(configured ?? "");
+  if (!isProduction) return chosen || clean(shopUrl);
+  return /^https:\/\//i.test(chosen) && site(chosen) !== site(shopUrl) ? chosen : DEFAULT_ADMIN_WEB_URL;
+}
+
+const frontendUrl = (process.env.FRONTEND_URL ?? process.env.PUBLIC_WEB_URL ?? "https://culinarytales.app").replace(/\/+$/, "");
+
 export const env = {
   nodeEnv: process.env.NODE_ENV ?? "development",
   port: getPort(),
@@ -74,7 +90,8 @@ export const env = {
   jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? "7d",
   adminJwtExpiresIn: process.env.ADMIN_JWT_EXPIRES_IN ?? "12h",
   publicStoreBaseUrl: (process.env.PUBLIC_STORE_BASE_URL ?? "https://culinarytales.app").replace(/\/+$/, ""),
-  frontendUrl: (process.env.FRONTEND_URL ?? process.env.PUBLIC_WEB_URL ?? "https://culinarytales.app").replace(/\/+$/, ""),
+  frontendUrl,
+  adminWebUrl: resolveAdminWebUrl(process.env.ADMIN_WEB_URL, frontendUrl, process.env.NODE_ENV === "production"),
   // Google/Apple Sign-In — optional. Each is a client-facing identifier
   // (not a secret) needed to validate the `aud` claim on a verified
   // provider token. Absent entirely = that provider's routes return

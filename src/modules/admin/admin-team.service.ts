@@ -18,10 +18,6 @@ import { adminRolesService, permissionMatches } from "./admin-roles.service";
 export const ADMIN_INVITE_EXPIRY_HOURS = 72;
 const SUPER_ADMIN_ROLE = "Super Administrator";
 
-function adminWebBaseUrl(): string {
-  return (process.env.ADMIN_WEB_URL ?? env.frontendUrl).replace(/\/+$/, "");
-}
-
 async function isSuperAdmin(userId: string): Promise<boolean> {
   const perms = await adminRolesService.userPermissions(userId);
   return permissionMatches(perms, "admin.*") && perms.includes("admin.*");
@@ -171,7 +167,7 @@ export const adminTeamService = {
       failClosed: true,
     });
 
-    const setPasswordUrl = `${adminWebBaseUrl()}/set-password?token=${token}`;
+    const setPasswordUrl = `${env.adminWebUrl}/set-password?token=${token}`;
     const template = emailTemplates.adminInvite({
       name,
       inviterName: actor.name ?? "An Eki administrator",
