@@ -27,6 +27,7 @@ import { errorHandler } from "./middlewares/error-handler";
 import { notFoundHandler } from "./middlewares/not-found";
 import { adminRateLimiter, generalRateLimiter, plansPageRateLimiter } from "./middlewares/rate-limit";
 import { resolveCorsOrigins } from "./config/cors";
+import { env } from "./config/env";
 import { getPublicCommunityBuyPage } from "./modules/public-site/community-buy-page";
 import { logger } from "./lib/logger";
 import { requestIdMiddleware } from "./middlewares/request-id";
@@ -422,6 +423,12 @@ app.get("/kitchen-sheets/:token", (req, res, next) => {
 });
 app.get("/reset-password", (req, res, next) => {
   Promise.resolve(getResetPasswordPage(req, res)).catch(next);
+});
+// Invitations sent before the Admin address was fixed point here.
+app.get("/set-password", (req, res) => {
+  const token = typeof req.query.token === "string" && /^[a-f0-9]{64}$/.test(req.query.token) ? `?token=${req.query.token}` : "";
+  res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex" });
+  res.redirect(302, `${env.adminWebUrl}/set-password${token}`);
 });
 app.get("/get-app", getAppRedirect);
 app.get("/c/:token", (req, res, next) => {
